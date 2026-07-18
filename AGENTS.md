@@ -10,7 +10,7 @@ DocBuilder is a tool that converts a collection of recipe Google Docs into a sin
 
 ### Constraints
 
-- **Tech stack**: TBD — research phase will recommend. Must have first-class Google Docs + Google Slides API support and OAuth/service-account auth.
+- **Tech stack**: Python 3.11+ with `google-api-python-client` 2.198.0, Typer 0.27.0 (vendored Click), Pydantic v2.13.x, `uv` 0.11.x for project/dependency management. Picked because Google publishes Python-first Workspace SDK samples and the discovery-based client has first-class Docs + Slides + Drive support. (Locked in research phase — see `.planning/research/STACK.md`.)
 - **Runtime**: Local CLI / script. No server to host, no cloud deployment.
 - **Auth**: Google account with access to the source Docs folder and permission to create Slides in the target Drive.
 - **Data**: User's recipe content stays in their own Google account. No third-party storage of recipe text/images.

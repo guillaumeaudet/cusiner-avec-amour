@@ -61,7 +61,7 @@ A user with N recipe Google Docs can run DocBuilder and get back a book-shaped G
 
 ## Constraints
 
-- **Tech stack**: TBD — research phase will recommend. Must have first-class Google Docs + Google Slides API support and OAuth/service-account auth.
+- **Tech stack**: Python 3.11+ with `google-api-python-client` 2.198.0, Typer 0.27.0 (vendored Click), Pydantic v2.13.x, `uv` 0.11.x for project/dependency management. Picked because Google publishes Python-first Workspace SDK samples and the discovery-based client has first-class Docs + Slides + Drive support. (Locked in research phase — see `.planning/research/STACK.md`.)
 - **Runtime**: Local CLI / script. No server to host, no cloud deployment.
 - **Auth**: Google account with access to the source Docs folder and permission to create Slides in the target Drive.
 - **Data**: User's recipe content stays in their own Google account. No third-party storage of recipe text/images.
@@ -74,7 +74,8 @@ A user with N recipe Google Docs can run DocBuilder and get back a book-shaped G
 | Target Google Slides (not direct PDF) for output | User wants manual final layout in a familiar visual editor; Slides is the lowest-friction target | — Pending |
 | Parse to intermediate representation, not direct Doc→Slide streaming | Decouples ingestion from layout; enables global edits and re-runs without re-parsing | — Pending |
 | v1 is single-user local CLI, not SaaS | Personal project; no multi-user needs; reduces scope dramatically | — Pending |
-| Language/framework chosen in research phase | User explicitly asked for recommendation; will evaluate against Google API ecosystem maturity | — Pending |
+| Language/framework chosen in research phase | User explicitly asked for recommendation; will evaluate against Google API ecosystem maturity | ✓ Good — Python 3.11+ locked in `.planning/research/STACK.md` |
+| Auth: OAuth user-installed-app (not service account) | Personal Drive has no domain delegation; service account would force per-Doc sharing. OAuth Desktop flow uses `InstalledAppFlow.run_local_server(port=0)` and stores refresh token locally. | ✓ Good |
 | Auto-approve roadmap and requirements (--auto mode) | User invoked `--auto`; trust smart defaults for a personal project | — Pending |
 
 ## Evolution
