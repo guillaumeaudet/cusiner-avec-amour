@@ -122,53 +122,60 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| AUTH-01 | Phase 1 | Pending |
-| AUTH-02 | Phase 1 | Pending |
-| AUTH-03 | Phase 1 | Pending |
-| AUTH-04 | Phase 1 | Pending |
-| INGEST-01 | Phase 2 | Pending |
-| INGEST-02 | Phase 2 | Pending |
-| INGEST-03 | Phase 2 | Pending |
-| INGEST-04 | Phase 4 | Pending |
-| INGEST-05 | Phase 1 | Pending |
-| PARSE-01 | Phase 3 | Pending |
-| PARSE-02 | Phase 3 | Pending |
-| PARSE-03 | Phase 3 | Pending |
-| PARSE-04 | Phase 3 | Pending |
-| PARSE-05 | Phase 3 | Pending |
-| IMG-01 | Phase 4 | Pending |
-| IMG-02 | Phase 4 | Pending |
-| IMG-03 | Phase 4 | Pending |
-| IMG-04 | Phase 4 | Pending |
-| IMG-05 | Phase 4 | Pending |
-| OUT-01 | Phase 4 | Pending |
-| OUT-02 | Phase 4 | Pending |
-| OUT-03 | Phase 5 | Pending |
-| OUT-04 | Phase 4 | Pending |
-| OUT-05 | Phase 5 | Pending |
-| OUT-06 | Phase 5 | Pending |
-| OUT-07 | Phase 5 | Pending |
-| TOC-01 | Phase 6 | Pending |
-| TOC-02 | Phase 6 | Pending |
-| TOC-03 | Phase 6 | Pending |
-| EDIT-01 | Phase 7 | Pending |
-| EDIT-02 | Phase 7 | Pending |
-| EDIT-03 | Phase 7 | Pending |
-| EDIT-04 | Phase 7 | Pending |
-| EDIT-05 | Phase 7 | Pending |
-| PRINT-01 | Phase 8 | Pending |
-| PRINT-02 | Phase 8 | Pending |
-| PRINT-03 | Phase 8 | Pending |
-| OPS-01 | Phase 1 | Pending |
-| OPS-02 | Phase 1 | Pending |
-| OPS-03 | Phase 1 | Pending |
-| OPS-04 | Phase 5 | Pending |
+| AUTH-01 | Phase 1: Foundation | Pending |
+| AUTH-02 | Phase 1: Foundation | Pending |
+| AUTH-03 | Phase 1: Foundation | Pending |
+| AUTH-04 | Phase 1: Foundation | Pending |
+| OPS-01 | Phase 1: Foundation | Pending |
+| OPS-02 | Phase 1: Foundation | Pending |
+| OPS-03 | Phase 1: Foundation | Pending |
+| INGEST-01 | Phase 1: Foundation | Pending |
+| INGEST-02 | Phase 1: Foundation | Pending |
+| INGEST-03 | Phase 1: Foundation | Pending |
+| INGEST-05 | Phase 1: Foundation | Pending |
+| PARSE-01 | Phase 2: Read | Pending |
+| PARSE-02 | Phase 2: Read | Pending |
+| PARSE-03 | Phase 2: Read | Pending |
+| PARSE-04 | Phase 2: Read | Pending |
+| PARSE-05 | Phase 2: Read | Pending |
+| IMG-01 | Phase 2: Read | Pending |
+| INGEST-04 | Phase 3: Render | Pending |
+| IMG-02 | Phase 3: Render | Pending |
+| IMG-03 | Phase 3: Render | Pending |
+| IMG-04 | Phase 3: Render | Pending |
+| IMG-05 | Phase 3: Render | Pending |
+| OUT-01 | Phase 3: Render | Pending |
+| OUT-02 | Phase 3: Render | Pending |
+| OUT-03 | Phase 3: Render | Pending |
+| OUT-04 | Phase 3: Render | Pending |
+| OUT-05 | Phase 3: Render | Pending |
+| OUT-06 | Phase 3: Render | Pending |
+| OUT-07 | Phase 3: Render | Pending |
+| TOC-01 | Phase 4: Navigate | Pending |
+| TOC-02 | Phase 4: Navigate | Pending |
+| TOC-03 | Phase 4: Navigate | Pending |
+| EDIT-01 | Phase 4: Navigate | Pending |
+| EDIT-02 | Phase 4: Navigate | Pending |
+| EDIT-03 | Phase 4: Navigate | Pending |
+| EDIT-04 | Phase 4: Navigate | Pending |
+| EDIT-05 | Phase 4: Navigate | Pending |
+| OPS-04 | Phase 4: Navigate | Pending |
+| PRINT-01 | Phase 5: Print | Pending |
+| PRINT-02 | Phase 5: Print | Pending |
+| PRINT-03 | Phase 5: Print | Pending |
 
 **Coverage:**
-- v1 requirements: 40 total
-- Mapped to phases: 40
+- v1 requirements: 41 total
+- Mapped to phases: 41
 - Unmapped: 0 ✓
+
+**Phase Summary:**
+- Phase 1: Foundation (11 requirements) — auth, CLI, config, ingest, rate limiting
+- Phase 2: Read (6 requirements) — parser, IR, image extraction
+- Phase 3: Render (12 requirements) — slide writer, image upload, multi-recipe, cover, master
+- Phase 4: Navigate (9 requirements) — TOC, edit engine, re-runnability, --dry-run
+- Phase 5: Print (3 requirements) — PDF export, print prep
 
 ---
 *Requirements defined: 2026-07-18*
-*Last updated: 2026-07-18 after initial definition*
+*Last updated: 2026-07-18 after roadmap creation (compressed to 5 phases)*
