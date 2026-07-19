@@ -9,15 +9,15 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### CLI & Operations
 
-- [ ] **OPS-01**: User can run DocBuilder as a local Typer CLI with `build`, `validate`, and `clean` subcommands
-- [ ] **OPS-02**: User can configure source path, TOC section order, template defaults/overrides, and output path via `docbuilder.toml`
-- [ ] **OPS-03**: User can follow a README covering install (`uv sync`), first run, adding recipes/templates, and opening the `.pptx` in PowerPoint/Keynote or importing to Google Slides
+- [x] **OPS-01**: User can run DocBuilder as a local Typer CLI with `build`, `validate`, and `clean` subcommands
+- [x] **OPS-02**: User can configure source path, TOC section order, template defaults/overrides, and output path via `docbuilder.toml`
+- [x] **OPS-03**: User can follow a README covering install (`uv sync`), first run, adding recipes/templates, and opening the `.pptx` in PowerPoint/Keynote or importing to Google Slides
 
 ### Ingestion
 
-- [ ] **INGEST-01**: User can point the tool at a local folder of `.docx` files (default `data/Recettes`) and have it discover sections from subfolders and recipes from `.docx` files
-- [ ] **INGEST-02**: Tool skips hidden files, Word lock files (`~$*`), and non-`.docx` files without failing the build
-- [ ] **INGEST-03**: Empty sections produce no error; legacy folder `Recette Ancien Format/` is included with a warning and defaults to the `simple` template
+- [x] **INGEST-01**: User can point the tool at a local folder of `.docx` files (default `data/Recettes`) and have it discover sections from subfolders and recipes from `.docx` files
+- [x] **INGEST-02**: Tool skips hidden files, Word lock files (`~$*`), and non-`.docx` files without failing the build
+- [x] **INGEST-03**: Empty sections produce no error; legacy folder `Recette Ancien Format/` is included with a warning and defaults to the `simple` template
 
 ### Parsing & IR
 
@@ -87,12 +87,12 @@ Deferred. Tracked but not in current roadmap.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| OPS-01 | Phase 1 | Pending |
-| OPS-02 | Phase 1 | Pending |
-| OPS-03 | Phase 1 | Pending |
-| INGEST-01 | Phase 1 | Pending |
-| INGEST-02 | Phase 1 | Pending |
-| INGEST-03 | Phase 1 | Pending |
+| OPS-01 | Phase 1 | Complete |
+| OPS-02 | Phase 1 | Complete |
+| OPS-03 | Phase 1 | Complete |
+| INGEST-01 | Phase 1 | Complete |
+| INGEST-02 | Phase 1 | Complete |
+| INGEST-03 | Phase 1 | Complete |
 | PARSE-01 | Phase 1 | Pending |
 | PARSE-02 | Phase 1 | Pending |
 | PARSE-03 | Phase 1 | Pending |
@@ -115,6 +115,7 @@ Deferred. Tracked but not in current roadmap.
 | VAL-02 | Phase 1 | Pending |
 
 **Coverage:**
+
 - v1 requirements: 26 total
 - Mapped to phases: 26/26 ✓
 - Unmapped: 0
