@@ -1,583 +1,852 @@
 # Architecture Research
 
-**Domain:** Document-to-presentation conversion tooling (Google Docs → Google Slides)
+**Domain:** Local document build pipeline (`.docx` → `.pptx` + HTML preview)
 **Project:** DocBuilder
-**Researched:** 2026-07-18
-**Confidence:** HIGH (API surface, quotas, image handling) / MEDIUM (recommended layering — see notes below)
+**Researched:** 2026-07-19
+**Confidence:** HIGH (architecture validated against locked stack and the new local-only `01-PLAN.md` in `oldplan/`; technical capabilities verified against `python-pptx` 1.0.0 and `python-docx` 1.2.0 docs)
 
 ---
 
-## Executive Summary
+## 1. Standard Architecture (Recommended for DocBuilder v1)
 
-DocBuilder is a **single-process, locally-run CLI** that ingests many Google Docs, parses them into a recipe-shaped intermediate representation (IR), then renders a single Google Slides deck from that IR. The architecture is a **linear pipeline with one re-entrant edit path**. State lives in two places: a **local on-disk cache** (the IR, image bytes, and a small presentation-manifest JSON) and **Google Drive** (the source Docs, the source images, the generated Slides deck, and a small tool-owned image-hosting folder).
+### 1.1 System Overview
 
-The two APIs we depend on are non-symmetric: the Google Docs API gives a deeply nested, position-indexed JSON tree (paragraphs → runs → text-styles) that is great for reading but expensive to mutate; the Google Slides API gives a flat page-elements model that is excellent at batched `batchUpdate` mutation but has no per-element identity across re-renders. This asymmetry is the single most important architectural fact — it forces a **decoupled, IR-mediated pipeline** rather than a streaming Doc→Slide transform.
+The canonical pattern for a "many-source-files → one-target-artifact" build pipeline is a **three-stage pipeline with a typed Intermediate Representation (IR) as the linchpin**. This is the same shape used by static site generators (Hugo, Jekyll), documentation toolchains (Sphinx, MkDocs), and document converters (Pandoc). The IR is what decouples "what does the source look like" from "what does the output look like" — without it, every renderer would have to re-parse the source, and adding a new output format would mean re-parsing N times.
 
-The build order therefore follows the data dependency chain: **Auth → Doc ingestion → IR model → Slide render → TOC/cover → Edit engine → State/cache polish**. The first three phases produce a working but unstyled single-recipe renderer; later phases add multi-recipe batching, the master template, the TOC, and finally the global-edit path.
-
----
-
-## Standard Architecture
-
-### System Overview
+For DocBuilder specifically, the pipeline is:
 
 ```
-                                  ┌─────────────────────────────────────┐
-                                  │            USER (terminal)          │
-                                  └────────────────┬────────────────────┘
-                                                   │ CLI args
-                                                   ▼
-┌──────────────────────────────────────────────────────────────────────────┐
-│                           DocBuilder CLI (orchestrator)                  │
-│   • parses args, resolves config                                         │
-│   • sequences pipeline stages                                            │
-│   • reports progress                                                     │
-└─────┬──────────────┬──────────────┬──────────────┬──────────────┬────────┘
-      │              │              │              │              │
-      ▼              ▼              ▼              ▼              ▼
- ┌─────────┐  ┌──────────────┐  ┌─────────┐  ┌──────────────┐  ┌──────────────┐
- │  Auth   │  │  Doc         │  │  Doc    │  │  Layout      │  │  Edit        │
- │  Mgr    │  │  Ingestor    │  │  Parser │  │  Engine      │  │  Engine      │
- │         │  │  (Drive +    │  │         │  │              │  │  (targeted   │
- │ OAuth2  │  │   Docs API)  │  │ Docs    │  │  IR →        │  │   batchUpd)  │
- │ tokens  │  │              │  │  JSON → │  │  SlideOps    │  │              │
- │         │  │  list + get  │  │   IR    │  │              │  │              │
- └────┬────┘  └──────┬───────┘  └────┬────┘  └──────┬───────┘  └──────┬───────┘
-      │              │               │              │              │
-      │              │               │              ▼              │
-      │              │               │      ┌──────────────┐        │
-      │              │               │      │  Slide       │        │
-      │              │               │      │  Writer      │        │
-      │              │               │      │  (Slides API │        │
-      │              │               │      │   batchUpd)  │        │
-      │              │               │      └──────┬───────┘        │
-      │              │               │             │                │
-      ▼              ▼               ▼             ▼                ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│                       State / Cache (local disk)                      │
-│  .cache/docbuilder/                                                   │
-│   ├── ir/<docId>__<revId>.json          # one IR file per Doc        │
-│   ├── images/<sha256>.{png|jpg}         # image cache                 │
-│   └── manifests/deck.json               # presentation id + map      │
-└──────────────────────────────────────────────────────────────────────┘
-      ▲                                                                ▲
-      │                                                                │
-      │      ┌────────────────────────────────────────────┐            │
-      └──────│              Google Workspace APIs         │────────────┘
-             │  Drive │ Docs │ Slides                      │
-             │   (source Docs, image hosting, output deck)│
-             └────────────────────────────────────────────┘
+                        ┌───────────────────────────────────────────────┐
+                        │                  CLI Layer                    │
+                        │  (Typer: build | validate | clean)             │
+                        └───────────────────────┬───────────────────────┘
+                                                │ raw argv
+                                                ▼
+                        ┌───────────────────────────────────────────────┐
+                        │               Config Layer                   │
+                        │  docbuilder.toml → Config (pydantic)          │
+                        │  (source, toc.order, templates.*, output.*)   │
+                        └───────────────────────┬───────────────────────┘
+                                                │ Config
+                                                ▼
+        ┌───────────────────────────────────────────────────────────────────┐
+        │                         INGEST STAGE                                │
+        │  FolderWalker                                                      │
+        │  data/Recettes/<Section>/<slug>.docx  →  BookTree{Section, Recipe}  │
+        │  (paths only, no parsing yet)                                      │
+        └───────────────────────────────────┬───────────────────────────────┘
+                                            │ BookTree
+                                            ▼
+        ┌───────────────────────────────────────────────────────────────────┐
+        │                          PARSE STAGE                               │
+        │  parse_recipe(path) → Recipe IR                                    │
+        │  extract_images(doc) → Image (bytes → .build/book/images/)        │
+        │  dedup by sha256 across all recipes                                │
+        │                                                                     │
+        │  Output:  List[Recipe] (in-memory)                                 │
+        │           + image files written to disk                            │
+        └───────────────────────────────────┬───────────────────────────────┘
+                                            │ List[Recipe]
+                                            ▼
+        ┌───────────────────────────────────────────────────────────────────┐
+        │                         ASSIGN STAGE                               │
+        │  assign_recipe(recipe, config) → Template                          │
+        │  lookup order:  recipe override → folder default → global default  │
+        └───────────────────────────────────┬───────────────────────────────┘
+                                            │ (Recipe, Template)
+                ┌───────────────────────────┴───────────────────────────┐
+                ▼                                                       ▼
+┌─────────────────────────────────┐               ┌─────────────────────────────────┐
+│         RENDER STAGE            │               │         RENDER STAGE            │
+│  HTML Renderer                  │               │  PPTX Renderer                  │
+│  template.render_html(...)      │               │  template.render_pptx(...)      │
+│  → page HTML + index + TOC      │               │  → slides + hyperlinks          │
+└────────────────┬────────────────┘               └────────────────┬────────────────┘
+                 │ bytes                                                │ bytes
+                 └────────────────────────┬──────────────────────────────┘
+                                          ▼
+                ┌─────────────────────────────────────────────────────────┐
+                │                     OUTPUT STAGE                         │
+                │  atomic write:   .build/book/.tmp/  →  .build/book/      │
+                │  (rename on success; previous build untouched on fail)   │
+                └─────────────────────────────────────────────────────────┘
 ```
 
-### Component Responsibilities
+**Key architectural property:** *the build is a pure function of three inputs on disk* — `data/Recettes/`, `templates/`, and `docbuilder.toml`. No hidden state, no incremental manifest, no caches between runs. Each `docbuilder build` is a complete rebuild from scratch. This is what makes the build cheap (~seconds for a 100-recipe book) and what makes `docbuilder watch` and `docbuilder validate` trivial to add.
 
-| Component | Owns | Communicates With | Public Surface |
-|---|---|---|---|
-| **CLI** | arg parsing, config loading, stage sequencing, progress | All other components | entry point only |
-| **Auth Manager** | OAuth2 installed-app flow, token persistence (`token.json`), token refresh | Google API clients | `get_credentials(scopes)` |
-| **Doc Ingestor** | listing source folder, fetching Document JSON + revision ID, tracking per-Doc changes since last run | Drive API, Docs API | `ingest(folder_id) → [DocRef]`; `fetch(ref) → Document` |
-| **Doc Parser** | translating Docs JSON into the project's IR | — (pure function) | `parse(document: Document) → Recipe` |
-| **IR (data model)** | typed objects describing a recipe independent of either API | Parser writes it, LayoutEngine reads it, StateStore persists it | `Recipe`, `Section`, `Block` |
-| **Layout Engine** | recipe-to-slide-plan: positioning text boxes, images, applying master/layout, computing page numbers, building TOC entry list | reads IR, emits `SlidePlan` | `layout(deck: Deck) → SlidePlan` |
-| **Slide Writer** | applying a `SlidePlan` to Slides via `batchUpdate`; uploading images to a tool-owned Drive folder; idempotent re-apply on existing slides | Slides API, Drive API | `write(slide_plan) → PresentationRef` |
-| **Edit Engine** | targeted global edits (add footer, swap font, add tag) via small `batchUpdate` calls; IR mutations trigger Slide Writer for affected slides | Slides API, IR, StateStore | `apply(edit: Edit) → Result` |
-| **State / Cache** | persistence of IR, images, and a presentation manifest that maps recipe IR → Slides `objectId` | All read/write | filesystem under `.cache/docbuilder/` |
+### 1.2 Component Responsibilities
 
-### Recommended Project Structure
+| Component | Owns | Talks To | Pure? |
+|-----------|------|----------|-------|
+| `cli` | Subcommand routing, exit codes, Rich output | `config`, `ingest`, `parse`, `render`, `output` | No (side-effects at the entrypoint only) |
+| `config` | `docbuilder.toml` parse, validation, defaults | stdlib `tomllib`, `pydantic` | Yes (input → Config) |
+| `ingest.folder_walker` | Recursive walk, `Section`/`Recipe` discovery, skip rules, legacy-folder warnings | stdlib `pathlib` | Yes (paths → BookTree) |
+| `ir.models` | Pydantic v2 schema (`Recipe`, `Section`, `Block`, `TextRun`, `Image`, `StyleHint`) | `pydantic` | Yes (data definitions) |
+| `ir.parser` | `.docx` → `Recipe` (paragraphs, runs, headings, lists, images) | `python-docx`, `ir.models`, `ir.images` | Yes (no I/O beyond reading the input `.docx`) |
+| `ir.images` | Inline image extraction, sha256 dedup, write to `.build/book/images/` | `python-docx`, `hashlib` | Mostly (writes images to disk as a side-effect) |
+| `templates.loader` | Discover built-in + user templates, load `template.json`, import `render_html.py` + `render_pptx.py` | `importlib`, `pathlib` | Yes (templates/ → Template objects) |
+| `templates.assign` | Resolve which template applies to each recipe | `config`, `templates.loader` | Yes (Recipe + Config → Template) |
+| `render.html` | Generate `index.html`, section dividers, per-recipe pages, TOC links | templates, `jinja2` (for chrome only) | Mostly (writes HTML files as a side-effect) |
+| `render.pptx` | Generate `book.pptx`: TOC slide, section dividers, recipe slides, internal hyperlinks | `python-pptx`, templates | Mostly (writes `.pptx` as a side-effect) |
+| `output.writer` | Atomic build (`mkdir .tmp/` → write → rename to target) | stdlib `os`, `pathlib` | Yes (target dir → populated dir) |
+
+**Boundary discipline:** every layer is a pure function over its inputs except the three "writers" (`ir.images`, `render.html`, `render.pptx`) which write to a *staging* directory (`.build/book/.tmp/`). The atomic rename is the only side-effect that touches the final output. This means a partial failure never corrupts a previous successful build.
+
+### 1.3 Recommended Project Structure
 
 ```
 docbuilder/
-├── pyproject.toml                # Python project + tool config
+├── pyproject.toml                  # uv-managed deps; python>=3.11
+├── docbuilder.toml                 # user config (source, toc, templates, output)
 ├── README.md
-├── .env.example                  # CLIENT_ID, CLIENT_SECRET, FOLDER_ID
-├── .cache/                       # local cache (gitignored)
+├── data/
+│   └── Recettes/                   # source folder (user-owned, not committed recipe content)
+│       ├── Desserts/
+│       │   └── tarte-au-citron.docx
+│       └── …
+├── templates/                      # user-extensible templates
+│   ├── simple/
+│   │   ├── template.json           # {name, description, fields, html_renderer, pptx_renderer}
+│   │   ├── render_html.py          # def render(recipe, ctx) -> str
+│   │   └── render_pptx.py          # def render(recipe, ctx, slide) -> None
+│   ├── image-top/…
+│   ├── image-left/…
+│   ├── two-column/…
+│   └── cover/…
+├── src/
 │   └── docbuilder/
+│       ├── __init__.py
+│       ├── __main__.py             # python -m docbuilder
+│       ├── cli.py                  # Typer app: build / validate / clean
+│       ├── config.py               # Config model (pydantic); load_docbuilder_toml()
+│       ├── logging.py              # Rich handler, default level
+│       ├── ingest/
+│       │   ├── __init__.py
+│       │   ├── folder_walker.py    # walk → BookTree
+│       │   └── book_tree.py        # BookTree, Section, RecipeStub dataclasses
 │       ├── ir/
-│       ├── images/
-│       └── manifests/
-└── src/docbuilder/
-    ├── __init__.py
-    ├── cli.py                    # entry point: `docbuilder build`, `docbuilder edit`
-    ├── config.py                 # paths, scopes, defaults
-    │
-    ├── auth/
-    │   ├── __init__.py
-    │   ├── oauth.py              # OAuth flow + token persistence
-    │   └── clients.py            # build Drive/Docs/Slides service objects
-    │
-    ├── ingest/
-    │   ├── __init__.py
-    │   ├── drive_listing.py      # list Docs in folder, capture revision IDs
-    │   ├── doc_fetcher.py        # fetch Document JSON, cache by (docId,revId)
-    │   └── image_downloader.py   # download inline image bytes via contentUri
-    │
-    ├── ir/
-    │   ├── __init__.py
-    │   ├── models.py             # Recipe, Section, Block, TextRun, Image, etc.
-    │   ├── parser.py             # Document → Recipe
-    │   └── serializer.py         # Recipe ↔ JSON (for cache)
-    │
-    ├── layout/
-    │   ├── __init__.py
-    │   ├── engine.py             # Recipe[] → SlidePlan
-    │   ├── master.py             # master template layout (cover, body, TOC)
-    │   ├── cookbook.py           # canonical layouts: title-page, body, image-led
-    │   └── toc.py                # generate TOC slide plan from all recipes
-    │
-    ├── render/
-    │   ├── __init__.py
-    │   ├── slide_writer.py       # SlidePlan → batchUpdate
-    │   ├── image_uploader.py     # local image bytes → Drive folder → URL
-    │   ├── batch_builder.py      # build Request dicts (CreateSlide, CreateImage, etc.)
-    │   └── idempotency.py        # reconcile existing slide objects before re-render
-    │
-    ├── edit/
-    │   ├── __init__.py
-    │   ├── engine.py             # Edit operations
-    │   ├── commands.py           # add_footer, swap_font, add_category_tag
-    │   └── targets.py            # resolve semantic IDs to Slides objectIds
-    │
-    ├── state/
-    │   ├── __init__.py
-    │   ├── cache.py              # .cache/docbuilder/ I/O
-    │   └── manifest.py           # PresentationRef + per-recipe objectId map
-    │
-    └── util/
-        ├── __init__.py
-        ├── retry.py              # exponential backoff for 429s
-        ├── log.py
-        └── ids.py                # deterministic, short objectId generation
+│       │   ├── __init__.py
+│       │   ├── models.py           # Recipe, Section, Block, TextRun, Image, StyleHint
+│       │   ├── parser.py           # parse_recipe(path) -> Recipe
+│       │   ├── images.py           # extract_images(doc, build_dir) -> list[Image]
+│       │   └── section_role.py     # heading-match heuristic
+│       ├── templates/
+│       │   ├── __init__.py
+│       │   ├── loader.py           # discover + load templates
+│       │   ├── assign.py           # assign_recipe(recipe, config) -> Template
+│       │   └── _builtins/          # 5 default templates ship here as package data
+│       │       ├── simple/
+│       │       ├── image-top/
+│       │       ├── image-left/
+│       │       ├── two-column/
+│       │       └── cover/
+│       ├── render/
+│       │   ├── __init__.py
+│       │   ├── html.py             # write HTML book
+│       │   ├── pptx.py             # write .pptx book
+│       │   ├── toc.py              # build TOC tree from BookTree
+│       │   └── chrome/             # Jinja2 wrappers for page chrome
+│       │       ├── _layout.html.j2
+│       │       ├── _section_divider.html.j2
+│       │       └── _toc.html.j2
+│       └── output/
+│           ├── __init__.py
+│           ├── writer.py           # atomic_write(target_dir, populate_fn)
+│           └── paths.py            # build_paths(config) -> BuildPaths
+└── tests/
+    ├── fixtures/                   # 5+ golden .docx (see §3.2)
+    │   ├── pure_text.docx
+    │   ├── standard_recipe.docx
+    │   ├── hero_image_recipe.docx
+    │   ├── tables_recipe.docx
+    │   ├── accented_french.docx
+    │   └── shared_image_source/    # 2 .docx files referencing the same image bytes
+    ├── unit/
+    │   ├── test_parser.py
+    │   ├── test_section_role.py
+    │   ├── test_images.py
+    │   ├── test_config.py
+    │   ├── test_assign.py
+    │   └── test_loader.py
+    ├── integration/
+    │   ├── test_build_html.py      # parse + render → assert HTML structure
+    │   ├── test_build_pptx.py      # parse + render → re-parse .pptx, assert slides
+    │   ├── test_toc_integrity.py
+    │   ├── test_atomic_write.py
+    │   └── test_idempotency.py
+    └── snapshots/                  # golden HTML strings per template
 ```
 
-**Structure rationale**
-
-- `ingest/`, `ir/`, `layout/`, `render/`, `edit/` are vertical stages of the pipeline — folder boundaries match the data flow. This makes it easy to swap or stub any one stage.
-- `ir/` is pure (no API calls, no I/O); it is the only stage that is exhaustively unit-testable without mocks. Keeping it isolated is the single most important structural property of the codebase.
-- `state/` is intentionally separate from `render/` and `edit/`: both depend on it, neither owns it. This is what makes "re-render after one recipe changes" cheap (read IR from cache, don't re-fetch the Doc).
-- `auth/` is the only place that touches OAuth. All API clients are built here and passed in.
+**Structure rationale:**
+- **`ingest`/`ir`/`templates`/`render`/`output`** maps 1:1 to the pipeline stages. Anyone reading the folder structure can describe the data flow without opening a file.
+- **Templates are split into `_builtins/` (shipped as package data) and `templates/` (user-extensible on disk).** Same interface, different resolution path.
+- **`render/chrome/` holds Jinja2 templates; the rest of rendering is Python.** This makes the "what is a template, what is a renderer" boundary obvious in the file tree.
+- **`output/paths.py` returns a `BuildPaths` value object** so writers never hard-code `.build/book/`.
 
 ---
 
-## Data Flow
+## 2. Architectural Patterns
 
-### Happy Path (initial build)
+### 2.1 Pattern: Pipeline with Typed IR as the Linchpin (HIGH value, mandatory)
 
-```
-  Drive folder of recipe Docs
-            │
-            ▼
-  ┌──────────────────┐
-  │  Doc Ingestor    │  Drive API (files.list)  → [DocRef(docId, name, modifiedTime)]
-  │  (drive_listing) │  Docs API  (documents.get) → Document JSON
-  └────────┬─────────┘
-           │  Document JSON
-           ▼
-  ┌──────────────────┐
-  │  Doc Parser      │  pure function: Document → Recipe
-  │  (ir/parser.py)  │  resolves inline objects + lists to typed IR nodes
-  └────────┬─────────┘
-           │  Recipe (title, sections, blocks)
-           ▼
-  ┌──────────────────┐
-  │  IR Cache        │  write to .cache/docbuilder/ir/<docId>__<revId>.json
-  └────────┬─────────┘
-           │  Recipe[] for all docs
-           ▼
-  ┌──────────────────┐
-  │  Layout Engine   │  Recipe[] → SlidePlan (cover, body slides, TOC plan)
-  └────────┬─────────┘
-           │  SlidePlan (a tree of slide → page-element specs)
-           ▼
-  ┌──────────────────┐
-  │  Image Uploader  │  for each unique image hash, upload to tool's Drive folder,
-  │  (render/)       │  capture webContentLink URL
-  └────────┬─────────┘
-           │  SlidePlan + image URLs
-           ▼
-  ┌──────────────────┐
-  │  Slide Writer    │  presentations.create  (first run) → presentationId
-  │  (render/)       │  presentations.batchUpdate (every run) → slides built
-  └────────┬─────────┘
-           │  PresentationRef { presentationId, per-recipe objectId map }
-           ▼
-  ┌──────────────────┐
-  │  Manifest        │  write to .cache/docbuilder/manifests/deck.json
-  └──────────────────┘
+**What:** Source files → IR (in-memory, fully typed) → Renderers → Output files. The IR is the single source of truth that all renderers consume.
+
+**When to use:** Always, for any pipeline that takes N inputs and produces M outputs. This is the standard pattern in compilers, static site generators, document converters, and data pipelines.
+
+**Trade-offs:**
+- ✅ Adding a new output format (e.g., PDF, EPUB) does not require re-parsing — just add another renderer that consumes the IR.
+- ✅ The IR is fully testable without any output format (PARSE-05 in the requirements).
+- ✅ Pydantic v2 makes the IR self-documenting, validatable, and serializable for debug dumps (`recipe.model_dump_json()`).
+- ⚠️ One extra layer of indirection; small projects may not need it. *For DocBuilder, it's justified because (a) 3-5 templates each produce 2 outputs, (b) the IR doubles as a `docbuilder validate` debug artifact.*
+
+**Example:**
+```python
+# ir/parser.py
+def parse_recipe(path: Path) -> Recipe:
+    doc = Document(path)
+    images = extract_images(doc, build_dir=...)
+    sections = [parse_section(p, role_heuristic) for p in doc.paragraphs]
+    return Recipe(
+        recipe_id=path.stem,
+        source_path=path,
+        title=sections[0].heading or path.stem,
+        sections=sections,
+        images=images,
+    )
+
+# render/html.py and render/pptx.py both consume Recipe
+def render(recipe: Recipe, template: Template, ctx: BuildContext) -> None: ...
 ```
 
-### Re-run Path (only some recipes changed)
+### 2.2 Pattern: Per-Template Python Renderers (HIGH value for this domain)
 
-The manifest is the key. On every run:
+**What:** Each template is a folder containing `template.json` (declaration) + `render_html.py` + `render_pptx.py` (Python functions). The build calls into the template's Python; the template does NOT just produce a string the host then places in the output.
 
-1. Doc Ingestor re-lists the folder and captures `(docId, currentRevisionId)`.
-2. For each doc, compare current `revId` against the manifest's stored `revId`.
-   - **Unchanged** → reuse the cached IR; do not re-fetch; do not re-render this recipe's slides.
-   - **Changed** → fetch the new Document, parse, cache new IR, mark for re-render.
-   - **New** → fetch, parse, mark for new-slide creation.
-3. Layout Engine builds a `SlidePlan` only for the **delta** (changed + new recipes). The TOC slide is also part of the delta (entries shifted).
-4. Slide Writer uses the manifest's `objectId` map to decide:
-   - existing recipe + changed content → `updateTextStyle` / `replaceAllText` / `deleteObject` + `createImage` (preserve slide, swap content)
-   - new recipe → `createSlide` requests appended after the existing slides
-   - removed recipe → `deleteObject` (the user's hand-edits to other slides remain)
-5. TOC slide is **always** regenerated (it's cheap, and page numbers shift on any insertion/deletion).
+**When to use:** Whenever the output format is non-trivial (PPTX, PDF, EPUB) and the renderer needs imperative control over the output. Not appropriate for plain text/HTML output where Jinja2 alone suffices.
 
-### Edit Path (global edits)
+**Trade-offs:**
+- ✅ PPTX rendering *requires* imperative `python-pptx` calls (slide creation, shape placement, image insertion, hyperlinks). Pure Jinja2 is a non-starter.
+- ✅ Each template has full control over both HTML and PPTX output, can declare which `Image`/block types it consumes, and can opt out of unsupported constructs (e.g., a template can refuse `Block.kind == "table"` and fall back to text).
+- ✅ Adding a template is just dropping a folder in `templates/` — no host code change.
+- ⚠️ Templates import `docbuilder.ir.models`, so they're coupled to the IR schema. A breaking change to the IR is a breaking change for templates. *Mitigation: keep the IR minimal (PARSE-02), document it as the public schema, and version it if it ever needs to change.*
 
-Two distinct edit sub-flows, chosen by the edit's *kind*:
+**Template contract (the interface every template implements):**
+```python
+# templates/<name>/render_html.py
+def render(recipe: Recipe, ctx: BuildContext) -> str:
+    """Return the HTML for this recipe (no <html>/<body> wrapper — the chrome adds that)."""
+    ...
 
-```
-  edit command
-       │
-       ▼
-  ┌────────────────┐
-  │  Edit Engine   │  classify edit
-  └────┬───────┬───┘
-       │       │
-       │       │  style-only edits (font swap, add footer, change background)
-       │       │  → TARGETED BATCH UPDATE (no re-render of recipe content)
-       │       │
-       │       ▼
-       │   ┌───────────────────────────────┐
-       │   │  Slides API: batchUpdate      │
-       │   │  • replaceAllText on placeholders
-       │   │  • updateTextStyle with objectId filters
-       │   │  • createImage (footer logo)
-       │   │  • updateSlideProperties (background)
-       │   └───────────────────────────────┘
-       │
-       │  content edits (rename section, restructure, swap image)
-       ▼
-   ┌────────────────┐
-   │  IR mutation   │  patch the cached IR JSON
-   └────┬───────────┘
-        │
-        ▼
-   Re-route that recipe through Layout Engine + Slide Writer (delta re-render)
+# templates/<name>/render_pptx.py
+def render(recipe: Recipe, ctx: BuildContext, slide: Slide) -> None:
+    """Mutate `slide` in place: add text frames, images, etc."""
+    ...
 ```
 
-**Key principle for global edits**: the Slide Writer stamps every element it creates with a **semantic `objectId`** derived from a stable hash of (recipeId, role, index) — e.g. `title_<recipeId>`, `body_block_3_<recipeId>`, `footer_page_num`. The Edit Engine resolves these to live object IDs via the manifest, then issues narrow `batchUpdate` requests. The user's hand-edits in Slides survive because we never `deleteSlide` and recreate when an edit only changes a single element.
+### 2.3 Pattern: Atomic Build via `.tmp/` Rename (HIGH value, mandatory)
 
----
+**What:** Every output write goes to a staging directory (`.build/book/.tmp/`). On full success, atomically rename `.tmp/` → target. On any error, the staging dir is removed and the previous target is untouched.
 
-## Key API Decisions (driven by the underlying Google APIs)
+**When to use:** Always, for any build that produces multiple files and must remain runnable during/after partial failures.
 
-| Decision | Why | Reference |
-|---|---|---|
-| **Build, don't stream** — use a persisted IR rather than a `Doc → Slide` pipe | Docs API `documents.get` is read-only and rich (paragraphs + runs + text-styles); Slides API `batchUpdate` is mutation-only. Streaming between them loses the IR's biggest benefit: re-render a single recipe cheaply. | [Docs documents.get](https://developers.google.com/workspace/docs/api/reference/rest/v1/documents/get), [Slides batchUpdate](https://developers.google.com/workspace/slides/api/reference/rest/v1/presentations/batchUpdate) |
-| **Batches of ≤50 requests** | Slides/Docs write quota is **60 req/min/user**; keep well under it. Most re-render batches will be 5–30 requests. | [Slides limits](https://developers.google.com/workspace/slides/api/limits), [Docs limits](https://developers.google.com/workspace/docs/api/limits) |
-| **Exponential backoff on 429** | Both APIs document this; small tool should wrap any client call. | (same) |
-| **Exponential backoff on 403/rateLimitExceeded** | Same. Use the standard `2^n + random_ms` algorithm with cap 32s. | (same) |
-| **Images go through Drive, not direct upload** | Docs inline images expose a short-lived `contentUri` (≈30 min, requires auth header). The robust path is: (1) download bytes with auth, (2) upload to a tool-owned Drive folder, (3) use the resulting `webContentLink` (or `thumbnailLink` for the right size) as the `CreateImage.url` in `batchUpdate`. | [Docs Document.InlineObject](https://developers.google.com/workspace/docs/api/reference/rest/v1/documents), [Slides CreateImage](https://developers.google.com/workspace/slides/api/reference/rest/v1/presentations/request#CreateImageRequest), [Drive downloads](https://developers.google.com/drive/api/guides/manage-downloads) |
-| **`presentations.create` is one-shot** | First run only. Subsequent runs use `batchUpdate` against the existing presentationId stored in the manifest. | [presentations.create](https://developers.google.com/workspace/slides/api/reference/rest/v1/presentations/create) |
-| **`WriteControl.requiredRevisionId`** | Use this when the user might be editing the deck in Slides between runs. Prevents silent lost-write conflicts. | [batchUpdate WriteControl](https://developers.google.com/workspace/slides/api/reference/rest/v1/presentations/batchUpdate#WriteControl) |
-| **`includeTabsContent=true`** when reading Docs | Multi-tab Docs are now common; the legacy `body` field only exposes the first tab. The `tabs[].documentTab.body` field is the modern, correct path. | [documents.get](https://developers.google.com/workspace/docs/api/reference/rest/v1/documents/get) |
-| **`fields=` mask on Docs `get`** | A Document JSON can be huge. Use `?fields=...` to fetch only the structural nodes we parse. | [Drive fields parameter](https://developers.google.com/workspace/drive/api/guides/fields-parameter) (also applies to Docs) |
+**Trade-offs:**
+- ✅ "Failed build" never leaves the user with a half-written `.pptx` they can't open in PowerPoint.
+- ✅ Idempotent: re-running after a failure produces the same result.
+- ⚠️ Costs one extra directory move on success. Trivial on local filesystems.
+- ⚠️ `.pptx` itself is a zip; partial writes would also be un-openable. The atomic rename is a defense-in-depth, not a substitute for robust error handling inside the renderer.
 
----
+**Example:**
+```python
+# output/writer.py
+def atomic_build(target: Path, populate: Callable[[Path], None]) -> None:
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    tmp.mkdir(parents=True)
+    try:
+        populate(tmp)
+    except Exception:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    if target.exists():
+        shutil.rmtree(target)
+    tmp.rename(target)
+```
 
-## Intermediate Representation (IR) Design
+### 2.4 Pattern: Image Dedup by sha256 (MEDIUM value, justified here)
 
-The IR is the **only** data structure that crosses the API boundary. Its shape is the contract between Parser and Layout Engine. Sketch (Python, but type-annotated for portability):
+**What:** All images are hashed on first extraction. The bytes are written to `.build/book/images/<sha256>.<ext>` once, and every `Image` IR record references that file. Multiple recipes can share the same image bytes; only one file lives on disk.
+
+**When to use:** Any pipeline that ingests images from multiple sources and outputs to a single artifact.
+
+**Trade-offs:**
+- ✅ A recipe book that reuses the same hero image across 5 sections produces 1 file on disk, not 5.
+- ✅ `book.pptx` size stays bounded.
+- ⚠️ Two semantically different images that happen to have the same bytes will be shared. For recipes this is a non-issue (no one ships the same image under different alt texts); for adversarial inputs, document the assumption.
+
+**Example:**
+```python
+# ir/images.py
+def extract_images(doc: Document, images_dir: Path) -> list[Image]:
+    images_dir.mkdir(parents=True, exist_ok=True)
+    seen: dict[str, Path] = {}
+    out: list[Image] = []
+    for shape in doc.inline_shapes:
+        part = shape.image_part
+        blob = part.blob
+        h = hashlib.sha256(blob).hexdigest()
+        ext = part.partname.ext  # e.g., "png"
+        local = images_dir / f"{h}{ext}"
+        if h not in seen:
+            local.write_bytes(blob)
+            seen[h] = local
+        out.append(Image(local_path=seen[h], sha256=h,
+                         width_emu=shape.width, height_emu=shape.height,
+                         content_type=part.content_type, alt_text=...))
+    return out
+```
+
+### 2.5 Pattern: Pydantic v2 IR with Strict Optionals (HIGH value, justified here)
+
+**What:** The IR is defined entirely in pydantic v2 with `Literal` types for enums and explicit `None` defaults for optional fields. Every recipe-parsing decision becomes a type signature.
+
+**When to use:** Any time the IR is the contract between layers (parser ↔ renderers ↔ templates).
+
+**Trade-offs:**
+- ✅ Type-checker-friendly, IDE autocomplete works in templates that import `Recipe`.
+- ✅ `model_dump_json()` gives a free debug artifact for `docbuilder validate`.
+- ✅ Validation errors point at the exact field, which is invaluable when `.docx` files are dirty.
+- ⚠️ Validation cost is non-zero. For ~100-recipe books, irrelevant. For ~10k, profile.
+
+### 2.6 Pattern: Per-BuildContext Object (MEDIUM value, recommended)
+
+**What:** Every renderer signature is `(recipe, ctx)` (or `(recipe, ctx, slide)` for PPTX). `ctx` carries the `Config`, image-cache paths, the `BookTree`, and a logger handle. Renderers never close over module-level state.
+
+**When to use:** Any pipeline where the renderer needs access to cross-cutting concerns (config, paths, logger, count of recipes for "X of N" progress).
+
+**Trade-offs:**
+- ✅ Adding "the book title" or "the output paths" to renderers is a `ctx` field, not a function-signature change.
+- ✅ Templates can read `ctx.config` to opt into config-driven behavior (e.g., a `image-top` template that checks `config.templates.folders` for a per-folder image).
+- ⚠️ One extra argument to pass. Negligible.
 
 ```python
-@dataclass(frozen=True)
-class Recipe:
-    recipe_id: str               # stable: derived from DocId
-    title: str
-    source_doc_id: str
-    source_revision_id: str
-    sections: list[Section]
-    cover_image: Image | None    # heuristic: first large inline image
+@dataclass
+class BuildContext:
+    config: Config
+    paths: BuildPaths            # .build/book, .build/book/.tmp, .build/book/images
+    tree: BookTree               # for TOC and section lookups
+    logger: logging.Logger
+    started_at: datetime
+```
 
-@dataclass(frozen=True)
+### 2.7 Pattern: Fail-the-Whole-Build on Parse Error (explicit policy)
+
+**What:** If any `.docx` fails to parse, the build aborts with a Rich-formatted error pointing at the offending file, and no output is written.
+
+**When to use:** Personal tools where the user *is* the operator and partial success is more confusing than a clean failure.
+
+**Trade-offs:**
+- ✅ User sees the exact broken file immediately.
+- ✅ "Build succeeded but the new recipe is missing" failures are impossible.
+- ⚠️ A single bad file blocks the whole book. For v1 this is correct; if v1.x needs CI use, add `--keep-going` to skip-and-warn.
+
+**This is not a pattern in most build systems** (Make, Sphinx, Hugo all keep going by default), but for a personal tool the noise-to-signal ratio favors hard fail.
+
+---
+
+## 3. Data Flow
+
+### 3.1 `docbuilder build` — the main flow
+
+```
+argv: ["build"]
+   ↓
+cli.build()
+   ↓
+config = load_docbuilder_toml()                  # src/docbuilder/config.py
+   ↓
+tree = walk_source_folder(config.source.path)    # src/docbuilder/ingest/folder_walker.py
+                                                #   → BookTree{Section{name, slug, recipes: [RecipeStub{path, slug}]}}
+   ↓
+ctx = BuildContext(config, paths=build_paths(), tree=tree, logger=...)
+   ↓
+# Stage 1: parse all recipes (in-memory IRs + images written to staging)
+recipes: list[Recipe] = []
+images_dir = ctx.paths.tmp / "images"
+for section in tree.sections:
+    for stub in section.recipes:
+        recipe = parse_recipe(stub.path)        # src/docbuilder/ir/parser.py
+        recipe.images = extract_images(recipe._doc, images_dir)  # src/docbuilder/ir/images.py
+        recipe.template = assign_recipe(recipe, config)  # src/docbuilder/templates/assign.py
+        recipes.append(recipe)
+   ↓
+# Stage 2: render HTML into staging
+html_root = ctx.paths.tmp
+write_index(html_root, tree, recipes)           # src/docbuilder/render/html.py
+for section in tree.sections:
+    write_section_divider(html_root / "pages" / section.slug, section)
+    for recipe in section.recipes:
+        html = recipe.template.render_html(recipe, ctx)
+        (html_root / "pages" / section.slug / f"{recipe.recipe_id}.html").write_text(html)
+   ↓
+# Stage 3: render PPTX into staging
+prs = Presentation()                            # python-pptx
+prs.slide_width, prs.slide_height = book_page_size(config.output)
+add_toc_slide(prs, tree, recipes, ctx)          # text frame + target_slide hyperlinks
+for section in tree.sections:
+    add_section_divider_slide(prs, section, ctx) # uses 'cover' template
+    for recipe in section.recipes:
+        slide = add_blank_slide(prs)
+        recipe.template.render_pptx(recipe, ctx, slide)
+prs.save(ctx.paths.tmp / "book.pptx")
+   ↓
+# Stage 4: atomic rename
+atomic_rename(ctx.paths.tmp, ctx.paths.target)   # src/docbuilder/output/writer.py
+   ↓
+print("✓ Built .build/book/ in 3.2s")
+```
+
+### 3.2 `docbuilder validate <path>` — single-recipe IR dump
+
+```
+argv: ["validate", "data/Recettes/Desserts/tarte-au-citron.docx"]
+   ↓
+recipe = parse_recipe(Path(argv[1]))
+   ↓
+print_rich_tree(recipe.model_dump())             # Rich Tree view of the IR
+   ↓
+exit 0
+```
+
+No staging, no output, no atomic rename. Pure parser test. Useful for "what does the parser see in this file?" debugging. Lives in 01-02 per the new `01-PLAN.md`.
+
+### 3.3 `docbuilder clean` — output teardown
+
+```
+argv: ["clean", "--keep-images"]
+   ↓
+shutil.rmtree(".build/book") unless --keep-images else preserve .build/book/images/
+   ↓
+exit 0
+```
+
+### 3.4 Internal data shapes (the contracts between stages)
+
+```python
+# Stage 1 → Stage 2: BookTree
+@dataclass
+class BookTree:
+    root: Path
+    sections: list[Section]                     # ordered per config.toc.order
+
+@dataclass
 class Section:
-    role: Literal["title", "ingredients", "steps", "notes", "body"]
-    heading: str | None
-    blocks: list[Block]
+    name: str                                    # "Desserts"
+    slug: str                                    # "desserts" (URL-safe)
+    path: Path                                   # data/Recettes/Desserts
+    recipes: list[RecipeStub]
+    template_override: str | None                # from config.templates.folders
+    is_legacy: bool                              # True if "Recette Ancien Format"
 
-@dataclass(frozen=True)
-class Block:
-    kind: Literal["text", "image", "list", "page_break"]
-    text_runs: list[TextRun] | None     # for kind=="text"
-    image: Image | None                 # for kind=="image"
-    list_items: list[list[TextRun]] | None
-    style_hint: StyleHint
+@dataclass
+class RecipeStub:
+    path: Path                                   # tarte-au-citron.docx
+    slug: str                                    # "tarte-au-citron"
+    template_override: str | None                # from config.templates.recipes
 
-@dataclass(frozen=True)
-class TextRun:
-    text: str
-    bold: bool
-    italic: bool
-    underline: bool
-    link: str | None
+# Stage 2 → Stage 3: Recipe IR (pydantic v2)
+class Recipe(BaseModel):
+    recipe_id: str
+    source_path: Path
+    title: str
+    sections: list[Section]
+    images: list[Image]                          # by-reference; bytes on disk
+    template_name: str                           # resolved in assign step
 
-@dataclass(frozen=True)
-class Image:
-    local_path: str            # .cache/docbuilder/images/<sha256>.png
-    content_type: str
-    width_emu: int             # original size, for aspect-ratio preservation
-    height_emu: int
-    sha256: str                # deduplication key
-
-@dataclass(frozen=True)
-class StyleHint:
-    paragraph_style: Literal["normal", "heading_1", "heading_2", "title", "subtitle"]
-    alignment: Literal["left", "center", "right"]
+# Stage 3: BuildContext (carried through all renderers)
+@dataclass
+class BuildContext:
+    config: Config
+    paths: BuildPaths
+    tree: BookTree
+    logger: logging.Logger
+    started_at: datetime
 ```
-
-**Design notes**
-
-- `recipe_id` is the **stable identity** of a recipe across re-runs. It is `docId` for direct conversion, or a user-overridable slug. The Slide Writer uses it to compute deterministic `objectId`s so the Edit Engine can find elements later.
-- `Section.role` is **best-effort heuristic**, not a hard contract. v1 uses a tiny rule: a heading whose text exactly matches "Ingredients", "Steps", "Method", "Notes" (case-insensitive) gets the role. Everything else is `body`. This is the seam where future "recipe-aware" parsing plugs in.
-- `Image.local_path` + `sha256` are the **dedup key**. If 30 recipes use the same logo, it uploads once. The `sha256` is computed on download, so re-runs hit the cache.
-- The IR is **flat enough to JSON-serialize** without loss. The cache file is the single source of truth between runs.
 
 ---
 
-## Architectural Patterns
+## 4. Build Order & Dependencies
 
-### Pattern 1: Idempotent Slide Plan
+### 4.1 The proposed 3-sub-plan order (validated)
 
-**What:** every `SlidePlan` is a *declarative* description of what the deck should look like, not a list of deltas. The Slide Writer reconciles it against the live presentation state on every run.
+The new `oldplan/.planning/phases/01-foundation/01-PLAN.md` proposes:
 
-**When:** always for re-runs.
+| Sub-plan | Deliverable | Depends on |
+|----------|-------------|------------|
+| **01-01** Scaffold + config + folder walker | `cli` runs, `docbuilder.toml` loads, `BookTree` returned from `data/Recettes/` | (nothing) |
+| **01-02** Parser + IR + image extraction | `parse_recipe(path) -> Recipe` works on all 5 fixtures, image dedup verified | 01-01 (for `Config` types and the paths the parser will live in `src/`) |
+| **01-03** Template engine + render | `docbuilder build` produces both outputs; templates load; assignment resolves; atomic write works | 01-01 (config + tree), 01-02 (IR) |
 
-**Trade-off:** slightly more code in the writer (it must fetch the current state, diff, and emit the smallest possible batch), but eliminates an entire class of "I ran it twice and got 800 slides" bugs.
+**Verdict: this order is correct.** The dependency chain is linear (01-01 → 01-02 → 01-03) and each sub-plan has a clear, demoable end state. 01-01 produces a runnable CLI that can already list sections. 01-02 produces a parser that can be exercised via `docbuilder validate`. 01-03 produces the full book. The "validate early, demo often" property holds.
 
-**Example (sketch):**
+### 4.2 Critical path within each sub-plan
+
+**01-01 (scaffold):**
+1. `pyproject.toml` + `uv sync` (Day 0)
+2. `cli.py` Typer shell with the three subcommands (stubs)
+3. `config.py` + Config model — `docbuilder.toml` loads
+4. `ingest/folder_walker.py` — produces a `BookTree` from `data/Recettes/`
+5. README
+
+`validate` and `clean` are stubs in 01-01; `validate` becomes real in 01-02, `clean` becomes real in 01-03.
+
+**01-02 (parser + IR):**
+1. `ir/models.py` (Pydantic schemas)
+2. `ir/section_role.py` (heading-match heuristic) — pure function, testable in isolation
+3. `ir/parser.py` (paragraphs → IR blocks)
+4. `ir/images.py` (extract + dedup) — needs staging dir, so depends on `output/paths.py`
+5. Wire `docbuilder validate <path>` to print the IR via Rich
+
+The order within 01-02 is "models → heuristic → parser → images" so each step has a smaller blast radius when it breaks.
+
+**01-03 (templates + render):**
+1. `templates/loader.py` (discovery)
+2. `templates/_builtins/{simple,image-top,image-left,two-column,cover}/` (ship the 5 defaults)
+3. `templates/assign.py` (resolution chain)
+4. `render/chrome/*.j2` (Jinja2 page wrappers)
+5. `render/html.py` (per-recipe pages + index)
+6. `render/pptx.py` (presentation + slides + hyperlinks)
+7. `output/writer.py` (atomic build)
+8. `docbuilder clean` (real implementation)
+
+The 5 default templates are the longest single sub-task; consider landing `simple` and `cover` first, then the other 3 in a follow-on.
+
+### 4.3 What depends on what (graph view)
+
+```
+cli ──→ config ──→ ingest ──→ tree
+                       │
+                       └────→ ir/parser ──→ Recipe
+                                          │
+ir/models ◄───────────────────────────────┘
+   │
+   └─→ templates/assign ◄──── config
+                       │
+                       └────→ render/html ──→ output/writer
+                                          │
+                       └────→ render/pptx ─┘
+
+templates/_builtins/* ──→ templates/loader
+user templates/    ─────┘
+```
+
+The `ir/models` module is a foundation: parser, renderers, and templates all import it. Locking its shape early in 01-02 prevents cascades.
+
+### 4.4 Suggested improvements to the 3-sub-plan structure
+
+| # | Suggestion | Where | Why |
+|---|-----------|-------|-----|
+| 1 | **Add a `BookTree` IR (in `ingest/book_tree.py`)** as a first-class type | 01-01 | Today the plan describes "tree of `Section` → `Recipe`" informally. Naming it makes 01-03 cleaner — renderers iterate over `BookTree.sections`, not a raw folder walk. |
+| 2 | **Define `BuildContext` and `BuildPaths` in 01-03** (or as a tiny 01-01 add-on) | 01-01 or 01-03 | Renderers in 01-03 will need both. Putting them in 01-01 with stubs prevents 01-03 from retrofitting. |
+| 3 | **Make `output/paths.py` real in 01-01** | 01-01 | `ir/images.py` in 01-02 needs to write to `.build/book/.tmp/images/`. If `BuildPaths` doesn't exist in 01-02, the parser will hard-code a path. |
+| 4 | **Treat `docbuilder validate` as a 01-02 deliverable** (not 01-03) | 01-02 | Validate is "parser output" — it should be live as soon as the parser is live, not after renderers exist. |
+| 5 | **Document the "fail-the-whole-build" policy in 01-01** (README, error message) | 01-01 | A user-facing policy decision. Better stated up-front than discovered mid-build. |
+| 6 | **Ship a `template.json` schema as a Pydantic model in 01-03** | 01-03 | Templates are user-extensible; a `TemplateManifest` model lets the loader fail loudly on malformed templates instead of at render time. |
+| 7 | **Add a `recipes.fixtures` task in 01-02** to synthesize the 5+ golden `.docx` fixtures | 01-02 | The plan calls for fixtures but not for *how* they're produced. A small `tests/fixtures/build_fixtures.py` script (using `python-docx` itself) is reproducible and keeps the repo small. |
+
+None of these change the 3-sub-plan structure — they're tightening seams within the existing scope.
+
+---
+
+## 5. Validation of the Proposed Architecture
+
+### 5.1 What the new `01-PLAN.md` gets right
+
+- **The 3-stage ingest → parse+IR → render split** is the canonical pipeline shape. (See §1.1.)
+- **IR as the linchpin** — single source of truth, fully testable, decoupling parser from renderers. (See §2.1.)
+- **Per-template Python renderers** — correct for PPTX (which needs imperative calls) and for letting templates declare capability. (See §2.2.)
+- **Atomic build via `.tmp/` rename** — correct defense-in-depth. (See §2.3.)
+- **Image dedup by sha256** — correct for a recipe book with shared hero images. (See §2.4.)
+- **Folder hierarchy IS the TOC** — exploits a known-clean source structure. Avoids a heuristic the user already has data for. (Captured in `01-PLAN.md` "Goal" section.)
+- **No manifest / no incremental state** — each build is a pure function of disk state. This is *the* load-bearing property that makes the architecture simple.
+
+### 5.2 What's missing or implicit (the seams I had to infer)
+
+| Implicit assumption | Made explicit in this doc at |
+|---------------------|------------------------------|
+| `BookTree` exists as a type | §1.2, §3.4 |
+| `BuildContext` / `BuildPaths` | §2.6, §3.4 |
+| Image dedup is a *cross-recipe* pre-pass, not per-recipe | §1.1, §2.4 |
+| Template discovery has a fallback (user `templates/` → builtins) | §1.3, §2.2 |
+| PPTX hyperlinks use `shape.target_slide = other_slide` (verified API) | §6.1 |
+| Error policy: fail-the-whole-build | §2.7 |
+| Template assignment lives in `templates/assign.py` (not in config, not in parser) | §1.2 |
+
+### 5.3 What is genuinely missing (recommend adding)
+
+| # | Missing piece | Where it belongs | Effort |
+|---|---------------|------------------|--------|
+| 1 | **Static assets for HTML preview** (CSS, maybe a tiny bit of JS for keyboard nav) | 01-03, `render/chrome/static/` | Small — one stylesheet is enough for v1 |
+| 2 | **Image extraction order** (cross-recipe pre-pass) | 01-02, called out in `ir/images.py` docstring | Already implicit; just document it |
+| 3 | **`--keep-going` flag** (skip-and-warn instead of fail) | 01-01 or 01-03 | Trivial; nice-to-have for v1 |
+| 4 | **Test fixture generator** (`tests/fixtures/build_fixtures.py`) | 01-02 | Small; reproducibility win |
+| 5 | **`docbuilder.toml` schema validation error messages** | 01-01 | Pydantic gives this for free, just style the output |
+| 6 | **Build summary / report** (count of sections, recipes, images, total time) | 01-03 | Rich table at the end; high user value |
+| 7 | **`docbuilder.toml` `[toc].order` resolution** (config → alphabetical fallback, with `Recette Ancien Format` last if not listed) | 01-01 | Edge case; worth a unit test |
+
+None of these are blockers. They're tighteners.
+
+---
+
+## 6. Key Seams for v1.x Deferred Features
+
+The architecture is designed so these features attach without rewriting existing code.
+
+### 6.1 PDF export (`docbuilder build --pdf`)
+
+**Seam:** the renderer interface. Today, every template implements `render_html(recipe, ctx) -> str` and `render_pptx(recipe, ctx, slide) -> None`. Add a third method: `render_pdf(recipe, ctx) -> Renderable` (or just have the PDF renderer call `render_html` and hand the result to WeasyPrint / Chrome headless).
+
+**Attachment points:**
+- `render/pdf.py` — new module; reads each recipe's HTML (or calls `render_html` and wraps in PDF chrome); emits `<output>/book.pdf`.
+- `cli.py` — `--pdf` flag on the `build` subcommand.
+- Optional: each template can override `render_pdf` for custom PDF layout (e.g., `cover` template wants a full-bleed first page).
+
+**What does NOT change:** the IR, the parser, the image extraction, the template assignment, the BookTree. The PDF renderer is a *third* consumer of the same IR, exactly as the IR-as-linchpin pattern promises.
+
+### 6.2 Drive re-sync (`docbuilder pull`)
+
+**Seam:** the `IngestSource` interface. Today there is one implementation: `FolderWalker(data/Recettes/)`. Add a second: `DriveFolderWalker(folder_id, credentials)` (would require reintroducing `google-api-python-client` as an optional dep behind an `extras_require`).
+
+**Attachment points:**
+- `ingest/folder_walker.py` → renamed `ingest/local.py`; new `ingest/drive.py` (or kept in `folder_walker.py` with a `--source local|drive` flag for simplicity in v1.x).
+- `cli.py` — new `pull` subcommand.
+- Optional: `ingest/__init__.py` exports a `get_source(name, config) -> IngestSource` factory.
+
+**What does NOT change:** parser, IR, renderers, templates, output. The parser doesn't care where the `.docx` bytes came from; it only cares that they look like a `.docx`. (Strictly, `DriveFolderWalker` would download to a local temp dir, then call the same `FolderWalker` over it.)
+
+### 6.3 Watch mode (`docbuilder watch`)
+
+**Seam:** wrapping the `build` flow. No internal change required. `docbuilder watch` is a new CLI subcommand that:
+1. Uses `watchfiles` or `watchdog` to watch `data/Recettes/`, `templates/`, and `docbuilder.toml`.
+2. On any change, calls `build()`.
+3. Throttles to avoid rebuilds on burst writes (e.g., 300ms quiet period).
+
+**What does NOT change:** the entire pipeline. The build is already a pure function of disk state, so re-running it is correct.
+
+**Effort:** very small. About 30 lines in `cli.py` + a `watchfiles` dep.
+
+### 6.4 Image optimization (Pillow)
+
+**Seam:** the `ir/images.py` extract step. Today, `extract_images(doc, images_dir)` writes bytes verbatim. Add a `postprocess(image_bytes, hint) -> bytes` hook in the middle:
 
 ```python
-def reconcile(plan: SlidePlan, live: Presentation, manifest: Manifest) -> list[Request]:
-    reqs = []
-    live_by_id = {s.recipe_id: s for s in live.slides if s.recipe_id in manifest.map}
-    for recipe in plan.recipes:
-        if recipe.recipe_id not in live_by_id:
-            reqs.extend(create_slide_requests(recipe))
-        else:
-            existing = live_by_id[recipe.recipe_id]
-            reqs.extend(update_slide_requests(existing, recipe))
-    for stale_id in live_by_id.keys() - {r.recipe_id for r in plan.recipes}:
-        reqs.append({"deleteObject": {"objectId": stale_id}})
-    return reqs
+for shape in doc.inline_shapes:
+    blob = shape.image_part.blob
+    blob = postprocess_image(blob, hint="recipe_hero")    # <— new seam
+    ...
 ```
 
-### Pattern 2: Semantic Object IDs
+The `postprocess_image` function is a no-op unless `Pillow` is installed *and* a `[images] optimize = true` config flag is set. Falls back to pass-through otherwise.
 
-**What:** every page element the tool creates has an `objectId` whose name encodes its purpose: `title_<recipeId>`, `body_<recipeId>_<idx>`, `footer_pagenum`, `toc_entry_<idx>`. The Edit Engine looks them up by name, not by position.
+**What does NOT change:** the IR, the renderers, the template API. The `Image.sha256` changes (because the bytes are re-encoded), but every `Image` record still points at the same on-disk path.
 
-**When:** every element created by Slide Writer.
+### 6.5 Multi-folder source
 
-**Trade-off:** objectIds are limited to 50 chars and must match `[\w-]{1,50}`. Hash the input if it would exceed, but keep the prefix human-readable for debuggability.
+**Seam:** `FolderWalker` becomes `MultiFolderWalker([root1, root2, ...])`. Each root contributes its own tree; section name collisions are resolved by prefixing (e.g., `Bonus (Source A)` / `Bonus (Source B)`) or by failing loudly if the config doesn't specify a disambiguation rule.
 
-**Example (sketch):**
+**Attachment points:**
+- `config.py` — `[source].paths` (list) instead of `[source].path` (single string).
+- `ingest/folder_walker.py` — single → multi.
 
-```python
-def make_id(role: str, recipe_id: str, idx: int | None = None) -> str:
-    base = f"{role}_{recipe_id}" if idx is None else f"{role}_{recipe_id}_{idx}"
-    return base[:50]  # truncate safely; hash if we need stable collisions
-```
+**What does NOT change:** parser, IR, renderers, templates, output.
 
-### Pattern 3: IR as the Single Source of Truth
+### 6.6 Table support in IR
 
-**What:** the cached IR is the canonical "what was the source Doc" record. The manifest is the canonical "what did we render" record. The live presentation in Drive is the canonical "what does the user see" record. The pipeline always flows IR → live; it never flows live → IR.
+**Seam:** add `kind: Literal["text", "image", "list", "page_break", "table"]` to `Block`. Add `table: Table | None` to `Block`. Today, tables are degraded to text in the parser (per the plan's PARSE-02). v1.x changes the parser to preserve them, and templates can opt in to `render_table` (with a fallback to text for templates that don't implement it).
 
-**When:** always.
+**What does NOT change:** the IR's other kinds, the rest of the pipeline. Templates that don't declare a `table` renderer keep working (text degradation is the safe default).
 
-**Trade-off:** if the user hand-edits a recipe in Slides, those edits are not captured back into the IR. This is acceptable for DocBuilder (the user manages content in Docs) and is a feature, not a bug — it keeps the tool from clobbering layout polish the user did manually.
+### 6.7 EPUB / MOBI export
 
-### Pattern 4: Two-Stage Image Pipeline (download → host → reference)
+Same seam as PDF (§6.1): another renderer module consuming the same IR.
 
-**What:** inline image bytes are pulled from the Docs API (via `inlineObjects[id].inlineObjectProperties.embeddedObject.imageProperties.contentUri` with an auth header), saved to the local cache, uploaded to a tool-owned Drive folder, then referenced from Slides via the uploaded `webContentLink`.
+### 6.8 Per-folder cover images
 
-**When:** every image that crosses into a slide.
+**Seam:** `Section.cover_image: Path | None` field, populated by `FolderWalker` from `<folder>/cover.{jpg,png}` if present. The `cover` template uses it if set, else falls back to a default.
 
-**Trade-off:** adds a Drive upload step, but it's the only way to make images survive across runs without depending on the 30-minute `contentUri` window. It also enables image deduplication (by sha256).
+**What does NOT change:** parser, IR schema for `Recipe`, other templates.
 
-### Anti-Pattern: Streaming Doc → Slide
+### 6.9 Per-recipe meta sidecar
 
-**What people do:** call Docs `get` and immediately translate every paragraph into a `CreateShape`/`InsertText` request.
+**Seam:** `<recipe>.toml` sidecar next to `<recipe>.docx` carries `title`, `hidden`, `cover_template`, etc. `FolderWalker` reads the sidecar and overrides fields on the `RecipeStub` before parsing.
 
-**Why it's wrong:** any pause/error in the middle leaves a half-built deck. Re-runs either duplicate everything or require complex diffing. The IR is cheap; lean on it.
+**What does NOT change:** parser (operates on `.docx` only), IR (just gets pre-populated fields), renderers, templates.
 
-**Do this instead:** persist the IR first, then drive the render from a complete `SlidePlan`. The Doc is read at most once per `(docId, revisionId)`.
+### 6.10 Localized CLI / French error messages
 
-### Anti-Pattern: Mutating the IR by Re-parsing the Live Slides
+Not architectural; just a string-extraction pass. Trivial.
 
-**What people do:** when the user edits the deck in Slides, "reflect" those changes back into the IR.
+### 6.11 Summary table
 
-**Why it's wrong:** Slides has no stable identity for hand-placed elements, and `presentations.get` returns an enormous tree. Detecting "what changed" against intent is intractable.
+| v1.x feature | Seam location | Lines changed in existing code | New files |
+|--------------|---------------|-------------------------------|-----------|
+| PDF export | `render/pdf.py` (new) + `--pdf` flag | 0 | 1-2 |
+| Drive re-sync | `ingest/drive.py` (new) | 0 in core, ~5 in `ingest/__init__.py` | 1 |
+| Watch mode | `cli.py` (new subcommand) | 0 | 1 (uses external `watchfiles`) |
+| Image optimization | `ir/images.py` (`postprocess` hook) | ~10 | 0 (new function inside `images.py`) |
+| Multi-folder source | `config.py` + `ingest/folder_walker.py` | ~10 | 0 |
+| Tables in IR | `ir/models.py` + `ir/parser.py` | ~20 | 0 |
+| EPUB/MOBI | `render/epub.py` (new) | 0 | 1 |
+| Per-folder cover | `ingest/folder_walker.py` + `cover` template | ~5 | 0 |
+| Per-recipe meta | `ingest/folder_walker.py` | ~15 | 0 |
+| French CLI | string extraction | 0 (no logic change) | 0 (just locale files) |
 
-**Do this instead:** the IR is a one-way projection from Docs. Edits flow Docs → IR → Slides. If the user wants something else in the deck, they edit the Doc and re-run.
-
----
-
-## State & Caching Layout
-
-All state is on disk under `.cache/docbuilder/` (gitignored). Three subtrees, each with a single owner:
-
-```
-.cache/docbuilder/
-├── ir/                                        # owner: Doc Parser
-│   ├── <docId>__<revId>.json                  # one IR per (doc, revision)
-│   └── <docId>__<revId>.json.lock             # transient, for concurrent CLI runs
-│
-├── images/                                    # owner: Image Downloader
-│   └── <sha256>.<ext>                         # deduped by content hash
-│
-├── manifest/                                  # owner: Slide Writer
-│   └── deck.json                              # the canonical projection map
-│
-└── logs/
-    └── run-<timestamp>.log
-```
-
-### `manifest/deck.json` shape
-
-```json
-{
-  "schema_version": 1,
-  "presentation_id": "1AbC...xyz",
-  "presentation_url": "https://docs.google.com/presentation/d/1AbC...xyz/edit",
-  "master_template_id": "1...",
-  "last_run": "2026-07-18T14:22:01Z",
-  "presentation_revision_id": "abc123",
-  "recipes": {
-    "<docId>": {
-      "recipe_id": "lemon-tart",
-      "title": "Lemon Tart",
-      "ir_revision": "<revId>",
-      "slide_object_id": "p_slide_<docId>",
-      "element_object_ids": {
-        "title": "title_<docId>",
-        "body_0": "body_<docId>_0",
-        "image_0": "img_<docId>_0"
-      }
-    }
-  },
-  "global_elements": {
-    "footer": "footer_global",
-    "cover": "cover_global",
-    "toc_slide": "slide_toc"
-  }
-}
-```
-
-This file is the **Edit Engine's only input** to resolve a semantic role into a live objectId.
-
-### What lives where (and why)
-
-| Thing | Where | Why |
-|---|---|---|
-| Raw `Document` JSON | not cached; transient | Cheap to re-fetch, large to store |
-| `Recipe` IR | local disk, keyed by `(docId, revId)` | Allows re-render without re-fetching the Doc |
-| Inline image bytes | local disk, keyed by sha256 | Survives re-runs; deduped |
-| Image hosting URLs | local disk, in manifest | Stable across re-runs unless image changes |
-| Presentation | Drive | The user's deliverable; lives where the user is |
-| Presentation id + per-recipe objectId map | local manifest | Required to issue targeted edits later |
-| Tokens | local `token.json` (chmod 600) | Standard OAuth installed-app flow |
+The total "rewrite cost" of all 10 v1.x features combined is well under 100 lines of existing code. That's the property the architecture is buying.
 
 ---
 
-## Suggested Build Order
+## 7. Scaling Considerations
 
-The order below follows the **data dependency chain** — each phase produces a working, testable artifact that the next phase builds on. Phases 1–3 form a minimal "I can render one recipe"; later phases add multi-recipe batching, styling, TOC, edits, and polish.
+DocBuilder is a personal tool with a known upper bound (~100 recipes today, ~500 in a year). The architecture is well within comfortable limits at that scale. Below is what would break first if the user ever did grow.
 
-| # | Phase | Output / Definition-of-Done | Unlocks |
-|---|---|---|---|
-| **1** | **Auth + Workspace shell** | `docbuilder auth login` opens browser, persists token; can build Drive + Docs + Slides service clients. Has a `docbuilder whoami` command. | Everything else |
-| **2** | **Doc Ingestor (read-only)** | `docbuilder list <folder>` prints recipes with `(docId, name, modifiedTime)`. Caches Drive listing locally. | Ingestion start |
-| **3** | **Doc Parser + IR** | `docbuilder parse <docId>` fetches a Doc, emits the typed IR, prints it, caches the IR JSON. Unit tests for: title extraction, section detection, image extraction, list flattening, formatting preservation. | Layout input |
-| **4** | **Layout Engine + Slide Writer (single recipe)** | `docbuilder render <docId>` produces a 1-slide deck. End-to-end: Drive folder → IR → Slides. Validates the image-upload-to-Drive path. | Multi-recipe |
-| **5** | **Multi-recipe batch + Cover + Master** | `docbuilder build <folder>` produces a deck with cover, body slides in folder order, consistent typography. Master template applied. | TOC + edits |
-| **6** | **TOC + page numbers** | TOC slide auto-generated with anchor + page-number entries. Regenerated on every build (cheap). | Edits |
-| **7** | **Edit Engine** | `docbuilder edit add-footer "My Cookbook 2026"` works without re-rendering recipes. Stable semantic objectIds prove out. Manifest is updated. | Polish |
-| **8** | **State hardening + print export** | Idempotent re-runs. `revisionId`-aware reconciliation. `--pdf` flag triggers Drive export to PDF (book format). | Ship |
+| Scale | Recipes | Wall time | Bottleneck | Mitigation |
+|-------|---------|-----------|------------|------------|
+| Today | ~50 | ~3s | `python-pptx` slide creation | none needed |
+| 10× | ~500 | ~30s | Image extraction (sha256 + write) | Parallelize per-recipe parse with `concurrent.futures.ProcessPoolExecutor` |
+| 100× | ~5,000 | ~5min | `python-pptx` slide creation is the new bottleneck | Cache the empty `Presentation` skeleton; only mutate slides; consider `aspose-slides` for raw speed (commercial) |
+| 1000× | ~50,000 | ~1h | Memory (all IRs in memory at once) | Stream recipes: parse-render-discard per recipe; only keep image dedup table |
 
-### Build-order rationale
+**The architecture is correct for the stated scale (≤500 recipes).** Beyond that, the first move is parallelism, not redesign.
 
-- **Why auth first (Phase 1):** every other phase needs credentials. Doing this last means re-doing every test.
-- **Why read-only ingestor (Phase 2):** validates Drive API access without committing to any output format. Gives a quick "I can see my recipes" win.
-- **Why parser+IR before any Slide work (Phase 3):** the IR is the *only* part of the system that is exhaustively testable without mocks. Building it in isolation makes Phase 4 a one-evening integration instead of a week-long mystery.
-- **Why single-recipe render before multi-recipe (Phase 4 → 5):** the multi-recipe path is the same as the single-recipe path + a loop. If single-recipe doesn't work, batching won't either. Doing single first isolates bugs.
-- **Why cover + master before TOC (Phase 5 → 6):** TOC depends on having slides with page numbers, which depends on the master being applied.
-- **Why edits after TOC (Phase 7):** the Edit Engine is the most complex code in the system (semantic IDs, manifest lookup, partial updates). The earlier phases prove the read/write model; Phase 7 proves the edit model.
-- **Why print export last (Phase 8):** it is the *only* phase that depends on Slides → PDF export semantics (page size, bleed, color profile), and most of that happens in the Slides UI anyway. A 30-line `files.export` call with `application/pdf` is the core; everything else is docs.
+### Build-time breakdown (estimated for 100 recipes)
 
-### Phase-by-phase risks that need deeper research flags
+| Stage | Time | % | Notes |
+|-------|------|---|-------|
+| `walk_source_folder` | ~50ms | 2% | Pure filesystem walk |
+| `parse_recipe` (100×) | ~1.5s | 50% | `python-docx` is the slow part |
+| `extract_images` | ~200ms | 7% | I/O bound; trivial |
+| `render_html` (100×) | ~200ms | 7% | String concat + Jinja2 |
+| `render_pptx` (100×) | ~900ms | 30% | `python-pptx` slide/shape creation |
+| `atomic_rename` | ~50ms | 2% | One `rename(2)` |
+| **Total** | **~3s** | | dominated by `python-docx` parse |
 
-| Phase | Likely Research Need | Why |
-|---|---|---|
-| 3 (IR) | Recipe-section detection heuristics | "Ingredients" vs "Steps" auto-detection is in Out-of-Scope for v1, but Phase 3 still needs a *placeholder* heuristic that the IR model can grow into. |
-| 4 (Render) | Drive image hosting details | Tool-owned folder permissions, link-sharing scope, webContentLink vs thumbnailLink trade-offs. |
-| 5 (Master) | Slides master/layout JSON schema | If we want to author a master programmatically (vs. "use one we made in the UI"), the layouts/masters API is its own subsystem. |
-| 6 (TOC) | Linking + slide anchor IDs | TOC entries need internal links; Slides' `slideLink` relation type is the path. Verify behavior. |
-| 7 (Edit) | Text-style range math | `UpdateTextStyle` requires correct `range.startIndex` / `endIndex` against the live shape's text. Errors here silently no-op. |
-| 8 (PDF) | Color profile, bleed, trim, page size | Book export is its own topic. `pageSize` on the presentation is the API hook; physical book production is user-level. |
+**First bottleneck:** `python-docx` parsing. Mitigate by parsing recipes in parallel (4-8 workers) — that single change takes a 100-recipe build from 3s to ~1s.
+
+**Second bottleneck:** `python-pptx` slide creation. Mitigate by reusing an empty `Presentation` skeleton (avoid re-creating masters per build) and by deferring `prs.save()` until the end (already the plan).
 
 ---
 
-## Anti-Patterns (do not do)
+## 8. Anti-Patterns (don't do these)
 
-| Anti-pattern | Why bad | Do this instead |
-|---|---|---|
-| Treat the live Slides deck as the source of truth | Slide identity across re-runs is unstable; mutating "what's there" loses user layout work | IR is source of truth; live deck is a derived artifact |
-| Stream `documents.get` directly into `batchUpdate` | No way to re-render one recipe; no cache; errors leave partial decks | Parse → cache IR → render from IR |
-| Re-upload the same image on every run | Wastes Drive storage and quota | Hash + dedupe; reuse `webContentLink` from manifest |
-| Issue one `batchUpdate` per slide | Wastes round-trips; risks partial-deck state on quota | One batch per build, sequenced if it exceeds 50 requests |
-| Forget `WriteControl.requiredRevisionId` | User edits in Slides between runs get clobbered | Always pass the last-known revisionId; on 409, refetch and re-plan |
-| Use the Docs `contentUri` directly as a Slides image URL | Auth-required, ~30 min TTL | Download → re-host in Drive → reference |
-| Hard-code layouts in Slide Writer | Can't swap templates | Layout Engine reads a template descriptor (JSON or Python module) |
-| Skip the cover slide for "small books" | Breaks user expectation; the cover is what makes a Slides deck *book-shaped* | Always emit a cover; config controls its content |
-| Generate TOC as a static text table | Page numbers shift on every run; static TOC is wrong within one run | TOC is part of every build's SlidePlan |
+### 8.1 Couple the parser to `python-pptx`
 
----
+**What people do:** Have the parser return `python-pptx` objects directly (e.g., `parse_recipe` returns a `pptx.Slide` already populated).
 
-## Integration Points
+**Why it's wrong:** Forces a re-parse for every new output format. The whole point of the IR is decoupling.
 
-### External Services
+**Do this instead:** Parser returns a Pydantic `Recipe`. Renderers (which import `python-pptx`) take a `Recipe` and a blank `Slide` and populate the slide.
 
-| Service | Integration | Notes |
-|---|---|---|
-| Google Drive API v3 | `service.files().list()`, `service.files().get_media()`, `service.permissions().create()` | Used for folder listing, image hosting (upload + public link), and final PDF export. |
-| Google Docs API v1 | `service.documents().get(documentId=...)` | Read-only for DocBuilder. Always pass `fields=` mask and `includeTabsContent=true`. |
-| Google Slides API v1 | `service.presentations().create()` (first run) + `service.presentations().batchUpdate(presentationId=..., body={...})` | The workhorse. Always pass `writeControl.requiredRevisionId` after the first run. |
+### 8.2 Stateful build / incremental state
 
-### OAuth Scopes (minimum required)
+**What people do:** Add a "manifest" or "cache" that tracks "this recipe hasn't changed since last build, skip it."
 
-- `https://www.googleapis.com/auth/drive.file` — create/edit the tool's own files in Drive (the output deck and the image-hosting folder). **Does not** grant access to the user's existing recipe Docs.
-- `https://www.googleapis.com/auth/documents.readonly` — read Docs.
-- `https://www.googleapis.com/auth/presentations` — full read/write on Slides (needed for `batchUpdate`).
+**Why it's wrong:** Adds hidden state. Two consecutive builds can produce different outputs for the same inputs (because the cache might be stale, or a dep changed). The whole "this is a pure function of disk state" property collapses. For a 3-second build, caching buys nothing.
 
-`drive.file` is intentional: it scopes the OAuth grant to files the tool itself creates, not the user's entire Drive. This is the **principle of least privilege** and should be preserved even if a "share with my whole Drive" flow is added later (which would then be a separate, opt-in flow).
+**Do this instead:** Full rebuild every time. If the user ever hits 1000+ recipes, consider per-recipe content-hash cache for parsing only — but only if profiling proves it's needed.
 
-### Internal Boundaries
+### 8.3 Global mutable state in templates
 
-| Boundary | Communication | Notes |
-|---|---|---|
-| CLI → stage modules | direct function calls (no message bus) | Single-process tool; no async is needed unless we add a UI later |
-| Parser → Layout Engine | typed IR (in-memory) | The IR is the contract |
-| Layout Engine → Slide Writer | `SlidePlan` value object | Also in-memory; persisted only in cache after success |
-| Slide Writer → Slides API | HTTP via google-api-python-client | Wrapped in retry middleware |
-| State/Cache → everyone | filesystem JSON | Each module reads/writes only its own subdirectory under `.cache/docbuilder/` |
-| Edit Engine → Slides API | HTTP, narrow `batchUpdate` | Edit Engine reads manifest, does not touch IR unless the edit is content-level |
+**What people do:** Template module does `import docbuilder; docbuilder._last_rendered = recipe` (or some such).
 
----
+**Why it's wrong:** Makes parallel rendering impossible. Makes tests order-dependent. Hides data flow.
 
-## Quality / Verification Notes
+**Do this instead:** Everything the template needs is in its function arguments (`recipe`, `ctx`, `slide`). Nothing reaches back into module-level state.
 
-- **API surface confidence: HIGH.** All API claims above are verifiable against the linked Google documentation. Quotas are taken verbatim from the official limits pages.
-- **Image pipeline confidence: MEDIUM-HIGH.** The two-stage (download → Drive-host → reference) approach is well-trodden in the Google Workspace developer community. The exact permission sharing scope for the tool-owned folder is the one detail that needs a real-Credentials test in Phase 4.
-- **Architecture confidence: MEDIUM.** The components and their boundaries are conventional for this kind of pipeline. The "hybrid edit path" is the most opinionated call — alternatives are "all global edits mutate IR" (loses user hand-edits to *non-edited* slides) and "all global edits are batchUpdate" (can't change content). The hybrid is recommended; if it proves fragile in Phase 7, fall back to IR-mutate for content edits and accept the user-re-edit cost.
-- **Build order confidence: HIGH.** The order is the natural dependency chain. Phases 1–4 form a strict vertical slice; everything after is parallelizable in concept.
+### 8.4 Hard-code template-specific logic in the render loop
 
-## Open Questions (to resolve during later phases)
+**What people do:** `if recipe.template.name == "image-top": do X; elif recipe.template.name == "image-left": do Y; ...` in `render/pptx.py`.
 
-- **Master template authoring:** do we author the master in the Slides UI and just reference its `masterId`, or do we author it programmatically via the layouts/masters API? Recommend: hand-author in UI, store the `masterId` in config. The layouts/masters API is rich but tedious for v1.
-- **Image hosting folder location:** a fixed "DocBuilder" folder in the user's Drive, or one folder per generated deck? Recommend: one per deck (under the deck's containing folder), so deleting a deck deletes its images.
-- **Print page size:** letter (US) vs A4 vs custom book trim. The Slides `pageSize` is settable; the question is the default and whether the user configures it per build.
-- **Concurrent CLI runs:** assume single-user / one CLI process at a time, or add file locking on `manifest/deck.json`? Recommend: assume single-process for v1; the tool is personal, not multi-user.
+**Why it's wrong:** Adding a template means editing the host. The whole point of per-template Python renderers is that the host doesn't know which templates exist.
+
+**Do this instead:** `slide = template.render_pptx(recipe, ctx, slide)`. The host is a dispatcher; the template owns its behavior.
+
+### 8.5 PPTX-output-first design
+
+**What people do:** Build the IR around PPTX's shape model (slides, shapes, text frames) because PPTX is the deliverable.
+
+**Why it's wrong:** Forces HTML rendering to fight the IR. Locks out PDF, EPUB, etc.
+
+**Do this instead:** The IR models *content* (a recipe has sections, sections have blocks, blocks are text/image/list), not *layout*. Each renderer interprets the content for its format.
+
+### 8.6 Putting recipe-specific config inside the `.docx`
+
+**What people do:** Encourage users to set custom doc properties (e.g., "Template: image-top") inside the `.docx` file.
+
+**Why it's wrong:** `.docx` files are user-content; the tool should not depend on or mutate them. Configuration lives in `docbuilder.toml` (file the user controls in git) and in `templates/` (file the user controls in git).
+
+**Do this instead:** All config in `docbuilder.toml`. Per-recipe override via `[templates].recipes.<slug>`. Per-folder override via `[templates].folders.<section>`. (The `Recette Ancien Format` exception is *only* a folder-name convention, not a `.docx` mutation.)
+
+### 8.7 Treating "build failed" as "no output"
+
+**What people do:** On error, `sys.exit(1)` without writing anything. The user has a half-broken `book.pptx` from the previous successful build, plus no idea what went wrong.
+
+**Why it's wrong:** Erodes trust. User can't tell if "the same command worked yesterday" because they don't know if `.build/book/book.pptx` is from yesterday or today.
+
+**Do this instead:** Atomic build (§2.3). On any error: remove `.tmp/`, leave the previous build untouched, print a Rich-formatted error pointing at the offending file/line. The previous successful build remains the user's `book.pptx` until they fix the problem and re-run.
 
 ---
 
-*Architecture research for: DocBuilder (Google Docs → Google Slides recipe-book conversion)*
-*Researched: 2026-07-18*
+## 9. Internal Boundaries (module communication)
+
+| Boundary | Direction | Data passed | Style |
+|----------|-----------|-------------|-------|
+| `cli` → `config` | one-shot | path to `docbuilder.toml` | function call |
+| `config` → `ingest` | one-shot | `Config` (with `source.path`) | function call, returns `BookTree` |
+| `ingest` → `parse` | per-recipe | `Path` to `.docx` | function call, returns `Recipe` |
+| `parse` → `images` | per-recipe | `Document` (python-docx) | function call, returns `list[Image]`, *writes image files to staging* |
+| `parse` → `assign` | per-recipe | `Recipe` | function call, mutates `Recipe.template_name` |
+| `assign` → `templates/loader` | once at startup | name of template | function call, returns `Template` (preloaded) |
+| `render/html` → templates | per-recipe | `Recipe`, `ctx` | `template.render_html(recipe, ctx) -> str` |
+| `render/pptx` → templates | per-recipe | `Recipe`, `ctx`, `Slide` | `template.render_pptx(recipe, ctx, slide) -> None` (mutates slide) |
+| `render/*` → `output/writer` | one-shot | staging dir contents | `atomic_rename(staging, target)` |
+
+**No layer reaches back upstream.** No layer imports `python-pptx` *except* `render/pptx.py` and the `render_pptx.py` inside each template. No layer imports `python-docx` *except* `ir/parser.py` and `ir/images.py`. This isolation is what makes the architecture testable and what makes the v1.x seams (§6) cheap.
+
+**One exception:** `render/pptx.py` creates the `Presentation` and the slides, then *hands the slide to the template*. The template never creates slides itself. The host owns slide order; the template owns slide content. (The same shape as React: parent owns the list, child owns the markup.)
+
+---
+
+## 10. Risks and Watch-Outs
+
+| Risk | Likelihood | Impact | Mitigation |
+|------|-----------|--------|------------|
+| `python-pptx` does not preserve all `.pptx` features when round-tripping | Low | Medium (PPTX looks wrong in PowerPoint) | Verify with a smoke test: build → open in PowerPoint → assert shape count and positions. Add to 01-03 verification. |
+| `python-docx` mishandles a `.docx` with unusual structure (nested tables, embedded objects) | Medium | Low (those recipes degrade to text) | Document the degraded-behavior list; warn the user in build log when degradation happens. |
+| Image dedup hashes slow on huge images (10MB+ JPEGs) | Low | Low | sha256 is fast (gigabytes/s). Only risk is if user has 100s of 10MB images; not the current dataset. |
+| French accented characters break in TOML, paths, or hyperlinks | Low | Medium (the user has 9 accented French folder names) | Smoke test with `Déjeuners et collations` end-to-end. Add to 01-01 verification. |
+| `Recette Ancien Format` recipes fail to parse (legacy Word format) | Medium | Low (it's a known legacy folder) | Log warning, fall back to `simple` template with text-only extraction. |
+| Two-pass build (HTML then PPTX) doubles wall time | Low | Low | Total is ~3s for 100 recipes. Not worth optimizing. |
+
+---
+
+## 11. Sources & Verification
+
+| Claim | Source | Confidence |
+|-------|--------|------------|
+| `python-pptx` supports internal slide-to-slide hyperlinks via `shape.target_slide = other_slide` | [python-pptx ActionSetting docs](https://python-pptx.readthedocs.io/en/latest/api/action.html) — verified directly: *"A slide object may be assigned to this property, which makes the shape an 'internal hyperlink' to the assigned slide"* | HIGH |
+| `python-docx` `InlineShape.width` / `.height` returns `Emu` (English Metric Units) | [python-docx Shape docs](https://python-docx.readthedocs.io/en/latest/api/shape.html) — verified directly: *"The display width of this inline shape as an Emu instance"* | HIGH |
+| `python-docx` `Document.inline_shapes` exposes all inline pictures | [python-docx Document docs](https://python-docx.readthedocs.io/en/latest/api/document.html) — verified: *"The InlineShapes collection for this document"* | HIGH |
+| `Document.image_part` gives access to image bytes via `part.blob` | python-docx source (consistent across versions) | MEDIUM (verified via public API; not explicitly listed in the rendered docs) |
+| Static site generators (Hugo, Jekyll, Sphinx, Pandoc) use the ingest → IR → render pattern | Architecture of those tools, well-documented in their respective docs; the "AST as IR" pattern is the textbook compiler frontend/backend split (Aho/Sethi/Ullman) | HIGH |
+| Atomic build via `.tmp/` rename is the standard pattern for build systems | Used by `make`, Cargo, npm, Sphinx, Hugo; trivially correct on POSIX and Windows `os.rename` | HIGH |
+| Pydantic v2 `model_dump_json()` is the right tool for the `docbuilder validate` IR dump | Pydantic v2 docs (stdlib since 2.0) | HIGH |
+| The 3-sub-plan structure (scaffold / parse+IR / render) is the canonical phasing for this kind of pipeline | Standard software-engineering practice for any "ingest-many, render-one" pipeline | HIGH |
+
+**No external research needed beyond what the existing `01-PLAN.md` already covers.** The architecture is constrained by locked-in library capabilities, all of which are verified above.
+
+---
+
+*Architecture research for: DocBuilder (local document build pipeline)*
+*Researched: 2026-07-19*
+*Author: GSD project-researcher*
+*Input: `.planning/PROJECT.md` + `oldplan/.planning/phases/01-foundation/01-PLAN.md`*
