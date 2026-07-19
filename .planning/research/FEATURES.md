@@ -1,197 +1,275 @@
 # Feature Research
 
-**Domain:** Google-Docs → Google-Slides conversion tool, with a recipe-book (print-ready) target use case.
-**Researched:** 2026-07-18
-**Confidence:** HIGH on Stack/Architecture facts (Google Workspace API docs are authoritative and current); MEDIUM on competitor feature mapping (Blurb/Atticus are sampled, not deeply analyzed); LOW on the "open-source doc-to-deck tool" landscape (local web search returned empty — that segment is sparse anyway, see Gaps).
+**Domain:** Local document build pipeline — recipe book generator (`.docx` → HTML preview + `.pptx`)
+**Researched:** 2026-07-19
+**Confidence:** HIGH on Table Stakes / Anti-Features (project decisions are locked in `PROJECT.md` and `oldplan/.planning/phases/01-foundation/01-PLAN.md`); MEDIUM on Differentiators (the "local, template-driven, iteration-fast" surface is novel enough that competitor parallels are only approximate); HIGH on cross-references to the explicit Out-of-Scope list.
+
+**Scope reminder:** this is a *local-only* CLI. The user is a single technical person. The template is the iteration surface, the `.pptx` is the deliverable, the folder hierarchy is the section structure. Zero network, zero auth, zero Google API. (See `PROJECT.md` §"Architecture pivot (2026-07-18)".)
 
 ---
 
 ## Feature Landscape
 
-Features are organized by capability area (per the orchestrator's grouping brief), with each row tagged Table Stake (TS) / Differentiator (DIFF) / Anti-Feature (ANTI). Complexity is **L**ow / **M**ed / **H**igh. "Doc" = source Google Doc, "Slide" = output Google Slides page.
+Each row is tagged **TS** (Table Stake), **DIFF** (Differentiator), or **ANTI** (Anti-Feature). Complexity is **L**ow / **M**ed / **H**igh. ID references map to active requirements in `PROJECT.md` (e.g. `OPS-01`, `PARSE-03`, `TOC-02`) where applicable.
 
-### 1. Ingestion — getting Docs from Drive
+### 1. CLI & Build Lifecycle
 
-| Feature | Category | Complexity | Why |
-|---|---|---|---|
-| Google OAuth / service-account auth (read Docs, write Slides) | TS | L | Non-negotiable. Docs/Slides APIs both require it; user already has Google account. Source: [Docs API auth](https://developers.google.com/workspace/docs/api/auth), [Slides API auth](https://developers.google.com/workspace/slides/api/scopes). |
-| List/select recipe Docs from a source Drive folder | TS | M | The whole point — batch input. Drive `files.list` with `q: mimeType = 'application/vnd.google-apps.document' AND '<folderId>' in parents` is the standard pattern. Source: [Docs API — Document](https://developers.google.com/workspace/docs/api/concepts/document). |
-| Resolve Drive folder by name/ID from CLI flag | TS | L | UX minimum — user shouldn't paste 44-char folder IDs. |
-| Persist a manifest of last-run (doc-id ↔ slide-id) for incremental re-runs | DIFF | M | Lets `docbuilder update` skip unchanged Docs and re-target only edited ones. Big quality-of-life win for a "re-do when one recipe changes" workflow. |
-| Watch folder for changes (auto-trigger) | ANTI | M | Scope creep. CLI invocation on demand is enough for a personal tool. |
+| Feature | Cat | Complexity | Why | Dependencies |
+|---|---|---|---|---|
+| `docbuilder build` produces HTML preview + `.pptx` from a source folder | TS | M | The one-command core value. Without it, no book. | OPS-01, INGEST-01, PARSE-01, OUT-01 |
+| `docbuilder validate <file.docx>` parses a single file and prints the IR | TS | M | Lets the user debug a single recipe without re-running the whole build. Idempotent and side-effect-free. (Required by 01-PLAN §"01-02 → 5") | OPS-01, PARSE-01..05 |
+| `docbuilder clean` removes the build output directory | TS | L | Reset state for a fresh build; needed when changing page size or templates radically. | OUT-01 |
+| File-based configuration (`docbuilder.toml`) | TS | L | Single source of truth for paths, template assignment, TOC order, book title. User is technical, TOML is the standard. (OPS-02) | — |
+| Auto-generated `--help`, `--version`, shell completion | TS | L | Typer provides these for free; not using them = visible regression. (OPS-01) | — |
+| Build log with progress (Rich progress bar) | TS | L | Even a small dataset of 50–100 recipes benefits from a progress bar. Free with Rich. | OPS-01 |
+| Build report at the end (N recipes, M sections, T warnings) | TS | L | Tells the user "I processed 84 recipes in 7 sections; 1 recipe in `Recette Ancien Format/` triggered a warning". | PARSE-01 |
+| Fail-fast with clear error on missing source folder / bad TOML | TS | L | Generic CLI hygiene. | OPS-01, OPS-02 |
+| **`docbuilder watch`** auto-rebuilds on source file change | ANTI | M | Explicitly Out of Scope in 01-PLAN §"Out of Scope". User runs `build` manually. v1.x seam. | — |
 
-### 2. Parsing — Docs → Intermediate Representation (IR)
+### 2. Ingestion — finding recipes on disk
 
-| Feature | Category | Complexity | Why |
-|---|---|---|---|
-| Pull full Doc content via `documents.get` | TS | M | Core input step. Returns the full `Body` → `StructuralElement` → `Paragraph` / `ParagraphElement` tree. Source: [Docs API — Structure](https://developers.google.com/workspace/docs/api/concepts/structure). |
-| Preserve headings (Title, H1–H6) | TS | M | "Heading" is the only reliable way to identify the recipe title and any section labels without NLP. Source: [Docs API paragraph styles](https://developers.google.com/workspace/docs/api/concepts/structure). |
-| Preserve lists (bulleted + numbered) | TS | M | Recipe ingredients and steps are almost always lists. Losing list-ness is the single most visible quality regression. |
-| Preserve inline text formatting (bold, italic, underline) | TS | L | Cheap; preserved via `TextStyle` in the Doc JSON. |
-| Preserve paragraph-level alignment + line spacing hints | TS | L | Cheap; preserved via `ParagraphStyle`. |
-| Preserve Doc ID + Doc name as metadata on each IR node | TS | L | Foundation for traceability — TOC, "back to source" links, and global edit targeting all depend on this. |
-| Persist IR to disk (JSON) between runs | DIFF | M | Decouples ingest from layout, enables fast re-runs and global edits without re-parsing. This is the "parse to IR, not direct Doc→Slide streaming" decision in PROJECT.md, made explicit. |
-| Auto-detect "Ingredients" vs "Steps" / recipe-NLP | ANTI | H | Explicitly Out of Scope in PROJECT.md. Recipe authors in this tool will follow a convention; we don't read it for them. |
-| Preserve tables, comments, suggestions, footnotes, tab structure | ANTI | M | Tables-as-content (vs tables-as-grid-layout) and collaboration artifacts are not part of the recipe-book use case; parsing them adds complexity for zero value. |
-| Convert `AutoText` (page numbers) | ANTI | L | Book uses real page numbers from printed page, not from Doc. |
+| Feature | Cat | Complexity | Why | Dependencies |
+|---|---|---|---|---|
+| Recursive walk of `data/Recettes/` to find every `.docx` | TS | L | The whole input step. Without it, no recipes. (INGEST-01) | OPS-01 |
+| Section inferred from immediate parent folder (no nested folder logic in v1) | TS | L | Folder hierarchy IS the section structure per PROJECT.md. Sub-folder depth > 1 not in the dataset. | INGEST-01 |
+| Skip hidden / dotfile / non-`.docx` files | TS | L | Standard walker hygiene; prevents `.DS_Store`, `Thumbs.db`, etc. from polluting the build. | INGEST-01 |
+| Empty folders logged at debug level, don't error | TS | L | Real folder has occasional empty placeholders. (01-PLAN §"01-01 → 4") | INGEST-01 |
+| `Recette Ancien Format/` flagged in the build log as a legacy folder | DIFF | L | Pragmatic: user has 9 folders of recipes; one is "old format" with possible inconsistencies. Warning is enough. (01-PLAN §"01-01 → 4") | INGEST-01 |
+| Per-folder template assignment via `[templates.folders]` in TOML | DIFF | M | Same section can have one layout; different sections get different layouts. Standard pattern for any "book of N categories" generator. | OPS-02, OUT-03 |
+| Per-recipe template override via `[templates.recipes]` in TOML | DIFF | L | Single oddball recipe can use a different layout without re-organizing folders. | OPS-02, OUT-03 |
+| Stable `recipeId` derived from filename (slug) | TS | L | The only reliable identifier — no Google Doc IDs, no content hashes needed. (OUT-07) | INGEST-01 |
+| **Multi-folder source support** (e.g., a `Bonus/` and an `Autres/` source both contributing to the same book) | ANTI | M | Explicitly Out of Scope. Single `data/Recettes/` root only. v1.x seam. | — |
 
-### 3. Image Handling
+### 3. Parsing — `.docx` → Recipe IR
 
-| Feature | Category | Complexity | Why |
-|---|---|---|---|
-| Re-embed Doc images onto the corresponding slide | TS | M | A recipe book without pictures is broken. Slides `createImage` requires a **publicly accessible URL**; the work is making the image reachable. Source: [Add images to a slide](https://developers.google.com/workspace/slides/api/guides/add-image). |
-| Preserve image order relative to surrounding text | TS | M | Read inline-image `startIndex` and insert in document order on the slide. Source: [Docs API structure — InlineImage](https://developers.google.com/workspace/docs/api/concepts/structure). |
-| Stay within Slides image limits (≤50 MB, ≤25 MP, PNG/JPEG/GIF) | TS | L | API hard limit. Mostly relevant for very large food photos; most recipes are fine. Source: [Slides API image guide](https://developers.google.com/workspace/slides/api/guides/add-image). |
-| Use existing image in Drive as a single source of truth (don't duplicate) | DIFF | M | Avoids wasting Drive quota; user re-edits the source image once. Trade-off: image must be readable by the Slides service. |
-| Local image cache (download once, re-upload only on change) | DIFF | M | Performance on re-runs; also sidesteps the "public URL" issue if combined with a tiny local HTTP server during the batch update. |
-| Auto-crop, color-correct, retouch images | ANTI | H | Cookbook tools (Blurb BookWright) do this; requires a third-party image pipeline. Out of scope — user picks/processed images in their Doc. |
-| Re-anchor floating/wrapped images (text wrap) | ANTI | H | Doc's "wrap text" doesn't map cleanly to Slides' free-form positioning. Acceptable to fall back to "inline image, top-to-bottom flow on slide." |
+| Feature | Cat | Complexity | Why | Dependencies |
+|---|---|---|---|---|
+| Pure-data Recipe IR (Pydantic v2) — no I/O beyond reading the `.docx` | TS | M | Core architectural decision. The IR is the contract between parser and renderer. Unit-testable without mocks. (PARSE-01, PARSE-05) | — |
+| Preserve headings (`Title`, `Heading 1`, `Heading 2`) | TS | M | "Heading" is the only reliable way to identify the recipe title and any section labels without NLP. (PARSE-04) | PARSE-01 |
+| Preserve lists (bulleted + numbered) | TS | M | Recipe ingredients and steps are almost always lists. Losing list-ness is the single most visible quality regression. (PARSE-04) | PARSE-01 |
+| Preserve inline text formatting (bold, italic, underline) | TS | L | Cheap; the run-level `TextStyle` is exposed by `python-docx`. (PARSE-04) | PARSE-01 |
+| Preserve paragraph-level alignment + style hints | TS | L | Cheap; needed for "centered subtitle" or "heading-styled paragraph" in templates. (PARSE-04) | PARSE-01 |
+| Section-role heuristic: heading text matches `^ingredients?$` / `^steps?$` / `^method$` / `^notes?$` exactly (case-insensitive, accents tolerated) | TS | M | The v1 contract. Templates render sections differently based on role. (PARSE-02) | PARSE-01, PARSE-04 |
+| Everything else is `body` (section-agnostic) | TS | L | Per PARSE-02: parser never *requires* a specific section. A `.docx` with no headings produces a single `body` section. (PARSE-02) | PARSE-01 |
+| Inline image extraction with bytes + alt text + position (EMUs) | TS | M | A recipe book without pictures is broken. Position is needed for layout decisions. (PARSE-03) | PARSE-01 |
+| Image dedup by sha256 — multiple recipes sharing one image produce one file on disk, many `Image` records | DIFF | M | Avoids wasted disk and PPTX size. A user with 80 recipes and 30 stock photos benefits immediately. (PROJECT.md §"Key Decisions") | PARSE-03 |
+| Parser is unit-testable without mocks (pure function `parse_recipe(path) -> Recipe`) | TS | L | Allows golden-fixture tests with real `.docx` files. Removes the need for vcrpy-style HTTP recording. (PARSE-05) | PARSE-01..04 |
+| **Tables in IR** (multi-column table cells, merged cells) | ANTI | M | Explicitly Out of Scope. Tables degrade to text in v1. v1.x seam. | — |
+| **Auto-detect Ingredients vs Steps beyond simple heading match** (recipe-NLP, position-based heuristics, learned classifier) | ANTI | H | Explicitly Out of Scope. Users follow a convention; we don't read it for them. v2 if proven need. | — |
+| **Comments / track-changes / footnotes** in IR | ANTI | M | Recipe books don't ship with these; not in user's dataset. | — |
+| **DOCX→DOCX fidelity** (round-trip preserved comments, fields, mail-merge, etc.) | ANTI | H | The output is `.pptx`, not `.docx`. The IR is lossy by design. | — |
 
-### 4. Layout / Templating
+### 4. Templating & Layout
 
-| Feature | Category | Complexity | Why |
-|---|---|---|---|
-| Apply a master template (font, color palette, cover, default text styles) | TS | M | "Consistent layout across slides" is in PROJECT.md (`OUT-03`, `OUT-04`). Without this, each slide looks hand-rolled. |
-| Book-sized slide dimensions (custom page size, e.g., 6×9 in trade book or 8.5×11 magazine) | TS | L | PROJECT.md says "output is intended to be exported as a book" (`PRINT-01`). Slides `updatePageProperties` (in `batchUpdate`) sets this. Source: [Create and manage presentations](https://developers.google.com/workspace/slides/api/guides/presentations). |
-| Cover slide + section dividers + blank/closing slides | TS | M | A "book" needs a cover and (optionally) dividers. The Slides API exposes `CreateSlideRequest` with `LayoutReference` for predefined layouts. |
-| One slide (or one slide group) per recipe | TS | M | The core unit. The IR must already have stable recipe IDs for this to be re-runnable. |
-| Configurable template (user-editable YAML/JSON) | DIFF | M | Replaces "hardcoded theme" with "what the user wants for this book." Project's user is technical; YAML fits. |
-| Reorder recipes (drag-to-reorder CLI) | DIFF | M | Cookbooks are usually ordered by category (Starters → Mains → Desserts). Without reorder, recipes are in Drive-file-id order. |
-| Section dividers (per category) | DIFF | M | Cookbook convention. Needs category metadata on each recipe (free-form tag in Doc title, or front-matter config). |
-| Source-Doc name + page reference on each slide (footer) | DIFF | L | Print-time provenance: "Recipe 12 — Page 47 — from `brownies.docx`". Built on top of the preserved Doc ID metadata. |
-| Per-recipe author/byline | DIFF | L | Common in multi-author cookbooks. Free-form Doc metadata → footer text. |
-| Per-recipe image-grid layout (hero + thumbnails) | ANTI | H | Layout polish — explicitly out of scope per PROJECT.md ("final layout polish happens manually in Slides"). |
-| Drop-cap, custom typography, mixed fonts | ANTI | M | Print-design concerns. Tool delivers structure; Slides user finalizes. |
-| Recipe-card sized frames (2-column spread) | ANTI | H | The user wants a single-column printed book per PROJECT.md. Multi-column layout is a different artifact (InDesign/Inscape territory). |
+| Feature | Cat | Complexity | Why | Dependencies |
+|---|---|---|---|---|
+| 3–5 layout templates shipped by default (`simple`, `image-top`, `image-left`, `two-column`, `cover`) | TS | M | Coverage for the dataset's visual range without forcing the user to write templates. (01-PLAN §"01-03 → 1") | OUT-03 |
+| Per-template Python renderers (not pure Jinja2) — each template owns both its HTML and PPTX rendering | DIFF | M | PPTX needs imperative `python-pptx` calls anyway; this gives full control over both outputs. The `template.json` declares which IR fields it uses so the build can warn on missing data. (01-PLAN §"01-03 → 1") | PARSE-01, OUT-01, OUT-02 |
+| User can drop a new template in `templates/<name>/` and reference it in TOML | DIFF | M | Extensibility without code changes. Standard pattern for any "templated document" tool (pandoc, quarto, marp). | OUT-03, OPS-02 |
+| Jinja2 used only for the page chrome (header, footer, page number) and the TOC wrapper | DIFF | L | Lightweight templating for the boring repeating bits. Not for the recipe body — that's Python renderers. (01-PLAN §"01-03 → 2") | OUT-01 |
+| Assignment resolver: per-recipe override → per-folder default → global default | TS | M | Three-level override is the standard pattern for any template-driven tool. (01-PLAN §"01-03 → 3") | OPS-02 |
+| Logs the chosen template at info level | TS | L | "I rendered `tarte-au-citron.docx` with `image-top`" — answers "why did my recipe look weird?" instantly. | assignment resolver |
+| Section divider page (one slide / page per section, before the first recipe) | TS | M | Visual structure of a book. Without it, recipes are a flat list. | TOC-01, OUT-03 |
+| Cover slide (one slide / page at the start of the book) | TS | M | Every book has a cover. `cover` template + book title from config. | OUT-01, OPS-02 |
+| **`Recette Ancien Format/` recipes default to `simple` template** | DIFF | L | Pragmatic: legacy recipes render with the safest layout; warning in build log. (01-PLAN §"01-01 → 4", §"Key Decisions") | assignment resolver, INGEST-01 |
+| **Per-folder cover images** (different cover for each section) | ANTI | L | v1.x seam. Out of scope for v1. | — |
+| **Custom typography / drop-caps / mixed-font recipes** | ANTI | M | Print-design concerns. Tool delivers structure; final polish happens in PowerPoint/Keynote. | — |
+| **Multi-column spread layouts** (recipe-card sized frames) | ANTI | H | Different artifact (InDesign). User wants single-column printed book per PROJECT.md. | — |
 
-### 5. Global Edits
+### 5. HTML Preview Output
 
-| Feature | Category | Complexity | Why |
-|---|---|---|---|
-| Run a global edit on the existing deck (footer, font swap, color change) | TS | M | "EDIT-01" in PROJECT.md — without this, every change re-ingests everything. Slides API supports this directly via `replaceAllText`, `UpdateTextStyleRequest`, `UpdateShapePropertiesRequest` in `batchUpdate`. Source: [Merge data into Slides](https://developers.google.com/workspace/slides/api/guides/merge). |
-| Edit operations target the existing deck (don't rebuild from scratch) | TS | M | The whole point — preserves the user's manual layout work between runs. |
-| Edit operations are idempotent (safe to re-run) | TS | L | E.g., a footer-append that detects "footer already present" and replaces. |
-| A small set of pre-defined global edit commands (`add-footer`, `swap-font`, `add-tag`, `recolor`) | DIFF | M | Higher-level than raw Slides API. Maps to PROJECT.md's example: "add a footer with book title to every slide." |
-| Custom user-supplied edit operations | DIFF | H | Could be expressed as a template/JSON of `batchUpdate` request objects. Defer to v1.x once the standard set is proven. |
-| Undo a global edit | ANTI | M | Drive revision history already covers this for free (per PROJECT.md). |
+| Feature | Cat | Complexity | Why | Dependencies |
+|---|---|---|---|---|
+| Standalone HTML preview at `.build/book/index.html` (browser-viewable) | TS | M | Lets user iterate on templates without round-tripping through PowerPoint. The single biggest iteration-speed win of the local-only design. (OUT-01) | OUT-01, OUT-02 |
+| Each recipe gets its own page at `.build/book/pages/<section>/<recipe_id>.html` | TS | M | Permalinks to a single recipe; back-button from a section page works. (01-PLAN §"01-03 → 4") | OUT-01, OUT-02 |
+| Section dividers get their own pages | TS | L | Same reason — they should be linkable. | TOC-01 |
+| TOC links to section dividers and recipes via HTML `<a href>` | TS | L | Standard web navigation. (TOC-02) | TOC-01, OUT-01 |
+| Build is browser-portable (no external CDN, no JS-required-to-render) | DIFF | L | Local CLI philosophy: zero network means the preview works fully offline. (PROJECT.md §"Constraints") | OUT-01 |
+| CSS for templates lives in `templates/<name>/style.css` (loaded from disk) | DIFF | L | Templates own their visual style, no global stylesheet sprawl. | OUT-03 |
+| **Live-reload via `docbuilder watch`** | ANTI | M | v1.x seam. v1 just rebuilds on `docbuilder build` (browser refresh). | — |
+| **WYSIWYG GUI editor for templates** | ANTI | H | Out of scope. User edits HTML in any text editor and re-runs. | — |
 
-### 6. Table of Contents
+### 6. PPTX Output
 
-| Feature | Category | Complexity | Why |
-|---|---|---|---|
-| Auto-generated TOC slide listing every recipe with its page number | TS | M | "OUT-02" in PROJECT.md — explicit requirement. |
-| TOC page numbers reflect the **actual** slide order in the deck | TS | M | Numbers must be stable across re-runs → depends on stable recipe IDs + deterministic slide ordering. |
-| TOC entries are hyperlinks to their target slide | DIFF | L | Click-to-jump in Slides; trivial via `batchUpdate` link request. |
-| TOC uses the same master template (font, color) | DIFF | L | Just renders TOC with the same text styles as the rest. |
-| Multi-level TOC (categories → recipes) | DIFF | M | Cookbook convention. Depends on section-divider feature being present. |
-| Index (alphabetical, by ingredient) | ANTI | H | Cookbook tools offer this; out of scope. Re-doing on every re-run is expensive. |
+| Feature | Cat | Complexity | Why | Dependencies |
+|---|---|---|---|---|
+| `python-pptx`-generated `.pptx` at `.build/book/book.pptx` | TS | M | The deliverable. Opens in PowerPoint/Keynote/LibreOffice, importable to Google Slides. (OUT-01) | OUT-01 |
+| One slide per recipe | TS | M | The core unit. (OUT-02) | PARSE-01, OUT-01 |
+| Layout is consistent across all recipes that share a template | TS | M | The whole reason for a template engine. (OUT-03) | OUT-03 |
+| TOC slide with hyperlinks to each recipe slide | TS | M | "OUT-02" in old plan (carried over). (TOC-01, TOC-02) | TOC-01 |
+| Section divider slides | TS | M | Visual structure of the book. | TOC-01, OUT-03 |
+| Cover slide (first slide) | TS | L | Book convention. | OUT-01 |
+| PPTX page size configurable (book trim, e.g. 6×9 in, A5, Letter) | DIFF | L | Recipe book ≠ 16:9. The "print-ready" part of the value prop. (01-PLAN §"01-03 → 5", §"Open Questions 1") | OUT-01 |
+| Images embedded with preserved aspect ratio (EMUs from IR honored) | TS | M | Image extraction is wasted if the picture is squashed. (PARSE-03, 01-PLAN §"01-03 → 6") | PARSE-03, OUT-02 |
+| Aspect-ratio fallback: missing EMUs → fit to placeholder box | TS | L | Real `.docx` images sometimes lack EMU metadata. Don't crash; do the sensible thing. | PARSE-03 |
+| Build produces a `.pptx` that opens cleanly in PowerPoint, Keynote, AND LibreOffice (no editor-specific hacks) | DIFF | M | The output must travel across the user's tool chain. python-pptx's defaults are mostly safe; tested in 01-PLAN §"01-03 → Verification". | OUT-01 |
+| **`Sec-divider with real PPTX page numbers in TOC** | ANTI | M | PPTX page numbers are not stable across editors. The TOC entries show recipe title + section name; that's the v1 contract. (PROJECT.md §"Out of Scope") | — |
+| **Two-page-spread / facing-page layout** | ANTI | H | Print-design territory. User imports `.pptx` into a real layout tool if they need it. | — |
+| **Per-slide-by-slide hand-crafted control** (drop-in XML manipulation, master slides) | ANTI | H | The user is the layout editor; the tool delivers structure. | — |
 
-### 7. Export
+### 7. Table of Contents
 
-| Feature | Category | Complexity | Why |
-|---|---|---|---|
-| Generated deck lives in user's Drive (configurable folder) | TS | L | Default behavior: Slides API creates in root, then Drive `files.update` moves it. Source: [Create and manage presentations](https://developers.google.com/workspace/slides/api/guides/presentations). |
-| Documented one-click "File → Download → PDF" path for the user | TS | L | PRINT-02 in PROJECT.md. Slides UI handles this; tool just needs to print the URL at the end. |
-| Tool emits a direct URL to the generated deck | TS | L | `https://docs.google.com/presentation/d/<id>/edit`. |
-| Optional: `docbuilder pdf` downloads PDF via Slides export | DIFF | M | Drive `files.export` with `application/pdf` mime. Useful for CI, but not the primary path. |
-| Direct print-ordering integration (Blurb API, Ingram, etc.) | ANTI | H | Out of scope. User exports PDF and uploads to their printer of choice. |
-| ePub / Kindle export | ANTI | M | Different artifact (reflowable), not in PROJECT.md. |
-| ODF/PowerPoint export | ANTI | M | User can do this from Slides UI if they need it. |
+| Feature | Cat | Complexity | Why | Dependencies |
+|---|---|---|---|---|
+| TOC inferred from folder hierarchy (one entry per recipe, grouped by section) | TS | M | The whole "book" model. (TOC-01) | INGEST-01 |
+| Section order configurable via `[toc].order` in TOML; falls back to alphabetical | DIFF | M | User has accented French folder names (`Déjeuners et collations`); explicit order avoids locale surprises. (01-PLAN §"01-01 → 3", §"Key Decisions") | OPS-02, TOC-01 |
+| TOC entries link to their recipe (HTML `<a href>` + PPTX slide-link) | TS | M | The TOC must be navigable. (TOC-02) | TOC-01, OUT-01 |
+| TOC is regenerated on every build (no caching) | TS | L | For a dataset of 50–100 recipes, generation is sub-second. Caching is complexity for no gain. (TOC-03) | TOC-01, OUT-01 |
+| TOC shows recipe title + section name (no page numbers) | TS | L | Per v1 contract — see §"6 → PPTX Output" anti-feature. (PROJECT.md §"Out of Scope") | TOC-01 |
+| Multi-level TOC (Section → recipes) | TS | M | Free given folder hierarchy. | TOC-01 |
+| **Alphabetical index (by ingredient)** | ANTI | H | Cookbook convention, but expensive to maintain; v2 if proven need. | — |
+| **List of figures / list of tables** | ANTI | M | The dataset doesn't need these; v2 if proven need. | — |
 
-### 8. CLI / UX
+### 8. Configuration
 
-| Feature | Category | Complexity | Why |
-|---|---|---|---|
-| Local CLI / single binary / single Python entry point | TS | M | "OPS-01" in PROJECT.md. User is technical. |
-| `docbuilder build --folder <id> --template <path>` one-shot flow | TS | M | Success metric is "one-command end-to-end." |
-| `docbuilder update` — incremental rebuild (re-parses only changed Docs) | DIFF | M | Cookbook authoring is iterative. This is the "re-do all of the above when one recipe changes" friction-killer from PROJECT.md. |
-| `docbuilder edit <command>` — pre-defined global edits (footer, font, tag) | DIFF | M | Couples to the global-edits feature above. |
-| Credentials via env var or local config, never committed | TS | L | "OPS-02" in PROJECT.md. Standard pattern: `~/.config/docbuilder/credentials.json` + `.gitignore`. |
-| Structured progress output (which recipe is being processed) | TS | L | For a 50-recipe book, the user wants to see progress. |
-| Dry-run mode (`--dry-run` lists planned actions) | DIFF | L | Cheap to add; high signal for debugging. |
-| A small web UI / WYSIWYG preview | ANTI | H | Personal CLI tool. The final visual layout happens in Slides UI itself. |
-| Real-time collaboration / multi-user | ANTI | H | PROJECT.md: "single-user local CLI." |
-| Notifications (email, Slack) when build finishes | ANTI | M | Personal tool — terminal output is enough. |
-| Automatic retry on transient API errors | DIFF | L | Google APIs occasionally 429/5xx. Exponential-backoff wrapper is ~30 lines. |
-| Caching of `documents.get` responses on disk | DIFF | M | Speeds up `update`. Couples to IR persistence above. |
-| Versioning / rollback of generated decks | ANTI | L | PROJECT.md: "user manages via Google Drive revision history." |
+| Feature | Cat | Complexity | Why | Dependencies |
+|---|---|---|---|---|
+| `docbuilder.toml` at project root, parsed via stdlib `tomllib` (Python 3.11+) | TS | L | No extra dep, no secrets to leak. (OPS-02) | Python ≥3.11 |
+| Schema: `[source]`, `[output]`, `[toc]`, `[templates]`, `[templates.folders]`, `[templates.recipes]` | TS | M | Already specified in 01-PLAN §"01-01 → 3". Each section's purpose is self-evident. | — |
+| Missing config file → use defaults (sensible: `data/Recettes`, `.build/book`, `simple` template) | DIFF | L | "Zero-config reasonable defaults" is the local-CLI philosophy. User runs `docbuilder build` with no setup and gets something useful. | OPS-02 |
+| Invalid TOML → fail-fast with line/column + clear error | TS | L | Standard CLI hygiene. | OPS-02 |
+| **YAML / JSON config alternative** | ANTI | L | TOML is the standard for Python CLIs in 2026. Not adding YAML. | — |
+| **`.env` file support** | ANTI | L | No secrets to load. The tool makes no network calls. (PROJECT.md §"Constraints") | — |
+
+### 9. Build Safety & Reproducibility
+
+| Feature | Cat | Complexity | Why | Dependencies |
+|---|---|---|---|---|
+| Atomic build (write to `.build/book/.tmp/`, rename on success) | TS | M | Partial failures must not corrupt the previous successful build. (PROJECT.md §"Key Decisions") | OUT-01 |
+| Build is idempotent: two consecutive `docbuilder build` with no source change produce byte-identical output (modulo timestamps) | DIFF | M | Catches regressions in the renderer; matches the "template is the iteration surface" model. (01-PLAN §"01-03 → Verification → idempotency") | OUT-01 |
+| Failed build leaves the previous successful build in place | TS | L | Same atomicity principle — partial-failure safety. | OUT-01 |
+| Clear error on malformed `.docx` (with file path, not a stack trace) | TS | L | Real `.docx` files occasionally corrupt; user must know which one. | PARSE-01 |
+| Validate-before-build: `docbuilder build --check` parses every `.docx` without writing output | DIFF | L | Cheap CI hook; same engine as `validate` subcommand. | PARSE-01 |
+| **Build cache keyed on file mtime** (skip unchanged recipes) | ANTI | M | For ~100 recipes a fresh build is sub-second; not worth caching. v2 if dataset grows. | — |
+
+### 10. Documentation & Onboarding
+
+| Feature | Cat | Complexity | Why | Dependencies |
+|---|---|---|---|---|
+| README covers: install (`uv sync`), first run, adding recipes, adding templates, the "open `.pptx` in Google Slides" handoff | TS | M | Without it, the tool is unusable by anyone but the author. (OPS-03) | OPS-01..03 |
+| Example fixtures in `examples/` (a small folder of sample `.docx` files) | DIFF | L | Lets a new user run `docbuilder build --source examples/` to see it work. | OUT-01 |
+| **Interactive tutorial** (`docbuilder tutorial`) | ANTI | M | README is enough for a single technical user. | — |
+
+### 11. Testing
+
+| Feature | Cat | Complexity | Why | Dependencies |
+|---|---|---|---|---|
+| Unit tests for the parser with 5+ golden `.docx` fixtures (text-only, standard recipe, image-heavy, accented French, tables-degraded) | TS | M | Parser is the load-bearing component; goldens are the only way to test rich-text extraction honestly. (01-PLAN §"01-02 → Verification") | PARSE-01..05 |
+| Snapshot tests for templates (parse the rendered `.pptx` back, assert slide count + text + image count + positions) | TS | M | Catches template regressions. (01-PLAN §"01-03 → Verification") | OUT-01..03 |
+| Test image dedup: identical image in two recipes → one file on disk + two IR records | TS | L | Locks the dedup behavior. | PARSE-03 |
+| Test section-role heuristic: `Ingrédients` (with é) → `ingredients`; `Step-by-step` → `body` | TS | L | Locks the parsing contract — users care about the é being recognized. | PARSE-02 |
+| Test folder walker: empty folder, hidden file, nested folder, non-`.docx` | TS | L | Walker is the front door; the test surface is small. | INGEST-01 |
+| Test assignment resolver: recipe override > folder default > global; missing default → fall through; missing global → clear error | TS | L | Three-level override = three test cases + a few edge cases. | OUT-03 |
+| Test TOC integrity: count(slides) = 1 (TOC) + len(sections) + sum(recipes_per_section) for both HTML and PPTX | TS | L | One assertion catches a lot of off-by-one errors. | TOC-01..03 |
+| **Live Google Slides round-trip tests** | ANTI | H | Out of scope. No Google API in the tool. | — |
+| **Visual regression tests on rendered HTML** (pixel diff) | ANTI | M | Local build is fast; user re-runs and looks in the browser. | — |
 
 ---
 
 ## Feature Dependencies
 
 ```
-[Google Auth]
-    └──requires──> [List Docs from folder]
-                       └──requires──> [Fetch Doc content (documents.get)]
-                                          │
-                                          ├──> [Parse to IR]
-                                          │       │
-                                          │       └──> [Persist IR to disk] ──enhances──> [docbuilder update]
-                                          │
-                                          ├──> [Re-embed images]  ──conflicts──> [Auto-crop images]   (chose A)
-                                          │
-                                          └──> [Preserve Doc ID + name]
-                                                  │
-                                                  └──> [TOC + page numbers]   (B requires A; A requires stable ordering)
-                                                  └──> [Global edit targeting by recipe ID]
+OPS-01 (Typer CLI)
+  └──requires──> OPS-02 (TOML config)
+  └──requires──> INGEST-01 (folder walker)
+  └──enhances──> All subcommands (build / validate / clean)
 
-[Master template] ──applied at──> [Create Slides deck] ──adds──> [One slide per recipe]
-                                                                          │
-                                                                          └──> [Reorder recipes]  (D requires C; C requires A)
+INGEST-01 (folder walker)
+  └──requires──> OPS-01, OPS-02
+  └──produces──> Section tree + Recipe stubs
+  └──enhances──> DIFF: per-folder template assignment
 
-[Existing deck] ──target of──> [Global edit commands]   (E requires the deck already exists → F must come first)
-[Existing deck] ──target of──> [TOC link generation]    (same)
+PARSE-01..05 (.docx → IR)
+  └──requires──> INGEST-01 (input path)
+  └──produces──> Recipe IR (Pydantic)
+  └──enhances──> PARSE-03: image extraction → image dedup
+
+OUT-01 (HTML preview + .pptx output)
+  └──requires──> PARSE-01, OUT-03 (templates)
+  └──produces──> .build/book/
+  └──enhances──> TOC-01..03 (TOC slide + section dividers)
+
+OUT-03 (template-driven layout)
+  └──requires──> PARSE-01 (IR schema is the contract)
+  └──requires──> OPS-02 (template assignment config)
+  └──enhances──> All 5 default templates
+
+TOC-01 (Table of Contents)
+  └──requires──> INGEST-01 (section order)
+  └──requires──> OUT-01 (TOC slide/page)
+  └──enhances──> TOC-02 (links)
+
+DIFF: HTML preview (browser-portable)
+  └──enhances──> OPS-01 (build is fast + offline → iteration loop)
+
+DIFF: Atomic build (.tmp/ → rename)
+  └──enhances──> OUT-01 (failed build never overwrites good one)
+
+ANOTHER-DIFF: Image dedup (sha256)
+  └──requires──> PARSE-03 (image extraction)
+  └──enhances──> OUT-01 (PPTX size stays small for shared assets)
 ```
 
-### Dependency notes
+### Dependency Notes
 
-- **TOC requires stable recipe-ID + slide-order scheme.** Without stable IDs, every re-run re-numbers the TOC. Implementation: assign each recipe a slug (Doc-name slug or a user-supplied id) at parse time; record the doc-id ↔ slide-id ↔ recipe-id ↔ slide-position manifest. TOC generation is a deterministic function of that manifest.
-- **Global edits require the deck to exist.** Therefore any `edit` command assumes a prior `build` or `update`; the CLI should error out helpfully if no manifest is found.
-- **Re-embed images conflicts with auto-crop:** auto-cropping is a write transformation; re-embedding is a copy-by-reference operation. Picking one matters — and the project (per its Out-of-Scope) picks re-embed-only. Document this in the planner so they don't accidentally couple these features.
-- **Reorder requires stable recipe IDs.** The reorder step changes *slide order* but not *recipe identity*; TOC must be re-generated after reorder.
+- **PARSE must precede OUT**: the IR schema is the contract; renderers consume it. This is the foundational two-stage pattern in PROJECT.md.
+- **Template assignment requires TOML config + IR**: without a stable `recipeId` (OUT-07) and a section name from the folder walker, the assignment resolver has nothing to match against.
+- **TOC depends on section ordering being resolved**: if `[toc].order` is in TOML, it's read at config load; otherwise alphabetical happens at walker time. Either way, TOC builds after walker.
+- **HTML preview and PPTX share per-template Python renderers**: writing one renderer = both outputs get the new layout. This is the "single source of truth for layout" payoff.
+- **Image dedup is independent of everything else**: it's an optimization that lives entirely inside `ir/images.py`; renderers just see `Image` records with `local_path` and don't care if multiple recipes share the file.
+
+### Conflicts (features that should NOT be combined)
+
+- **Watch mode ↔ explicit-build-only philosophy**: auto-rebuild is a v1.x seam; in v1 the user is responsible for running `build`. Adding watch mode in v1 would contradict the "template is the iteration surface, you re-run when you want to" stance.
+- **PDF export ↔ zero-network contract**: PDF via Chrome headless / weasyprint is local, but the user can already get PDF via PowerPoint/Keynote. Adding it in v1 is scope creep (deferred to v1.x).
+- **Image optimization ↔ pass-through simplicity**: adding Pillow is one line in `pyproject.toml` but introduces a rendering pipeline with format-conversion edge cases. Keep the `.pptx` honest to the source for v1.
+- **Recipe-NLP ↔ "section-agnostic IR"**: the v1 IR treats all paragraphs as `body` except for exact heading matches. Adding NLP-style detection breaks the IR's contract and would require re-designing the parser.
 
 ---
 
 ## MVP Definition
 
-### Launch with (v1) — minimum to validate the concept
+### Launch With (v1) — P1
 
-- [ ] **Google OAuth / service-account auth** — without it, nothing else runs.
-- [ ] **List recipe Docs from a folder by ID** — primary input.
-- [ ] **Parse a single Doc → in-memory IR** (title, body sections, lists, inline images, basic text formatting, Doc ID/name).
-- [ ] **Create a new Slides deck** with book-sized page dimensions.
-- [ ] **Add one slide per recipe** to the deck, populated from the IR.
-- [ ] **Re-embed images on the slide** (using their existing Drive URL or uploaded copy).
-- [ ] **Apply a master template** (single hardcoded theme is fine for v1; YAML comes later).
-- [ ] **Add a cover slide + TOC slide** at the front of the deck, with TOC entry = recipe title and "page" = current slide position.
-- [ ] **Move the generated deck to a user-specified Drive folder**.
-- [ ] **Print a success message with the deck URL** at the end.
-- [ ] **Credentials in env var / local config, never committed.**
-- [ ] **One CLI command runs the whole pipeline.**
+Every item below is locked in `PROJECT.md` Active requirements and `oldplan/.planning/phases/01-foundation/01-PLAN.md`.
 
-### Add after validation (v1.x)
+- [x] **OPS-01** Typer CLI with `build` / `validate` / `clean` subcommands
+- [x] **OPS-02** `docbuilder.toml` via stdlib `tomllib`
+- [x] **OPS-03** README with install, first run, add-recipe, add-template, Google Slides handoff
+- [x] **INGEST-01** Recursive walk of `data/Recettes/`
+- [x] **PARSE-01..05** Pydantic v2 IR; headings, lists, formatting, images, section-agnostic, unit-testable
+- [x] **OUT-01** HTML preview + `.pptx` output (atomic, in `.build/book/`)
+- [x] **OUT-02** One slide per recipe
+- [x] **OUT-03** Template-driven consistent layout
+- [x] **OUT-07** `recipeId` from filename
+- [x] **TOC-01..03** TOC from folder hierarchy, with links, regenerated on every build
+- [x] **5 default templates** (`simple`, `image-top`, `image-left`, `two-column`, `cover`)
+- [x] **Per-folder + per-recipe template assignment** (via TOML)
+- [x] **Image dedup by sha256**
+- [x] **Build log with progress + final report** (Rich)
+- [x] **Unit + snapshot tests** for parser, templates, walker, resolver, TOC integrity
 
-- [ ] **Persist IR to disk** — enables `update` mode and faster iteration.
-- [ ] **`docbuilder update`** — incremental rebuild using the IR cache.
-- [ ] **YAML-configurable master template** (font, color, cover image).
-- [ ] **`docbuilder edit add-footer --text "..."`** — pre-defined global edit.
-- [ ] **`docbuilder edit swap-font --from Roboto --to Playfair`** — another pre-defined global edit.
-- [ ] **Section dividers (per category tag in config)**.
-- [ ] **Source-Doc name + page reference in slide footer**.
-- [ ] **`--dry-run` flag** for safe preview.
+### Add After Validation (v1.x) — P2
 
-### Future consideration (v2+)
+- [ ] **PDF export** (`docbuilder build --pdf` via weasyprint or Chrome headless) — *01-PLAN v1.x seam*
+- [ ] **Watch mode** (`docbuilder watch`) — *01-PLAN v1.x seam*
+- [ ] **Multi-folder source support** — *01-PLAN v1.x seam*
+- [ ] **Localized CLI / error messages (French)** — *01-PLAN v1.x seam*
+- [ ] **Table support in the IR** (currently degraded to text) — *01-PLAN v1.x seam*
+- [ ] **Image optimization via Pillow** (resize, format conversion) — *01-PLAN v1.x seam*
+- [ ] **Per-folder cover images** — *01-PLAN v1.x seam*
+- [ ] **EPUB / MOBI export** (for e-readers) — *01-PLAN v1.x seam*
+- [ ] **`docbuilder pull`** — Drive re-export into the local folder — *01-PLAN v1.x seam, post-Google-API-rejection*
 
-- [ ] **Custom user-supplied edit operations** (raw `batchUpdate` template, power-user feature).
-- [ ] **Multi-level TOC** (categories → recipes).
-- [ ] **PDF export from the CLI** (for CI / scripted builds).
-- [ ] **Alphabetical recipe index**.
-- [ ] **Per-recipe author/byline** (from Doc metadata or a `meta.json`).
-- [ ] **Recipe re-order via CLI** (`docbuilder reorder --from <id> --to-position N`).
-- [ ] **Local image cache** (download once, re-upload only on change).
-- [ ] **Auto-retry on transient 429/5xx with exponential backoff**.
-- [ ] **Watch folder mode** (if use case grows beyond a single user).
+### Future Consideration (v2+) — P3
+
+- [ ] **Recipe-NLP** for auto-detecting Ingredients vs Steps beyond simple heading match — *deferred per PROJECT.md §"Out of Scope"*
+- [ ] **PPTX page numbers in TOC** (unstable across editors) — *deferred per PROJECT.md §"Out of Scope"*
+- [ ] **Alphabetical index (by ingredient)** — cookbook convention, expensive
+- [ ] **List of figures / list of tables** — dataset doesn't need
+- [ ] **Build cache keyed on mtime** — only if dataset grows past ~500 recipes
+- [ ] **Visual regression tests on rendered HTML** — overkill for v1
+- [ ] **WYSIWYG template editor** — out of philosophy; the user is the editor
 
 ---
 
@@ -199,88 +277,89 @@ Features are organized by capability area (per the orchestrator's grouping brief
 
 | Feature | User Value | Implementation Cost | Priority |
 |---|---|---|---|
-| Google OAuth auth | HIGH | LOW | **P1** |
-| List Docs from folder | HIGH | MED | **P1** |
-| Parse Doc → IR (text + headings + lists) | HIGH | MED | **P1** |
-| Create Slides deck + add slides | HIGH | MED | **P1** |
-| Re-embed images | HIGH | MED | **P1** |
-| Book-sized page dimensions | HIGH | LOW | **P1** |
-| Cover slide | HIGH | LOW | **P1** |
-| TOC slide (title + page number) | HIGH | MED | **P1** |
-| Master template (hardcoded v1) | HIGH | MED | **P1** |
-| One-command end-to-end build | HIGH | LOW | **P1** |
-| Persist IR to disk | MED | MED | **P2** |
-| `update` command (incremental) | HIGH | MED | **P2** |
-| YAML template | MED | MED | **P2** |
-| `add-footer` global edit | MED | LOW | **P2** |
-| `swap-font` global edit | MED | LOW | **P2** |
-| Section dividers | MED | MED | **P2** |
-| Source-Doc footer reference | MED | LOW | **P2** |
-| `--dry-run` | MED | LOW | **P2** |
-| Auto-retry on 429/5xx | MED | LOW | **P2** |
-| Local image cache | MED | MED | **P3** |
-| Custom user-supplied edit ops | LOW | HIGH | **P3** |
-| Multi-level TOC | LOW | MED | **P3** |
-| PDF export from CLI | LOW | MED | **P3** |
-| Alphabetical recipe index | LOW | HIGH | **P3** |
-| Per-recipe byline | LOW | LOW | **P3** |
-| Recipe re-order CLI | LOW | MED | **P3** |
-| Watch folder mode | LOW | MED | **P3** |
+| `docbuilder build` end-to-end | HIGH | MED | **P1** |
+| Folder walker (recursive, skip hidden) | HIGH | LOW | **P1** |
+| Recipe IR + parser (Pydantic) | HIGH | MED | **P1** |
+| Inline image extraction (bytes, EMU, alt) | HIGH | MED | **P1** |
+| 5 default templates shipped | HIGH | MED | **P1** |
+| HTML preview + `.pptx` output | HIGH | MED | **P1** |
+| TOC from folder hierarchy | HIGH | LOW | **P1** |
+| TOML config (paths, templates, TOC order) | HIGH | LOW | **P1** |
+| Atomic build (.tmp → rename) | HIGH | LOW | **P1** |
+| Per-folder + per-recipe template assignment | MED | MED | **P1** |
+| `docbuilder validate` subcommand | MED | LOW | **P1** |
+| `docbuilder clean` subcommand | MED | LOW | **P1** |
+| Build log + report (Rich) | MED | LOW | **P1** |
+| Image dedup by sha256 | MED | LOW | **P1** |
+| Unit + snapshot tests | HIGH | MED | **P1** |
+| **HTML preview browser-portable** (no external CDN) | **HIGH** | **LOW** | **P1 — differentiator** |
+| **Iteration loop: edit template → `build` → browser refresh** | **HIGH** | **LOW** | **P1 — differentiator** |
+| `Recette Ancien Format/` warning + `simple` default | LOW | LOW | P2 |
+| Configurable PPTX page size | MED | LOW | P2 |
+| `--check` flag (parse-only no write) | LOW | LOW | P2 |
+| `examples/` fixtures in repo | LOW | LOW | P2 |
+| PDF export (`--pdf`) | MED | MED | P2 (v1.x) |
+| Watch mode | MED | MED | P2 (v1.x) |
+| French CLI messages | LOW | MED | P3 (v1.x) |
+| Table support in IR | MED | MED | P2 (v1.x) |
+| Image optimization (Pillow) | MED | MED | P2 (v1.x) |
+| Multi-folder source | LOW | MED | P3 (v1.x) |
+| Per-folder cover images | LOW | LOW | P3 (v1.x) |
+| EPUB / MOBI export | LOW | HIGH | P3 (v1.x) |
+| Build cache (mtime) | LOW | MED | P3 (v2+) |
+| Recipe-NLP (auto-detect) | MED | HIGH | **ANTI for v1** (defer) |
+| PPTX page numbers in TOC | LOW | MED | **ANTI for v1** (defer) |
+| Alphabetical index | LOW | HIGH | **ANTI for v1** (defer) |
+| WYSIWYG template editor | LOW | HIGH | **ANTI** (philosophy) |
+| OAuth / Google API | n/a | n/a | **REJECTED** (per PROJECT.md §"Architecture pivot") |
+| Drive re-sync | n/a | n/a | **REJECTED** (per PROJECT.md §"Out of Scope") |
+| Edit engine / global edits via API | n/a | n/a | **REJECTED** (per PROJECT.md §"Architecture pivot") |
 
 **Priority key:**
-- **P1** — Must have for launch. Without these, the tool is either non-functional or fails its success metric ("one-command end-to-end conversion with correct TOC and no manual cleanup of structure").
-- **P2** — Should have, add as soon as core works. The single highest-leverage P2 is `update` (because the user's stated workflow is iterative editing of recipes).
-- **P3** — Nice to have. Don't start P3 work until at least one cookbook has been built with the P1+P2 set.
+- **P1** — must have for launch (v1). Already specified in `PROJECT.md` Active requirements.
+- **P2** — should have, add when v1 ships (v1.x). Documented seams in 01-PLAN.
+- **P3** — nice to have, future (v2+).
+- **ANTI** — explicitly NOT build. See §"Anti-Features" below and PROJECT.md §"Out of Scope".
 
 ---
 
 ## Competitor Feature Analysis
 
-| Feature | Blurb BookWright | Atticus | DocBuilder (our plan) |
-|---|---|---|---|
-| Recipe source | User-authored, in BookWright's editor | User-authored, in Atticus's editor | User-authored, in **Google Docs** (existing) |
-| Layout editor | WYSIWYG desktop app | WYSIWYG desktop app | **Google Slides UI** (post-tool) |
-| Auto TOC | ✓ | ✓ (chapters/themes) | **✓** (single TOC slide, v1) |
-| Master template / themes | ✓ (multiple built-in + custom) | ✓ (17 templates, 1200+ combos) | **✓** (hardcoded v1, YAML v1.x) |
-| Smart image handling | ✓ (auto-retouch, scale, crop) | Basic | **Re-embed only** (no auto-crop) |
-| Text flow (auto-fit to frame) | ✓ | ✓ | **—** (let Slides handle) |
-| Global find/replace / font swap | ✓ | ✓ | **✓** (via Slides API `replaceAllText` + `UpdateTextStyleRequest`) |
-| Page numbers | ✓ | ✓ (per chapter) | **✓** (from slide position) |
-| Section dividers (per category) | ✓ | ✓ (chapter themes) | **P2** |
-| Re-runnable build | n/a (live editor) | n/a (live editor) | **✓** (`update` command, v1.x) |
-| Batch ingest from many source files | ✗ | ✗ | **✓** (the whole point) |
-| Export to PDF for print | ✓ | ✓ | **✓** (user does in Slides; optional CLI export in v2) |
-| Book selling / distribution | ✓ (Blurb Bookstore, Amazon, Ingram) | ✗ | **—** (out of scope) |
-| Self-hostable | ✗ | ✗ | **✓** (local CLI) |
-| Cost | Free tool, pay for printing | $147 one-time | **Free** (Google API quotas) |
+The "local document build" / "docx to print-ready output" space is small. Most similar tools are general-purpose converters (pandoc, docx2pdf) or static-site generators (quarto, marp, slidev). The closest match is a toolchain, not a single product.
 
-**Our positioning:** we don't compete with BookWright/Atticus on the layout editor — we use Slides for that. Our competitive surface is **batch ingestion from many existing Docs + re-runnable updates + free / self-hosted**. BookWright/Atticus force you to author inside their tool. DocBuilder meets the user where they already write (Google Docs) and where they want to do final polish (Google Slides). The cost and convenience difference is the moat.
+| Feature | pandoc | Quarto | Marp / Slidev | docx2pdf | **DocBuilder (us)** |
+|---|---|---|---|---|---|
+| `.docx` input | YES | NO (Markdown) | NO (Markdown) | YES (read+write) | YES (via `python-docx`) |
+| `.pptx` output | YES (lossy) | YES (via `powerpoint` format) | NO (HTML-based decks) | YES (round-trip) | YES (via `python-pptx`) |
+| HTML preview | YES (standalone) | YES (full SSG) | YES (slide-deck) | NO | YES (book-shaped, in `.build/book/`) |
+| Templating | YES (handlebars/Mustache) | YES (Pandoc templates + Quarto extensions) | YES (Marp directives / Slidev layouts) | NO | YES (per-template Python renderers) |
+| Recipe-IR awareness | NO | NO | NO | NO | **YES** (Pydantic Recipe IR) |
+| Book TOC (section → page) | YES (`--toc` depth-N) | YES (book project) | NO | NO | **YES** (folder hierarchy, with hyperlinks) |
+| Per-document template assignment | NO (one template per build) | NO (one format per project) | NO (one theme per deck) | NO | **YES** (per-folder + per-recipe via TOML) |
+| Image extraction from input | YES (`--extract-media`) | NO (Markdown image refs) | NO | YES (in-place) | YES (with EMU + dedup by sha256) |
+| Section dividers | YES (chapter pages in LaTeX/PDF) | YES (`{#sec}` crossrefs) | YES (horizontal slides) | NO | **YES** (one per source folder) |
+| Local-only (no network) | YES | YES | YES | YES | **YES** (zero network enforced) |
+| Free / open-source | YES | YES | YES | YES | YES (MIT-style) |
+| `uv`-managed Python CLI | NO (Haskell binary) | NO (Deno/Node) | NO (Node) | NO (native) | **YES** (`uv`-managed) |
+| Iterates on template in git | YES (templates are files) | YES (Quarto project is git-friendly) | YES (Marp/Slidev config is git-friendly) | NO (binary only) | **YES** (templates live in `templates/`) |
+| Google API integration | NO | NO | NO | NO | **NO** (explicitly removed) |
+| **Recipe-book-shaped output** (cover, TOC, dividers, recipe pages) | NO (generic) | NO (generic) | NO (slides, not pages) | NO (1:1 `.docx`→`.pdf`) | **YES** (the entire product) |
+
+**Key insight:** no competitor produces a *recipe-book-shaped* output from many `.docx` files. Pandoc gives a generic concatenated document; docx2pdf is 1:1. DocBuilder's value is in the *structure of the output* (cover → TOC → section dividers → recipe pages), which no existing tool does for the `.docx` → book case.
 
 ---
 
 ## Sources
 
-- **Authoritative (HIGH confidence)** — Google Workspace official docs:
-  - [Google Docs API — Structure of a Google Docs document](https://developers.google.com/workspace/docs/api/concepts/structure) (Doc body / paragraph / text-run / inline-image model)
-  - [Google Docs API — Document](https://developers.google.com/workspace/docs/api/concepts/document) (resource model, get/list workflows)
-  - [Google Slides API — Create and manage presentations](https://developers.google.com/workspace/slides/api/guides/presentations) (deck creation, Drive folder coordination, copying)
-  - [Google Slides API — `presentations.batchUpdate`](https://developers.google.com/workspace/slides/api/reference/rest/v1/presentations/batchUpdate) (the single canonical mutation entrypoint)
-  - [Google Slides API — Add images to a slide](https://developers.google.com/workspace/slides/api/guides/add-image) (image limits, public-URL requirement, workarounds)
-  - [Google Slides API — Merge data into a presentation](https://developers.google.com/workspace/slides/api/guides/merge) (`replaceAllText`, `replaceAllShapesWithImage` — the global-edit pattern)
-  - [Google Docs Editors Help — Title, heading, or table of contents](https://support.google.com/docs/answer/116338) (Doc-side TOC support; we don't use it — we build the TOC in Slides)
-  - [Google Workspace — apps-script-samples/slides](https://github.com/googleworkspace/apps-script-samples/tree/main/slides) (official samples: translate, progress bars, image slides)
-  - [tanaikech/DocsServiceApp](https://github.com/tanaikech/DocsServiceApp) (illustrative Apps Script library; shows the kind of "compensate-for-API-gaps" features, e.g. custom page-size creation)
-
-- **MEDIUM confidence** — sampled competitor sites (current at fetch date 2026-07-18):
-  - [Blurb BookWright](https://www.blurb.com/bookwright)
-  - [Blurb — Make Your Own Cookbook](https://www.blurb.com/cookbooks)
-  - [Atticus](https://www.atticus.io/)
-
-- **LOW confidence / Gaps**:
-  - Direct open-source `docs → slides` tools — local web search returned 0 results; GitHub search surfaced a `mdesilva/DocSendDownloader` (not relevant) and the general `apps-script-samples/slides` directory. The OSS landscape for "Google Docs to Google Slides" as a programmatic converter appears sparse; most users use Apps Script one-offs.
-  - Detailed pitfalls in image handling under the "public URL" constraint — partially covered by Slides API docs; deeper analysis belongs in `PITFALLS.md`.
+- `.planning/PROJECT.md` — locked v1 requirements, key decisions, "Out of Scope" list, architecture pivot
+- `oldplan/.planning/phases/01-foundation/01-PLAN.md` — detailed v1 scope, success criteria, "Out of Scope", "v1.x Seams"
+- `oldplan/.planning/research/FEATURES.md` — old (Google-API-based) research, kept for historical cross-reference of which features were already considered and rejected
+- [pandoc MANUAL](https://pandoc.org/MANUAL.html) — feature reference for the canonical "document converter" tool. Confirms that templating, custom readers/writers, filters, and `--extract-media` are standard practice in this space.
+- [Quarto "All Formats"](https://quarto.org/docs/output-formats/all-formats.html) — confirms the pattern of "multi-format output from one source + templates + cross-references" for document-build tools
+- [pandoc templates](https://pandoc.org/MANUAL.html#templates), [Quarto books](https://quarto.org/docs/books/), [Marp](https://marp.app/) — pattern references for "templated book from many sources"
 
 ---
 
-*Feature research for: DocBuilder (Google Docs → Google Slides recipe-book conversion tool)*
-*Researched: 2026-07-18*
+*Feature research for: DocBuilder (local-only recipe book generator)*
+*Researched: 2026-07-19 (greenfield, post-architecture-pivot)*
+*Downstream consumer: requirements definition (Phase 1 of roadmap)*
