@@ -85,42 +85,47 @@ Deferred. Tracked but not in current roadmap.
 
 ## Traceability
 
-Filled during roadmap creation.
-
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| OPS-01 | TBD | Pending |
-| OPS-02 | TBD | Pending |
-| OPS-03 | TBD | Pending |
-| INGEST-01 | TBD | Pending |
-| INGEST-02 | TBD | Pending |
-| INGEST-03 | TBD | Pending |
-| PARSE-01 | TBD | Pending |
-| PARSE-02 | TBD | Pending |
-| PARSE-03 | TBD | Pending |
-| PARSE-04 | TBD | Pending |
-| PARSE-05 | TBD | Pending |
-| PARSE-06 | TBD | Pending |
-| PARSE-07 | TBD | Pending |
-| OUT-01 | TBD | Pending |
-| OUT-02 | TBD | Pending |
-| OUT-03 | TBD | Pending |
-| OUT-04 | TBD | Pending |
-| OUT-05 | TBD | Pending |
-| OUT-06 | TBD | Pending |
-| OUT-07 | TBD | Pending |
-| OUT-08 | TBD | Pending |
-| TOC-01 | TBD | Pending |
-| TOC-02 | TBD | Pending |
-| TOC-03 | TBD | Pending |
-| VAL-01 | TBD | Pending |
-| VAL-02 | TBD | Pending |
+| OPS-01 | Phase 1 | Pending |
+| OPS-02 | Phase 1 | Pending |
+| OPS-03 | Phase 1 | Pending |
+| INGEST-01 | Phase 1 | Pending |
+| INGEST-02 | Phase 1 | Pending |
+| INGEST-03 | Phase 1 | Pending |
+| PARSE-01 | Phase 1 | Pending |
+| PARSE-02 | Phase 1 | Pending |
+| PARSE-03 | Phase 1 | Pending |
+| PARSE-04 | Phase 1 | Pending |
+| PARSE-05 | Phase 1 | Pending |
+| PARSE-06 | Phase 1 | Pending |
+| PARSE-07 | Phase 1 | Pending |
+| OUT-01 | Phase 1 | Pending |
+| OUT-02 | Phase 1 | Pending |
+| OUT-03 | Phase 1 | Pending |
+| OUT-04 | Phase 1 | Pending |
+| OUT-05 | Phase 1 | Pending |
+| OUT-06 | Phase 1 | Pending |
+| OUT-07 | Phase 1 | Pending |
+| OUT-08 | Phase 1 | Pending |
+| TOC-01 | Phase 1 | Pending |
+| TOC-02 | Phase 1 | Pending |
+| TOC-03 | Phase 1 | Pending |
+| VAL-01 | Phase 1 | Pending |
+| VAL-02 | Phase 1 | Pending |
 
 **Coverage:**
 - v1 requirements: 26 total
-- Mapped to phases: 0 (pending roadmap)
-- Unmapped: 26
+- Mapped to phases: 26/26 ✓
+- Unmapped: 0
+
+**Plan affinity (within Phase 1 — guidance for plan-phase, not separate roadmap phases):**
+| Plan | Requirements |
+|------|----------------|
+| 01-01 Scaffold + config + ingest | OPS-01, OPS-02, OPS-03, INGEST-01, INGEST-02, INGEST-03 |
+| 01-02 Parse + IR + images | PARSE-01..07, VAL-01 |
+| 01-03 Templates + dual render | OUT-01..08, TOC-01..03, VAL-02 |
 
 ---
 *Requirements defined: 2026-07-19*
-*Last updated: 2026-07-19 after initialization (local-build pivot)*
+*Last updated: 2026-07-19 after roadmap creation (Phase 1 maps all 26 v1 reqs)*
