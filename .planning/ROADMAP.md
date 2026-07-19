@@ -13,7 +13,7 @@ DocBuilder v1 is a single vertical slice: a local Typer CLI that walks `data/Rec
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: Foundation MVP** - One-command local build: scaffold → parse/IR → HTML + PPTX with TOC
+- [x] **Phase 1: Foundation MVP** - One-command local build: scaffold → parse/IR → HTML + PPTX with TOC
 
 ## Phase Details
 
@@ -31,16 +31,16 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. Build works with zero Google API dependencies (`grep` finds no `googleapiclient` / `google.auth` in `src/`) and requires no OAuth, token file, or `.env`
   5. User can run `docbuilder validate <path.docx>` to inspect parsed IR and `docbuilder clean` to remove build output
 
-**Plans:** 2/3 plans executed
+**Plans:** 3/3 plans executed
 
 Plans:
 
 - [x] 01-01-PLAN.md
 - [x] 01-02-PLAN.md
-- [ ] 01-03-PLAN.md
+- [x] 01-03-PLAN.md
 - [x] 01-01: Scaffold + config + folder walker — Typer CLI stubs, `docbuilder.toml`, BookTree from `data/Recettes/`, BuildPaths, README handoff
-- [ ] 01-02: Parse + IR + images — `parse_recipe` → Recipe IR, image extract/dedup, `validate` live, golden fixtures
-- [ ] 01-03: Templates + dual render — 5 templates, assign resolver, HTML + PPTX + TOC links, atomic write, `clean`, build report
+- [x] 01-02: Parse + IR + images — `parse_recipe` → Recipe IR, image extract/dedup, `validate` live, golden fixtures
+- [x] 01-03: Templates + dual render — 5 templates, assign resolver, HTML + PPTX + TOC links, atomic write, `clean`, build report
 
 **Canonical refs:**
 
@@ -54,7 +54,7 @@ Phases execute in numeric order: 1
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Foundation MVP | 2/3 | In Progress|  |
+| 1. Foundation MVP | 3/3 | Complete | 2026-07-19 |
 
 ---
 *Roadmap created: 2026-07-19*

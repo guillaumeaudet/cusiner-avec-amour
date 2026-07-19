@@ -31,25 +31,25 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Output & Templates
 
-- [ ] **OUT-01**: User can run `docbuilder build` and get both `.build/book/index.html` and `.build/book/book.pptx`
-- [ ] **OUT-02**: Each recipe becomes one consistent page/slide group driven by its assigned template
-- [ ] **OUT-03**: Layout is consistent across recipes that share a template (typography, image placement, chrome)
-- [ ] **OUT-04**: Tool ships at least five templates: `simple`, `image-top`, `image-left`, `two-column`, and `cover` (section divider)
-- [ ] **OUT-05**: Template assignment resolves per-recipe override → per-folder default → global default, and logs the choice
-- [ ] **OUT-06**: Edits under `templates/` are visible in both HTML and PPTX after the next `docbuilder build`
-- [ ] **OUT-07**: Build writes atomically (stage then publish) so a failed build leaves the previous successful output intact
-- [ ] **OUT-08**: Generated PPTX uses a configurable book page size (default chosen once and documented)
+- [x] **OUT-01**: User can run `docbuilder build` and get both `.build/book/index.html` and `.build/book/book.pptx`
+- [x] **OUT-02**: Each recipe becomes one consistent page/slide group driven by its assigned template
+- [x] **OUT-03**: Layout is consistent across recipes that share a template (typography, image placement, chrome)
+- [x] **OUT-04**: Tool ships at least five templates: `simple`, `image-top`, `image-left`, `two-column`, and `cover` (section divider)
+- [x] **OUT-05**: Template assignment resolves per-recipe override → per-folder default → global default, and logs the choice
+- [x] **OUT-06**: Edits under `templates/` are visible in both HTML and PPTX after the next `docbuilder build`
+- [x] **OUT-07**: Build writes atomically (stage then publish) so a failed build leaves the previous successful output intact
+- [x] **OUT-08**: Generated PPTX uses a configurable book page size (default chosen once and documented)
 
 ### Table of Contents
 
-- [ ] **TOC-01**: Generated book includes a Table of Contents derived from the folder hierarchy (sections + recipes)
-- [ ] **TOC-02**: TOC entries link to their recipe targets (HTML hyperlinks and PPTX slide links)
-- [ ] **TOC-03**: TOC is regenerated on every build (no stale cache)
+- [x] **TOC-01**: Generated book includes a Table of Contents derived from the folder hierarchy (sections + recipes)
+- [x] **TOC-02**: TOC entries link to their recipe targets (HTML hyperlinks and PPTX slide links)
+- [x] **TOC-03**: TOC is regenerated on every build (no stale cache)
 
 ### Validation & Cleanup
 
 - [x] **VAL-01**: User can run `docbuilder validate <path.docx>` to print the parsed IR as a Rich tree and exit 0 on success
-- [ ] **VAL-02**: User can run `docbuilder clean` to remove `.build/` (optional keep-images flag may be deferred if not needed)
+- [x] **VAL-02**: User can run `docbuilder clean` to remove `.build/` (optional keep-images flag may be deferred if not needed)
 
 ## v2 Requirements
 
@@ -100,19 +100,19 @@ Deferred. Tracked but not in current roadmap.
 | PARSE-05 | Phase 1 | Complete |
 | PARSE-06 | Phase 1 | Complete |
 | PARSE-07 | Phase 1 | Complete |
-| OUT-01 | Phase 1 | Pending |
-| OUT-02 | Phase 1 | Pending |
-| OUT-03 | Phase 1 | Pending |
-| OUT-04 | Phase 1 | Pending |
-| OUT-05 | Phase 1 | Pending |
-| OUT-06 | Phase 1 | Pending |
-| OUT-07 | Phase 1 | Pending |
-| OUT-08 | Phase 1 | Pending |
-| TOC-01 | Phase 1 | Pending |
-| TOC-02 | Phase 1 | Pending |
-| TOC-03 | Phase 1 | Pending |
+| OUT-01 | Phase 1 | Complete |
+| OUT-02 | Phase 1 | Complete |
+| OUT-03 | Phase 1 | Complete |
+| OUT-04 | Phase 1 | Complete |
+| OUT-05 | Phase 1 | Complete |
+| OUT-06 | Phase 1 | Complete |
+| OUT-07 | Phase 1 | Complete |
+| OUT-08 | Phase 1 | Complete |
+| TOC-01 | Phase 1 | Complete |
+| TOC-02 | Phase 1 | Complete |
+| TOC-03 | Phase 1 | Complete |
 | VAL-01 | Phase 1 | Complete |
-| VAL-02 | Phase 1 | Pending |
+| VAL-02 | Phase 1 | Complete |
 
 **Coverage:**
 

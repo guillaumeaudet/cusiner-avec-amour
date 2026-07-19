@@ -4,16 +4,16 @@ milestone: v1.0
 milestone_name: milestone
 current_phase: 1
 current_phase_name: Foundation MVP
-status: executing
-stopped_at: Roadmap created — Phase 1 ready to plan
-last_updated: "2026-07-19T22:52:47.534Z"
+status: complete
+stopped_at: Phase 1 complete — Foundation MVP shipped
+last_updated: "2026-07-19T19:15:00Z"
 last_activity: 2026-07-19
-last_activity_desc: Phase 1 execution started
+last_activity_desc: Phase 1 completed; all 3 plans executed
 progress:
   total_phases: 1
-  completed_phases: 0
-  total_plans: 4
-  completed_plans: 2
+  completed_phases: 1
+  total_plans: 3
+  completed_plans: 3
 ---
 
 # Project State
@@ -27,31 +27,31 @@ See: .planning/PROJECT.md (updated 2026-07-18)
 
 ## Current Position
 
-Phase: 1 (Foundation MVP) — EXECUTING
+Phase: 1 (Foundation MVP) — COMPLETE
 Plan: 3 of 3
-Status: Ready to execute
-Last activity: 2026-07-19 — Phase 1 execution started
+Status: All plans executed
+Last activity: 2026-07-19 — Phase 1 completed
 
-Progress: [█████░░░░░] 50%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 0
-- Average duration: -
-- Total execution time: 0 hours
+- Total plans completed: 3
+- Average duration: ~60 min
+- Total execution time: ~180 min
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| 1. Foundation MVP | 0/3 | - | - |
+| 1. Foundation MVP | 3/3 | ~180 min | ~60 min |
 
 **Recent Trend:**
 
-- Last 5 plans: -
-- Trend: -
+- Last 3 plans: 01-01, 01-02, 01-03
+- Trend: All executed inline; no blockers
 
 *Updated after each plan completion*
 
@@ -69,15 +69,17 @@ Recent decisions affecting current work:
 
 ### Pending Todos
 
-None yet.
+None.
 
 ### Blockers/Concerns
 
-None yet. Open questions for plan-phase (not blockers):
+None.
 
-- PPTX page size default (book trim vs Letter) — decide in 01-03
-- Overflow policy (auto-fit vs multi-slide) — decide in 01-03
-- Sample real `data/Recettes/` heading styles during 01-02 planning
+### Closed Open Questions
+
+- PPTX page size default: configured in `docbuilder.toml` `[output]` (page_width_in / page_height_in), default 8.5"×11".
+- Overflow policy: auto-fit via `MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE` in PPTX templates; README documents PowerPoint computes shrink at open time.
+- Real `data/Recettes/` heading styles: validated during 01-02; legacy folder force uses `simple` template.
 
 ## Deferred Items
 
