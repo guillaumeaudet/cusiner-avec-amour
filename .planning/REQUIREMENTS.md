@@ -21,13 +21,13 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Parsing & IR
 
-- [ ] **PARSE-01**: Tool parses a single `.docx` into a Pydantic v2 Recipe IR (title, sections, blocks, images, style hints)
-- [ ] **PARSE-02**: IR is section-agnostic — missing ingredients/steps headings still produce a valid recipe (body-only OK)
-- [ ] **PARSE-03**: Inline images are extracted with content hash, on-disk path under the build images dir, optional alt text, and EMU dimensions when available
-- [ ] **PARSE-04**: Parser preserves basic formatting (headings, lists, bold/italic/underline) and paragraph style hints, including French heading style aliases where practical
-- [ ] **PARSE-05**: IR is fully unit-testable without mocks (pure data; golden `.docx` fixtures)
-- [ ] **PARSE-06**: Identical image bytes across recipes produce one file on disk (sha256 dedup) and multiple Image records pointing at it
-- [ ] **PARSE-07**: Each recipe has a stable `recipe_id` derived from the `.docx` filename (without extension)
+- [x] **PARSE-01**: Tool parses a single `.docx` into a Pydantic v2 Recipe IR (title, sections, blocks, images, style hints)
+- [x] **PARSE-02**: IR is section-agnostic — missing ingredients/steps headings still produce a valid recipe (body-only OK)
+- [x] **PARSE-03**: Inline images are extracted with content hash, on-disk path under the build images dir, optional alt text, and EMU dimensions when available
+- [x] **PARSE-04**: Parser preserves basic formatting (headings, lists, bold/italic/underline) and paragraph style hints, including French heading style aliases where practical
+- [x] **PARSE-05**: IR is fully unit-testable without mocks (pure data; golden `.docx` fixtures)
+- [x] **PARSE-06**: Identical image bytes across recipes produce one file on disk (sha256 dedup) and multiple Image records pointing at it
+- [x] **PARSE-07**: Each recipe has a stable `recipe_id` derived from the `.docx` filename (without extension)
 
 ### Output & Templates
 
@@ -48,7 +48,7 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Validation & Cleanup
 
-- [ ] **VAL-01**: User can run `docbuilder validate <path.docx>` to print the parsed IR as a Rich tree and exit 0 on success
+- [x] **VAL-01**: User can run `docbuilder validate <path.docx>` to print the parsed IR as a Rich tree and exit 0 on success
 - [ ] **VAL-02**: User can run `docbuilder clean` to remove `.build/` (optional keep-images flag may be deferred if not needed)
 
 ## v2 Requirements
@@ -93,13 +93,13 @@ Deferred. Tracked but not in current roadmap.
 | INGEST-01 | Phase 1 | Complete |
 | INGEST-02 | Phase 1 | Complete |
 | INGEST-03 | Phase 1 | Complete |
-| PARSE-01 | Phase 1 | Pending |
-| PARSE-02 | Phase 1 | Pending |
-| PARSE-03 | Phase 1 | Pending |
-| PARSE-04 | Phase 1 | Pending |
-| PARSE-05 | Phase 1 | Pending |
-| PARSE-06 | Phase 1 | Pending |
-| PARSE-07 | Phase 1 | Pending |
+| PARSE-01 | Phase 1 | Complete |
+| PARSE-02 | Phase 1 | Complete |
+| PARSE-03 | Phase 1 | Complete |
+| PARSE-04 | Phase 1 | Complete |
+| PARSE-05 | Phase 1 | Complete |
+| PARSE-06 | Phase 1 | Complete |
+| PARSE-07 | Phase 1 | Complete |
 | OUT-01 | Phase 1 | Pending |
 | OUT-02 | Phase 1 | Pending |
 | OUT-03 | Phase 1 | Pending |
@@ -111,7 +111,7 @@ Deferred. Tracked but not in current roadmap.
 | TOC-01 | Phase 1 | Pending |
 | TOC-02 | Phase 1 | Pending |
 | TOC-03 | Phase 1 | Pending |
-| VAL-01 | Phase 1 | Pending |
+| VAL-01 | Phase 1 | Complete |
 | VAL-02 | Phase 1 | Pending |
 
 **Coverage:**
