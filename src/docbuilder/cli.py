@@ -1,11 +1,16 @@
 """Typer CLI for DocBuilder."""
 
+import shutil
+import tempfile
 from pathlib import Path
 
 import typer
+from rich import print_json
 from rich.console import Console
 
 from docbuilder.config import ConfigError, load_docbuilder_toml
+from docbuilder.ingest.book_tree import RecipeStub
+from docbuilder.ir.parser import parse_recipe
 from docbuilder.logging import get_logger
 from docbuilder.output.paths import build_paths
 
@@ -46,20 +51,36 @@ def build(
 
 @app.command()
 def validate(
-    docx_path: Path = typer.Argument(...),
+    docx_path: Path = typer.Argument(..., exists=True, dir_okay=False),
     config_path: Path = typer.Option(Path("docbuilder.toml"), "--config", "-c"),
     verbose: bool = typer.Option(False, "--verbose", "-v"),
     quiet: bool = typer.Option(False, "--quiet"),
 ) -> None:
-    """Print parsed IR for a single .docx file (not implemented in 01-01)."""
+    """Print parsed IR for a single .docx file as pretty JSON."""
     logger = get_logger(verbose=verbose, quiet=quiet)
     try:
         load_docbuilder_toml(config_path)
     except ConfigError as exc:
         console.print(f"[bold red]Config error:[/bold red] {exc.message}")
         raise typer.Exit(code=2) from exc
-    logger.debug("docx path argument: %s", docx_path)
-    console.print("validate: not implemented in 01-01", style="bold yellow")
+
+    tmpdir = Path(tempfile.mkdtemp(prefix="docbuilder-validate-"))
+    try:
+        stub = RecipeStub(
+            recipe_id=docx_path.stem,
+            source_path=docx_path,
+            section_name="",
+            is_legacy=False,
+        )
+        recipe = parse_recipe(stub, tmpdir)
+    except Exception as exc:
+        console.print_exception()
+        raise typer.Exit(code=1) from exc
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+    logger.debug("parsed recipe: %s", recipe.recipe_id)
+    print_json(recipe.model_dump_json(indent=2))
 
 
 @app.command()
