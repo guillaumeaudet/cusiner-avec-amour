@@ -26,7 +26,7 @@ def render_html(recipe: Recipe, ctx: BuildContext, out_dir: Path) -> None:
 
     html = template.render(
         title=recipe.title,
-        content=f"<h1>{recipe.title}</h1>\n<section class=\"recipe\">\n"
+        content=f'<h1>{recipe.title}</h1>\n<section class="recipe">\n'
         + "\n".join(body_parts)
         + "\n</section>",
     )

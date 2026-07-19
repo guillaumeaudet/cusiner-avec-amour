@@ -3,10 +3,8 @@
 import unicodedata
 from pathlib import Path
 
-import pytest
 
 from docbuilder.config import load_docbuilder_toml
-from docbuilder.ingest.book_tree import BookTree
 from docbuilder.ingest.folder_walker import walk_source_folder
 
 

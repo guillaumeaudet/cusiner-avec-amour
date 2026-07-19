@@ -30,7 +30,10 @@ def test_assign_per_folder_wins_over_default() -> None:
     config.templates.folders["Plats principaux"] = "image-top"
     templates = load_templates(config)
     recipe = Recipe(
-        recipe_id="tarte", source_path=Path("tarte.docx"), title="Tarte", section_name="Plats principaux"
+        recipe_id="tarte",
+        source_path=Path("tarte.docx"),
+        title="Tarte",
+        section_name="Plats principaux",
     )
     template = assign_recipe(recipe, config, templates)
     assert template.manifest.name == "image-top"
@@ -43,7 +46,10 @@ def test_assign_per_recipe_wins_over_folder() -> None:
     config.templates.recipes["tarte"] = "two-column"
     templates = load_templates(config)
     recipe = Recipe(
-        recipe_id="tarte", source_path=Path("tarte.docx"), title="Tarte", section_name="Plats principaux"
+        recipe_id="tarte",
+        source_path=Path("tarte.docx"),
+        title="Tarte",
+        section_name="Plats principaux",
     )
     template = assign_recipe(recipe, config, templates)
     assert template.manifest.name == "two-column"

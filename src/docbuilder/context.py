@@ -1,7 +1,5 @@
 """Build context shared between the CLI and renderers."""
 
-from pathlib import Path
-
 from pydantic import BaseModel
 
 from docbuilder.config import Config

@@ -9,6 +9,7 @@ from docbuilder.ir.models import Recipe
 if TYPE_CHECKING:
     from pptx.presentation import Presentation
     from pptx.slide import Slide
+    from pptx.text.text import _Run
 
 
 @dataclass(frozen=True)
@@ -38,7 +39,7 @@ def build_toc_tree(tree: BookTree, recipes: list[Recipe]) -> list[TocEntry]:
     return entries
 
 
-def _wire_run_to_slide(run, target_slide: "Slide") -> None:
+def _wire_run_to_slide(run: "_Run", target_slide: "Slide") -> None:
     """Set an internal slide-jump hyperlink on a run via low-level OOXML."""
     from pptx.oxml.ns import qn
     from pptx.opc.constants import RELATIONSHIP_TYPE as RT
@@ -51,7 +52,7 @@ def _wire_run_to_slide(run, target_slide: "Slide") -> None:
     # Remove any existing hlinkClick.
     existing = rPr.hlinkClick
     if existing is not None:
-        rPr._remove_hlinkClick(existing)
+        rPr._remove_hlinkClick(existing)  # type: ignore[call-arg]
 
     hlink = rPr.add_hlinkClick(rId)
     hlink.set(qn("a:action"), "ppaction://hlinksldjump")
@@ -62,11 +63,15 @@ def wire_internal_links(
 ) -> None:
     """Wire each TOC entry's run to its target slide.
 
-    MUST be called after all target slides have been added.
+    The map keys are the visible TOC text (section names and recipe titles).
+    This MUST be called after all target slides have been added.
     """
     if not toc_slide.shapes:
         return
-    text_frame = toc_slide.shapes[0].text_frame
+    shape = toc_slide.shapes[0]
+    if not shape.has_text_frame:
+        return
+    text_frame = shape.text_frame  # type: ignore[attr-defined]
     for paragraph in text_frame.paragraphs:
         text = paragraph.text.strip()
         if not text:

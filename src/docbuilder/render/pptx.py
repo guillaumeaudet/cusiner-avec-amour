@@ -1,6 +1,7 @@
 """Render the .pptx book."""
 
 from pptx import Presentation
+from pptx.slide import Slide
 from pptx.util import Inches
 
 from docbuilder.context import BuildContext
@@ -22,23 +23,21 @@ def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
 
     # TOC slide first.
     toc_slide = prs.slides.add_slide(prs.slide_layouts[6])
-    toc_box = toc_slide.shapes.add_textbox(
-        Inches(0.5), Inches(0.5), Inches(5), Inches(8)
-    )
+    toc_box = toc_slide.shapes.add_textbox(Inches(0.5), Inches(0.5), Inches(5), Inches(8))
     toc_tf = toc_box.text_frame
     toc_tf.text = "Table des matières"
 
     toc_entries = build_toc_tree(tree, recipes)
-    target_map: dict[str, object] = {}
+    # Maps visible TOC text to the target slide.
+    target_map: dict[str, Slide] = {}
 
     cover_template: Template = ctx.templates["cover"]
 
     for entry in toc_entries:
         # Add section divider slide.
         cover_template.pptx_render(entry.section_name, ctx, prs)
-        # Map the section name to the divider slide.
-        target_map[entry.section_name] = prs.slides[-1]
         if entry.section_name:
+            target_map[entry.section_name] = prs.slides[-1]
             p = toc_tf.add_paragraph()
             p.text = entry.section_name
             p.level = 0
@@ -49,7 +48,7 @@ def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
             if template is None:
                 template = ctx.templates[ctx.config.templates.default]
             template.pptx_render(recipe, ctx, prs)
-            target_map[recipe.recipe_id] = prs.slides[-1]
+            target_map[recipe.title] = prs.slides[-1]
             p = toc_tf.add_paragraph()
             p.text = recipe.title
             p.level = 1

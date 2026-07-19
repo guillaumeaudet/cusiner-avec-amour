@@ -12,9 +12,7 @@ def render_pptx(recipe: Recipe, ctx: BuildContext, presentation: object) -> None
     slide_layout = presentation.slide_layouts[6]
     slide = presentation.slides.add_slide(slide_layout)
 
-    title_box = slide.shapes.add_textbox(
-        Inches(0.5), Inches(0.3), Inches(5), Inches(0.6)
-    )
+    title_box = slide.shapes.add_textbox(Inches(0.5), Inches(0.3), Inches(5), Inches(0.6))
     tf = title_box.text_frame
     tf.text = recipe.title
     tf.paragraphs[0].font.size = Pt(20)
@@ -35,9 +33,7 @@ def render_pptx(recipe: Recipe, ctx: BuildContext, presentation: object) -> None
         top = Inches(4.2)
 
     body_text = "\n".join(b.text for b in recipe.blocks if b.kind != "image")
-    body_box = slide.shapes.add_textbox(
-        Inches(0.5), top, Inches(5), Inches(8) - top
-    )
+    body_box = slide.shapes.add_textbox(Inches(0.5), top, Inches(5), Inches(8) - top)
     tf = body_box.text_frame
     tf.word_wrap = True
     tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE

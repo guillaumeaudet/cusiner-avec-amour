@@ -137,12 +137,6 @@ def build_shared_image_b() -> None:
 
 
 def main() -> int:
-    try:
-        from docx import Document
-    except ImportError:
-        print("python-docx not installed — run 'uv sync' first", file=sys.stderr)
-        return 2
-
     build_pure_text()
     build_standard_recipe()
     build_hero_image_recipe()

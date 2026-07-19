@@ -4,7 +4,6 @@ import unicodedata
 from pathlib import Path
 
 import pytest
-import tomllib
 
 from docbuilder.config import ConfigError, load_docbuilder_toml
 
@@ -31,7 +30,10 @@ def test_missing_source_table_raises() -> None:
     try:
         with pytest.raises(ConfigError) as exc_info:
             load_docbuilder_toml(path)
-        assert "source" in exc_info.value.message.lower() or "validation" in exc_info.value.message.lower()
+        assert (
+            "source" in exc_info.value.message.lower()
+            or "validation" in exc_info.value.message.lower()
+        )
     finally:
         path.unlink(missing_ok=True)
 
@@ -63,7 +65,7 @@ root = "data/Recettes"
 def test_invalid_toml_raises() -> None:
     """Malformed TOML surfaces as ConfigError."""
     path = Path("bad.toml")
-    path.write_text("[source\nroot = \"data\"", encoding="utf-8")
+    path.write_text('[source\nroot = "data"', encoding="utf-8")
     try:
         with pytest.raises(ConfigError) as exc_info:
             load_docbuilder_toml(path)

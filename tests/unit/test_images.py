@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-import pytest
 from docx import Document
 
 from docbuilder.ir.images import extract_images

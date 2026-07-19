@@ -5,7 +5,7 @@ import logging
 from pathlib import Path
 from typing import Callable
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from docbuilder.config import Config
 from docbuilder.ir import Role
@@ -23,15 +23,12 @@ class TemplateLoadError(Exception):
         self.reason = reason
 
 
-from pydantic import BaseModel
-
-
 class Template(BaseModel, frozen=True):
     """Loaded template with manifest and render callables."""
 
     manifest: TemplateManifest
-    html_render: Callable
-    pptx_render: Callable
+    html_render: Callable[..., object]
+    pptx_render: Callable[..., object]
     path: Path
 
 
@@ -54,9 +51,7 @@ def _load_template_dir(directory: Path) -> Template:
         raise TemplateLoadError(directory.name, f"missing {manifest_path}")
 
     try:
-        manifest = TemplateManifest.model_validate_json(
-            manifest_path.read_text(encoding="utf-8")
-        )
+        manifest = TemplateManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
     except ValidationError as exc:
         raise TemplateLoadError(directory.name, f"invalid template.json: {exc}") from exc
 
@@ -65,9 +60,7 @@ def _load_template_dir(directory: Path) -> Template:
 
     for required in (html_path, pptx_path):
         if not required.exists():
-            raise TemplateLoadError(
-                manifest.name, f"missing renderer file {required}"
-            )
+            raise TemplateLoadError(manifest.name, f"missing renderer file {required}")
 
     html_module = _load_module(html_path, f"{manifest.name}.render_html")
     pptx_module = _load_module(pptx_path, f"{manifest.name}.render_pptx")

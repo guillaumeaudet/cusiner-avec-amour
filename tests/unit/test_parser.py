@@ -31,7 +31,9 @@ def _check_or_update_snapshot(request: pytest.FixtureRequest, name: str, actual_
     assert actual_json == expected
 
 
-def test_parse_standard_recipe(fixtures_dir: Path, standard_recipe: Path, request: pytest.FixtureRequest) -> None:
+def test_parse_standard_recipe(
+    fixtures_dir: Path, standard_recipe: Path, request: pytest.FixtureRequest
+) -> None:
     stub = RecipeStub(
         recipe_id="standard_recipe",
         source_path=standard_recipe,
@@ -55,7 +57,9 @@ def test_parse_standard_recipe(fixtures_dir: Path, standard_recipe: Path, reques
     _check_or_update_snapshot(request, "standard_recipe", actual_json)
 
 
-def test_parse_hero_image_recipe(fixtures_dir: Path, hero_image_recipe: Path, request: pytest.FixtureRequest) -> None:
+def test_parse_hero_image_recipe(
+    fixtures_dir: Path, hero_image_recipe: Path, request: pytest.FixtureRequest
+) -> None:
     stub = RecipeStub(
         recipe_id="hero_image_recipe",
         source_path=hero_image_recipe,
@@ -112,7 +116,11 @@ def test_parse_table_degrade(fixtures_dir: Path, caplog) -> None:
     )
     with caplog.at_level("INFO"):
         recipe = parse_recipe(stub, fixtures_dir / "tmp_images")
-    cells = [b for b in recipe.blocks if b.kind == "text" and b.text in {"Légume", "Quantité", "Carotte", "200g"}]
+    cells = [
+        b
+        for b in recipe.blocks
+        if b.kind == "text" and b.text in {"Légume", "Quantité", "Carotte", "200g"}
+    ]
     assert len(cells) == 4
     assert all(isinstance(b, Block) for b in cells)
     assert any("table degraded to text" in r.message for r in caplog.records)

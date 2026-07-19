@@ -3,8 +3,8 @@
 import hashlib
 import logging
 from pathlib import Path
+from typing import Any
 
-from docx import Document
 from docx.oxml.ns import qn
 
 from docbuilder.ir.models import Image
@@ -12,7 +12,7 @@ from docbuilder.ir.models import Image
 logger = logging.getLogger("docbuilder")
 
 
-def _first_extent(drawing) -> tuple[int | None, int | None]:
+def _first_extent(drawing: Any) -> tuple[int | None, int | None]:
     """Return (cx, cy) EMU dimensions from the drawing element if present."""
     extent = drawing.find(qn("wp:extent"))
     if extent is None:
@@ -31,7 +31,7 @@ def _first_extent(drawing) -> tuple[int | None, int | None]:
     return int(cx) if cx else None, int(cy) if cy else None
 
 
-def _alt_text(drawing) -> str:
+def _alt_text(drawing: Any) -> str:
     """Read the non-visual description attribute from wp:docPr if present."""
     doc_pr = drawing.find(qn("wp:docPr"))
     if doc_pr is None:
@@ -40,7 +40,7 @@ def _alt_text(drawing) -> str:
     return descr if descr else ""
 
 
-def extract_images(doc: Document, images_dir: Path) -> list[Image]:
+def extract_images(doc: Any, images_dir: Path) -> list[Image]:
     """Extract all body-level images from ``doc`` into ``images_dir``.
 
     Images are deduplicated by SHA-256; multiple references to the same image

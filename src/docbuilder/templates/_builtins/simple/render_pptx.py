@@ -12,17 +12,13 @@ def render_pptx(recipe: Recipe, ctx: BuildContext, presentation: object) -> None
     slide_layout = presentation.slide_layouts[6]
     slide = presentation.slides.add_slide(slide_layout)
 
-    title_box = slide.shapes.add_textbox(
-        Inches(0.5), Inches(0.5), Inches(5), Inches(0.8)
-    )
+    title_box = slide.shapes.add_textbox(Inches(0.5), Inches(0.5), Inches(5), Inches(0.8))
     title_tf = title_box.text_frame
     title_tf.text = recipe.title
     title_tf.paragraphs[0].font.size = Pt(24)
     title_tf.paragraphs[0].font.name = "Calibri"
 
-    body_box = slide.shapes.add_textbox(
-        Inches(0.5), Inches(1.4), Inches(5), Inches(7)
-    )
+    body_box = slide.shapes.add_textbox(Inches(0.5), Inches(1.4), Inches(5), Inches(7))
     tf = body_box.text_frame
     tf.word_wrap = True
     tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE

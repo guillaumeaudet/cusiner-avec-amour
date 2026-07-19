@@ -15,6 +15,7 @@ from docbuilder.config import ConfigError, load_docbuilder_toml
 from docbuilder.context import build_context
 from docbuilder.ingest.book_tree import RecipeStub
 from docbuilder.ingest.folder_walker import walk_source_folder
+from docbuilder.ir import Recipe
 from docbuilder.ir.parser import parse_recipe
 from docbuilder.logging import get_logger
 from docbuilder.output.writer import atomic_build
@@ -54,6 +55,9 @@ def build(
         console.print("[bold yellow]No recipes found.[/bold yellow]")
         raise typer.Exit(code=3)
 
+    recipes_global: list[Recipe] = []
+    assignment_map: dict[str, list[str]] = {}
+
     def _populate(staging: Path) -> None:
         # Build fresh context rooted at the staging directory provided by atomic_build.
         from docbuilder.context import BuildContext
@@ -66,7 +70,7 @@ def build(
         )
         inner_ctx = BuildContext(paths=paths, config=config, templates=ctx.templates)
 
-        recipes: list = []
+        recipes: list[Recipe] = []
         assignment_map_inner: dict[str, list[str]] = {}
 
         progress = Progress(disable=quiet or not console.is_terminal)
@@ -94,15 +98,13 @@ def build(
                     )
                     progress.advance(task)
 
-        nonlocal recipes_global, assignment_map
-        recipes_global = recipes
-        assignment_map = assignment_map_inner
+        recipes_global.clear()
+        recipes_global.extend(recipes)
+        assignment_map.clear()
+        assignment_map.update(assignment_map_inner)
 
         write_html_book(inner_ctx, tree, recipes)
         write_pptx_book(inner_ctx, tree, recipes)
-
-    recipes_global: list = []
-    assignment_map: dict[str, list[str]] = {}
 
     try:
         atomic_build(ctx.paths.target, _populate)
@@ -173,9 +175,17 @@ def validate(
 
 
 @app.command()
-def clean(keep_images: bool = typer.Option(False, "--keep-images")) -> None:
+def clean(
+    keep_images: bool = typer.Option(False, "--keep-images"),
+    config_path: Path = typer.Option(Path("docbuilder.toml"), "--config", "-c"),
+) -> None:
     """Remove build output."""
-    target = Path(".build/book")
+    try:
+        config = load_docbuilder_toml(config_path)
+        target = config.output.dir
+    except ConfigError:
+        target = Path(".build/book")
+
     if not target.exists():
         console.print("Nothing to clean.")
         raise typer.Exit()

@@ -1,7 +1,5 @@
 """Tests for the section-role inference helper."""
 
-import pytest
-
 from docbuilder.ir import Recipe, fold_accent, infer_role
 
 

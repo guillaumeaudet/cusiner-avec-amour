@@ -18,7 +18,11 @@ def render_html(recipe: Recipe, ctx: BuildContext, out_dir: Path) -> None:
 
     ingredients = recipe.blocks_for("ingredients")
     steps = recipe.blocks_for("steps")
-    body = [b.text for b in recipe.blocks if b.role not in {"ingredients", "steps"} and b.kind != "image"]
+    body = [
+        b.text
+        for b in recipe.blocks
+        if b.role not in {"ingredients", "steps"} and b.kind != "image"
+    ]
 
     left = "\n".join(f"<p>{b.text}</p>" for b in ingredients)
     right = "\n".join(f"<p>{b.text}</p>" for b in steps)

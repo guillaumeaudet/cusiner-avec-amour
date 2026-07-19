@@ -42,10 +42,7 @@ class TemplatesConfig(BaseModel):
     def _normalize_keys(cls, value: object) -> object:
         if not isinstance(value, dict):
             return value
-        return {
-            unicodedata.normalize("NFC", k): v
-            for k, v in value.items()
-        }
+        return {unicodedata.normalize("NFC", k): v for k, v in value.items()}
 
 
 class TocConfig(BaseModel):

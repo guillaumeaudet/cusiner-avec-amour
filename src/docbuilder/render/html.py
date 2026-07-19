@@ -9,7 +9,7 @@ from docbuilder.context import BuildContext
 from docbuilder.ingest.book_tree import BookTree
 from docbuilder.ir.models import Recipe
 from docbuilder.ir.section_role import fold_accent
-from docbuilder.render.toc import TocEntry, build_toc_tree
+from docbuilder.render.toc import build_toc_tree
 from docbuilder.templates.loader import Template
 
 
@@ -53,9 +53,7 @@ def write_html_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
 
     # Render index.html.
     toc_template = env.get_template("_toc.html.j2")
-    (staging / "index.html").write_text(
-        toc_template.render(sections=sections), encoding="utf-8"
-    )
+    (staging / "index.html").write_text(toc_template.render(sections=sections), encoding="utf-8")
 
     # Render section divider + recipe pages.
     cover_template: Template = ctx.templates["cover"]

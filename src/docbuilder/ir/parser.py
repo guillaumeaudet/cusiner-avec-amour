@@ -2,10 +2,12 @@
 
 import logging
 from pathlib import Path
+from typing import Any
 
 from docx import Document
 from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml.ns import qn
+from docx.text.paragraph import Paragraph
 
 from docbuilder.ingest.book_tree import RecipeStub
 from docbuilder.ir.images import extract_images
@@ -15,14 +17,14 @@ from docbuilder.ir.section_role import Role, infer_role
 logger = logging.getLogger("docbuilder")
 
 
-def _style_name(paragraph) -> str | None:
+def _style_name(paragraph: Paragraph) -> str | None:
     try:
         return paragraph.style.name if paragraph.style else None
     except Exception:
         return None
 
 
-def _outline_level(paragraph) -> int | None:
+def _outline_level(paragraph: Paragraph) -> int | None:
     """Read outline level from paragraph properties if present."""
     pPr = paragraph._element.pPr
     if pPr is None:
@@ -39,7 +41,7 @@ def _outline_level(paragraph) -> int | None:
         return None
 
 
-def _runs(paragraph) -> list[TextRun]:
+def _runs(paragraph: Paragraph) -> list[TextRun]:
     return [
         TextRun(
             text=run.text,
@@ -51,7 +53,7 @@ def _runs(paragraph) -> list[TextRun]:
     ]
 
 
-def _list_kind(paragraph) -> tuple[bool, bool]:
+def _list_kind(paragraph: Paragraph) -> tuple[bool, bool]:
     """Best-effort list detection: (is_list, is_ordered)."""
     pPr = paragraph._element.pPr
     name = _style_name(paragraph)
@@ -70,7 +72,7 @@ def _list_kind(paragraph) -> tuple[bool, bool]:
     return False, False
 
 
-def _blocks_from_tables(doc: Document) -> list[Block]:
+def _blocks_from_tables(doc: Any) -> list[Block]:
     """Degrade every table cell to a plain text body block (D-14)."""
     blocks: list[Block] = []
     total_cells = 0
@@ -172,7 +174,7 @@ def parse_recipe(stub: RecipeStub, images_dir: Path) -> Recipe:
     )
 
 
-def _ensure_style(document, name: str) -> None:
+def _ensure_style(document: Any, name: str) -> None:
     """Ensure the document has a style named ``name``; create it if missing."""
     try:
         document.styles[name]

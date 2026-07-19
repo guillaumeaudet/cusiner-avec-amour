@@ -38,7 +38,9 @@ target-version = "py311"
 python_version = "3.11"
 strict = true
 plugins = ["pydantic.mypy"]
+exclude = ["src/docbuilder/templates/_builtins/.*/render_.*\\.py$"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src", "."]
 addopts = "-ra"

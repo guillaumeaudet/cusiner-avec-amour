@@ -59,9 +59,7 @@ def _normalize(text: str) -> str:
     return fold_accent(text.strip())
 
 
-def infer_role(
-    text: str, style_name: str | None, outline_level: int | None
-) -> Role:
+def infer_role(text: str, style_name: str | None, outline_level: int | None) -> Role:
     """Infer the semantic role of a paragraph/heading.
 
     Priority:
