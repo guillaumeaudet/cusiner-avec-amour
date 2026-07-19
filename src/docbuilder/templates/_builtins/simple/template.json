@@ -1,0 +1,1 @@
+{"name": "simple", "description": "Plain text + title, no image placement", "fields": ["title", "ingredients", "steps", "notes", "body"]}

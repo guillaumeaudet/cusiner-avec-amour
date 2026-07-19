@@ -35,6 +35,7 @@ class TemplatesConfig(BaseModel):
     default: str = "image-top"
     folders: dict[str, str] = {}
     recipes: dict[str, str] = {}
+    user_dir: Path | None = None
 
     @field_validator("folders", "recipes", mode="before")
     @classmethod

@@ -1,0 +1,1 @@
+{"name": "two-column", "description": "Ingredients left, steps right in two columns", "fields": ["title", "ingredients", "steps", "body", "notes"]}

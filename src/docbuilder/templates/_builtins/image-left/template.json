@@ -1,0 +1,1 @@
+{"name": "image-left", "description": "Image floated left with body text on the right", "fields": ["title", "ingredients", "steps", "body", "notes"]}
