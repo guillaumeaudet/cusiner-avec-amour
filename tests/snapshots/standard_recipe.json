@@ -1,0 +1,161 @@
+{
+  "recipe_id": "standard_recipe",
+  "source_path": "/Users/guillaumeaudet/perso/docbuilder/tests/fixtures/standard_recipe.docx",
+  "title": "Tarte aux pommes",
+  "section_name": "Plats principaux",
+  "is_legacy": false,
+  "blocks": [
+    {
+      "kind": "text",
+      "role": "body",
+      "text": "Tarte aux pommes",
+      "runs": [
+        {
+          "text": "Tarte aux pommes",
+          "bold": false,
+          "italic": false,
+          "underline": false
+        }
+      ],
+      "image": null,
+      "is_ordered_list": false
+    },
+    {
+      "kind": "text",
+      "role": "ingredients",
+      "text": "Ingrédients",
+      "runs": [
+        {
+          "text": "Ingrédients",
+          "bold": true,
+          "italic": false,
+          "underline": false
+        }
+      ],
+      "image": null,
+      "is_ordered_list": false
+    },
+    {
+      "kind": "list",
+      "role": "ingredients",
+      "text": "Pâte brisée",
+      "runs": [
+        {
+          "text": "Pâte brisée",
+          "bold": false,
+          "italic": false,
+          "underline": false
+        }
+      ],
+      "image": null,
+      "is_ordered_list": false
+    },
+    {
+      "kind": "list",
+      "role": "ingredients",
+      "text": "Pommes",
+      "runs": [
+        {
+          "text": "Pommes",
+          "bold": false,
+          "italic": false,
+          "underline": false
+        }
+      ],
+      "image": null,
+      "is_ordered_list": false
+    },
+    {
+      "kind": "list",
+      "role": "ingredients",
+      "text": "Sucre",
+      "runs": [
+        {
+          "text": "Sucre",
+          "bold": false,
+          "italic": false,
+          "underline": false
+        }
+      ],
+      "image": null,
+      "is_ordered_list": false
+    },
+    {
+      "kind": "text",
+      "role": "steps",
+      "text": "Préparation",
+      "runs": [
+        {
+          "text": "Préparation",
+          "bold": true,
+          "italic": false,
+          "underline": false
+        }
+      ],
+      "image": null,
+      "is_ordered_list": false
+    },
+    {
+      "kind": "list",
+      "role": "steps",
+      "text": "Étaler la pâte.",
+      "runs": [
+        {
+          "text": "Étaler la pâte.",
+          "bold": false,
+          "italic": false,
+          "underline": false
+        }
+      ],
+      "image": null,
+      "is_ordered_list": true
+    },
+    {
+      "kind": "list",
+      "role": "steps",
+      "text": "Disposer les pommes.",
+      "runs": [
+        {
+          "text": "Disposer les pommes.",
+          "bold": false,
+          "italic": false,
+          "underline": false
+        }
+      ],
+      "image": null,
+      "is_ordered_list": true
+    },
+    {
+      "kind": "list",
+      "role": "steps",
+      "text": "Cuire 30 minutes.",
+      "runs": [
+        {
+          "text": "Cuire 30 minutes.",
+          "bold": false,
+          "italic": false,
+          "underline": false
+        }
+      ],
+      "image": null,
+      "is_ordered_list": true
+    },
+    {
+      "kind": "text",
+      "role": "steps",
+      "text": "Servir tiède.",
+      "runs": [
+        {
+          "text": "Servir tiède.",
+          "bold": false,
+          "italic": false,
+          "underline": false
+        }
+      ],
+      "image": null,
+      "is_ordered_list": false
+    }
+  ],
+  "images": [],
+  "template_name": "image-top"
+}

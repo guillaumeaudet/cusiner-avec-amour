@@ -1,0 +1,80 @@
+{
+  "recipe_id": "hero_image_recipe",
+  "source_path": "/Users/guillaumeaudet/perso/docbuilder/tests/fixtures/hero_image_recipe.docx",
+  "title": "Soupe à l'oignon",
+  "section_name": "Soupes",
+  "is_legacy": false,
+  "blocks": [
+    {
+      "kind": "text",
+      "role": "body",
+      "text": "Soupe à l'oignon",
+      "runs": [
+        {
+          "text": "Soupe à l'oignon",
+          "bold": false,
+          "italic": false,
+          "underline": false
+        }
+      ],
+      "image": null,
+      "is_ordered_list": false
+    },
+    {
+      "kind": "text",
+      "role": "body",
+      "text": "",
+      "runs": [
+        {
+          "text": "",
+          "bold": false,
+          "italic": false,
+          "underline": false
+        }
+      ],
+      "image": null,
+      "is_ordered_list": false
+    },
+    {
+      "kind": "text",
+      "role": "body",
+      "text": "Une soupe réconfortante avec du fromage gratiné.",
+      "runs": [
+        {
+          "text": "Une soupe réconfortante avec du fromage gratiné.",
+          "bold": false,
+          "italic": false,
+          "underline": false
+        }
+      ],
+      "image": null,
+      "is_ordered_list": false
+    },
+    {
+      "kind": "image",
+      "role": "body",
+      "text": "",
+      "runs": [],
+      "image": {
+        "local_path": "/Users/guillaumeaudet/perso/docbuilder/tests/fixtures/tmp_images/c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77.png",
+        "sha256": "c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77",
+        "width_emu": 3657600,
+        "height_emu": 3657600,
+        "content_type": "image/png",
+        "alt_text": ""
+      },
+      "is_ordered_list": false
+    }
+  ],
+  "images": [
+    {
+      "local_path": "/Users/guillaumeaudet/perso/docbuilder/tests/fixtures/tmp_images/c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77.png",
+      "sha256": "c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77",
+      "width_emu": 3657600,
+      "height_emu": 3657600,
+      "content_type": "image/png",
+      "alt_text": ""
+    }
+  ],
+  "template_name": "image-top"
+}
