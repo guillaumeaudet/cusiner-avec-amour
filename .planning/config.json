@@ -59,7 +59,7 @@
       },
       {
         "heading": "Risks & Dependencies",
-        "enabled": true,
+        "enabled": false,
         "source": "PLAN.md ## Risks || PLAN.md ## Dependencies",
         "fallback": "- No known high-risk rollout dependencies."
       },
