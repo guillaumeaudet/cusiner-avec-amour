@@ -1,12 +1,7 @@
-.opencode/*
-data/
-.docbuilder/
-.cache/
-*.pyc
+.build/
+data/Recettes/
 __pycache__/
-.venv/
-dist/
-build/
 *.egg-info/
-.pytest_cache/
+.mypy_cache/
 .ruff_cache/
+.venv/
