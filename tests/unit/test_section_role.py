@@ -1,0 +1,74 @@
+"""Tests for the section-role inference helper."""
+
+import pytest
+
+from docbuilder.ir import Recipe, fold_accent, infer_role
+
+
+def test_style_name_aliases() -> None:
+    assert infer_role("anything", "Titre 1", None) == "heading_1"
+    assert infer_role("anything", "Titre", None) == "title"
+    assert infer_role("anything", "Heading 1", None) == "heading_1"
+    assert infer_role("anything", "Title", None) == "title"
+    assert infer_role("anything", "Heading 2", None) == "heading_2"
+
+
+def test_outline_level_fallback() -> None:
+    assert infer_role("anything", "Normal", 0) == "title"
+    assert infer_role("anything", "Normal", 1) == "heading_1"
+    assert infer_role("anything", "Normal", 2) == "heading_2"
+
+
+def test_text_synonyms_ingredients() -> None:
+    assert infer_role("Ingrédients", "Normal", None) == "ingredients"
+    assert infer_role("ingredients", "Normal", None) == "ingredients"
+    assert infer_role("INGREDIENT", "Normal", None) == "ingredients"
+
+
+def test_text_synonyms_steps() -> None:
+    assert infer_role("Préparation", "Normal", None) == "steps"
+    assert infer_role("Méthode", "Normal", None) == "steps"
+    assert infer_role("Étapes", "Normal", None) == "steps"
+    assert infer_role("Instructions", "Normal", None) == "steps"
+    assert infer_role("method", "Normal", None) == "steps"
+
+
+def test_text_synonyms_notes() -> None:
+    assert infer_role("Remarques", "Normal", None) == "notes"
+    assert infer_role("Notes", "Normal", None) == "notes"
+
+
+def test_non_match_is_body() -> None:
+    assert infer_role("Body paragraph", "Normal", None) == "body"
+
+
+def test_style_name_wins_over_text() -> None:
+    # A heading style wins even if the text says "ingredients".
+    assert infer_role("Ingrédients", "Titre 1", None) == "heading_1"
+
+
+def test_fold_accent() -> None:
+    assert fold_accent("Ingrédients") == "ingredients"
+    assert fold_accent("Méthode") == "methode"
+
+
+def test_recipe_json_round_trip() -> None:
+    recipe = Recipe(recipe_id="x", source_path="/tmp/x.docx", title="T")
+    restored = Recipe.model_validate_json(recipe.model_dump_json())
+    assert restored.recipe_id == "x"
+    assert restored.title == "T"
+    assert restored.blocks == []
+    assert restored.images == []
+
+
+def test_blocks_for_accessor() -> None:
+    from docbuilder.ir import Block
+
+    recipe = Recipe(
+        recipe_id="x",
+        source_path="/tmp/x.docx",
+        title="T",
+        blocks=[Block(role="ingredients", text="a"), Block(role="steps", text="b")],
+    )
+    assert len(recipe.blocks_for("ingredients")) == 1
+    assert recipe.blocks_for("notes") == []
