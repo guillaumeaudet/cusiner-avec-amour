@@ -1,0 +1,33 @@
+# DocBuilder configuration
+# TOML 1.0 — quote all non-ASCII keys
+
+[source]
+root = "data/Recettes"
+
+[output]
+dir = ".build/book"
+page_width_in = 6
+page_height_in = 9
+
+[templates]
+default = "image-top"
+
+[templates.folders]
+"Plats principaux" = "image-top"
+"Desserts" = "two-column"
+"Entrées" = "image-left"
+
+[templates.recipes]
+# Example: "tarte-ancienne" = "simple"
+
+[toc]
+order = [
+  "Plats principaux",
+  "Entrées",
+  "Desserts",
+  "Salades",
+  "Soupes",
+  "Légumes et condiments",
+  "Déjeuners et collations",
+  "Bonus",
+]

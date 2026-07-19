@@ -1,8 +1,10 @@
 """Configuration model and loader for DocBuilder."""
 
+import unicodedata
 from pathlib import Path
 
-from pydantic import BaseModel
+import tomllib
+from pydantic import BaseModel, ValidationError, field_validator
 
 
 class ConfigError(Exception):
@@ -15,7 +17,7 @@ class ConfigError(Exception):
 
 
 class SourceConfig(BaseModel):
-    root: Path = Path("data/Recettes")
+    root: Path
 
 
 class OutputConfig(BaseModel):
@@ -25,9 +27,24 @@ class OutputConfig(BaseModel):
 
 
 class TemplatesConfig(BaseModel):
+    """Template assignment rules.
+
+    TOML keys are stored NFC-normalized; quote non-ASCII keys in the TOML file.
+    """
+
     default: str = "image-top"
     folders: dict[str, str] = {}
     recipes: dict[str, str] = {}
+
+    @field_validator("folders", "recipes", mode="before")
+    @classmethod
+    def _normalize_keys(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        return {
+            unicodedata.normalize("NFC", k): v
+            for k, v in value.items()
+        }
 
 
 class TocConfig(BaseModel):
@@ -51,12 +68,21 @@ class Config(BaseModel):
 
 
 def load_docbuilder_toml(path: Path) -> Config:
-    """Load and validate ``docbuilder.toml``."""
-    import tomllib
+    """Load and validate ``docbuilder.toml`` using stdlib ``tomllib``.
 
-    with path.open("rb") as f:
-        data = tomllib.load(f)
+    Raises ``ConfigError`` when the file is missing, malformed, or invalid.
+    """
+    try:
+        with path.open("rb") as f:
+            data = tomllib.load(f)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"Invalid TOML in {path}: {exc}") from exc
+    except FileNotFoundError as exc:
+        raise ConfigError(f"Config file not found: {path}") from exc
+    except OSError as exc:
+        raise ConfigError(f"Could not read config file {path}: {exc}") from exc
+
     try:
         return Config.model_validate(data)
-    except Exception as exc:
-        raise ConfigError(f"Invalid config: {exc}") from exc
+    except ValidationError as exc:
+        raise ConfigError(f"Config validation failed: {exc}") from exc
