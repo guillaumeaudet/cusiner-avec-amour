@@ -1,0 +1,58 @@
+body {
+  font-family: Georgia, serif;
+  line-height: 1.6;
+  max-width: 60ch;
+  margin: 2rem auto;
+  color: #222;
+  background: #fff;
+}
+
+.book-nav {
+  margin-bottom: 1rem;
+  font-size: 0.9rem;
+}
+
+.book-nav a {
+  color: #333;
+  text-decoration: none;
+}
+
+h1, h2 {
+  font-family: Arial, sans-serif;
+  margin-top: 1.5rem;
+}
+
+img.hero {
+  width: 100%;
+  aspect-ratio: 6 / 3;
+  object-fit: cover;
+  display: block;
+  margin: 1rem 0;
+}
+
+img.left {
+  float: left;
+  width: 40%;
+  margin-right: 1rem;
+  margin-bottom: 1rem;
+}
+
+.two-column {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.5rem;
+}
+
+.toc a {
+  color: #0645ad;
+  text-decoration: none;
+}
+
+.toc a:hover {
+  text-decoration: underline;
+}
+
+.cover {
+  text-align: center;
+  margin-top: 40%;
+}

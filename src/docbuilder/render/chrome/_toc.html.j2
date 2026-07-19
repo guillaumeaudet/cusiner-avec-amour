@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DocBuilder — Table des matières</title>
+  <link rel="stylesheet" href="book.css">
+</head>
+<body>
+  <main>
+    <h1>DocBuilder — Table des matières</h1>
+    <ul class="toc">
+      {% for section in sections %}
+      <li>
+        <a href="pages/{{ section.slug }}/index.html">{{ section.name }}</a>
+        {% if section.recipes %}
+        <ul>
+          {% for recipe in section.recipes %}
+          <li><a href="pages/{{ section.slug }}/{{ recipe.id }}.html">{{ recipe.title }}</a></li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </main>
+</body>
+</html>
