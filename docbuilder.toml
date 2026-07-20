@@ -22,12 +22,12 @@ default = "image-top"
 
 [toc]
 order = [
-  "Plats principaux",
   "Entrées",
-  "Desserts",
   "Salades",
   "Soupes",
+  "Plats principaux",
   "Légumes et condiments",
+  "Desserts",
   "Déjeuners et collations",
   "Bonus",
 ]

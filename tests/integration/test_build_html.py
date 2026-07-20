@@ -24,4 +24,8 @@ def test_build_html(tmp_path: Path) -> None:
     assert "Mousse" in text
     assert "c.html" in text
     assert (build_dir / "book.css").exists()
-    assert (build_dir / "pages" / "plats-principaux" / "a.html").exists()
+    page = build_dir / "pages" / "plats-principaux" / "a.html"
+    assert page.exists()
+    page_text = page.read_text(encoding="utf-8")
+    assert "Poulet rôti" in page_text
+    assert "Sel" in page_text or "Poivre" in page_text or "Cuire" in page_text

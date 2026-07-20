@@ -19,7 +19,7 @@ def test_default_config_from_docbuilder_toml(tmp_path: Path) -> None:
     assert config.templates.folders["Plats principaux"] == "image-top"
     assert config.templates.folders["Desserts"] == "two-column"
     assert config.templates.folders["Entrées"] == "image-left"
-    assert config.toc.order[0] == "Plats principaux"
+    assert config.toc.order[0] == "Entrées"
 
 
 def test_missing_source_table_raises() -> None:

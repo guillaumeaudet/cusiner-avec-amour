@@ -11,7 +11,7 @@
     <a href="../index.html">← Table des matières</a>
   </nav>
   <main>
-    {% block content %}{% endblock %}
+    {{ content | safe }}
   </main>
 </body>
 </html>

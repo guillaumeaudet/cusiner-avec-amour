@@ -15,7 +15,7 @@ def _default_config():
 def test_walker_discovers_sections_in_toc_order() -> None:
     tree = walk_source_folder(Path("tests/fixtures/sample_tree"), _default_config())
     names = [s.name for s in tree.sections]
-    assert names == ["Plats principaux", "Entrées", "Desserts", "Soupes", "Recette Ancien Format"]
+    assert names == ["Entrées", "Soupes", "Plats principaux", "Desserts", "Recette Ancien Format"]
 
 
 def test_walker_skips_junk_files() -> None:
