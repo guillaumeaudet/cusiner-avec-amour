@@ -13,8 +13,8 @@ def test_default_config_from_docbuilder_toml(tmp_path: Path) -> None:
     config = load_docbuilder_toml(Path("docbuilder.toml"))
     assert config.source.root == Path("data/Recettes")
     assert config.output.dir == Path(".build/book")
-    assert config.output.page_width_in == 6
-    assert config.output.page_height_in == 9
+    assert config.output.page_width_in == 8.5
+    assert config.output.page_height_in == 11
     assert config.templates.default == "image-top"
     assert config.templates.folders["Plats principaux"] == "image-top"
     assert config.templates.folders["Desserts"] == "two-column"

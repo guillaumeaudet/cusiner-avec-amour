@@ -22,8 +22,8 @@ class SourceConfig(BaseModel):
 
 class OutputConfig(BaseModel):
     dir: Path = Path(".build/book")
-    page_width_in: float = 6
-    page_height_in: float = 9
+    page_width_in: float = 8.5
+    page_height_in: float = 11
 
 
 class TemplatesConfig(BaseModel):

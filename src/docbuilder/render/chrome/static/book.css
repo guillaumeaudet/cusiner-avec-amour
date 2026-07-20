@@ -1,10 +1,27 @@
+/* US Letter page: 8.5" x 11" on screen and print. */
 body {
   font-family: Georgia, serif;
   line-height: 1.6;
-  max-width: 60ch;
+  width: 8.5in;
+  min-height: 11in;
   margin: 2rem auto;
+  padding: 1in;
   color: #222;
   background: #fff;
+  box-shadow: 0 0 10px rgba(0, 0, 0, 0.15);
+  box-sizing: border-box;
+}
+
+@media print {
+  @page {
+    size: 8.5in 11in;
+    margin: 1in;
+  }
+
+  body {
+    margin: 0;
+    box-shadow: none;
+  }
 }
 
 .book-nav {
