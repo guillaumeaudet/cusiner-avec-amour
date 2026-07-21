@@ -94,6 +94,17 @@ A user with N recipe `.docx` files in a local folder can run `docbuilder build` 
 | Section order from `[toc].order` in `docbuilder.toml`, falls back to alphabetical | User has accented French folder names; explicit order avoids locale surprises | ✓ Good |
 | `Recette Ancien Format/` included with warning | User has legacy recipes in this folder; default to `simple` template + log warning | ✓ Good |
 
+## Current Milestone: v1.1 Template Configurability
+
+**Goal:** Make recipe-to-PPTX template styling and layout externally editable so you can tweak fonts, colors, bold/italic, section spacing, and per-section layout and regenerate the document without touching Python code.
+
+**Target features:**
+- Extract template typography (font family, size, color, bold/italic) into config
+- Extract section spacing and layout geometry into config
+- Per-section overrides (e.g., title section vs. body vs. ingredients)
+- One-command regeneration after config edits
+- Validate config and report bad keys before rendering
+
 ## Evolution
 
 This document evolves at phase transitions and milestone boundaries.
