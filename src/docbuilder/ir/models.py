@@ -8,16 +8,6 @@ from pydantic import BaseModel, Field
 Role = Literal["title", "heading_1", "heading_2", "ingredients", "steps", "notes", "body"]
 
 
-class StyleHint(BaseModel):
-    """Hints about the source paragraph style."""
-
-    style_name: str | None = None
-    outline_level: int | None = None
-    is_bold: bool = False
-    is_italic: bool = False
-    is_underline: bool = False
-
-
 class TextRun(BaseModel):
     """A single run of text with inline formatting."""
 
@@ -25,6 +15,9 @@ class TextRun(BaseModel):
     bold: bool = False
     italic: bool = False
     underline: bool = False
+    font_name: str | None = None
+    font_size_pt: float | None = None
+    color: str | None = None
 
 
 class Image(BaseModel):
@@ -47,6 +40,10 @@ class Block(BaseModel):
     runs: list[TextRun] = Field(default_factory=list)
     image: Image | None = None
     is_ordered_list: bool = False
+    style_name: str | None = None
+    outline_level: int | None = None
+    space_before_pt: float | None = None
+    space_after_pt: float | None = None
 
 
 class Recipe(BaseModel):
@@ -59,7 +56,7 @@ class Recipe(BaseModel):
     is_legacy: bool = False
     blocks: list[Block] = Field(default_factory=list)
     images: list[Image] = Field(default_factory=list)
-    template_name: str = "image-top"
+    template_name: str = "simple"
 
     def blocks_for(self, role: Role) -> list[Block]:
         """Return blocks matching ``role`` (empty list if none)."""

@@ -41,6 +41,37 @@ def _outline_level(paragraph: Paragraph) -> int | None:
         return None
 
 
+def _run_color(run: Any) -> str | None:
+    """Return hex color (#RRGGBB) for a run, or None if not set."""
+    try:
+        color = run.font.color
+    except Exception:
+        return None
+    if color is None or color.type is None:
+        return None
+    try:
+        rgb = color.rgb
+    except Exception:
+        return None
+    if rgb is None:
+        return None
+    return f"#{rgb}"
+
+
+def _run_font_size_pt(run: Any) -> float | None:
+    """Return explicit run font size in points, or None if not set."""
+    try:
+        size = run.font.size
+    except Exception:
+        return None
+    if size is None:
+        return None
+    try:
+        return float(size.pt)
+    except Exception:
+        return None
+
+
 def _runs(paragraph: Paragraph) -> list[TextRun]:
     return [
         TextRun(
@@ -48,9 +79,38 @@ def _runs(paragraph: Paragraph) -> list[TextRun]:
             bold=bool(run.bold),
             italic=bool(run.italic),
             underline=bool(run.underline),
+            font_name=run.font.name,
+            font_size_pt=_run_font_size_pt(run),
+            color=_run_color(run),
         )
         for run in paragraph.runs
     ]
+
+
+def _paragraph_spacing(paragraph: Paragraph) -> tuple[float | None, float | None]:
+    """Return (space_before_pt, space_after_pt) from paragraph properties."""
+    pPr = paragraph._element.pPr
+    if pPr is None:
+        return None, None
+    before = pPr.find(qn("w:spacing"))
+    if before is None:
+        return None, None
+    before_pt: float | None = None
+    after_pt: float | None = None
+    before_val = before.get(qn("w:before"))
+    after_val = before.get(qn("w:after"))
+    # Values are in twentieths of a point (twips).
+    if before_val is not None:
+        try:
+            before_pt = int(before_val) / 20.0
+        except ValueError:
+            before_pt = None
+    if after_val is not None:
+        try:
+            after_pt = int(after_val) / 20.0
+        except ValueError:
+            after_pt = None
+    return before_pt, after_pt
 
 
 def _list_kind(paragraph: Paragraph) -> tuple[bool, bool]:
@@ -116,11 +176,16 @@ def parse_recipe(stub: RecipeStub, images_dir: Path) -> Recipe:
             active_role = inferred
 
         runs = _runs(paragraph)
+        space_before_pt, space_after_pt = _paragraph_spacing(paragraph)
         block = Block(
             kind="text",
             role=inferred,
             text=text,
             runs=runs,
+            style_name=style_name,
+            outline_level=outline_level,
+            space_before_pt=space_before_pt,
+            space_after_pt=space_after_pt,
         )
 
         is_list, is_ordered = _list_kind(paragraph)
@@ -130,6 +195,10 @@ def parse_recipe(stub: RecipeStub, images_dir: Path) -> Recipe:
             # List items inherit the current section role (e.g. ingredients/steps).
             if inferred == "body" and active_role in {"ingredients", "steps", "notes"}:
                 block.role = active_role
+            # Steps are semantically ordered even if the source used a bullet
+            # style or plain list formatting.
+            if block.role == "steps":
+                block.is_ordered_list = True
         elif inferred == "body" and active_role in {"ingredients", "steps", "notes"}:
             # Plain paragraphs under a section heading also inherit the role.
             block.role = active_role
@@ -138,15 +207,22 @@ def parse_recipe(stub: RecipeStub, images_dir: Path) -> Recipe:
 
     # Title resolution: prefer first title or heading_1, fallback to first non-empty paragraph.
     title = ""
-    for block in blocks:
+    title_index: int | None = None
+    for i, block in enumerate(blocks):
         if block.role in {"title", "heading_1"}:
             title = block.text
+            title_index = i
             break
     if not title:
-        for block in blocks:
+        for i, block in enumerate(blocks):
             if block.text.strip():
                 title = block.text.strip()
+                title_index = i
                 break
+
+    # Promote the title block to the "title" role so templates can identify it.
+    if title_index is not None:
+        blocks[title_index].role = "title"
 
     # Extract images and append image blocks at the end.
     images: list[Image] = extract_images(doc, images_dir)

@@ -40,9 +40,12 @@ def test_non_match_is_body() -> None:
     assert infer_role("Body paragraph", "Normal", None) == "body"
 
 
-def test_style_name_wins_over_text() -> None:
-    # A heading style wins even if the text says "ingredients".
-    assert infer_role("Ingrédients", "Titre 1", None) == "heading_1"
+def test_section_text_overrides_style() -> None:
+    # Section-heading text wins over generic styles so templates can identify
+    # ingredients/steps/notes even when the source uses a title/heading style.
+    assert infer_role("Ingrédients", "Titre 1", None) == "ingredients"
+    assert infer_role("Ingrédients", "Title", None) == "ingredients"
+    assert infer_role("Préparation", "Heading 1", None) == "steps"
 
 
 def test_fold_accent() -> None:

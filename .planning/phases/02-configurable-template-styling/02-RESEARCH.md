@@ -156,7 +156,7 @@ uv run python3 -c "import jinja2; print(jinja2.__version__)"         # 3.1.6
                                   ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                     docbuilder.render.style.StyleSet                     │
-│  resolve(token, template_name) → StyleToken                              │
+│  resolve(role, template=None) → StyleToken                               │
 │  merge: fallback_defaults → global styles → per-template overrides       │
 └─────────────────────────────────┬───────────────────────────────────────┘
                                   │
@@ -466,27 +466,23 @@ def _html_run(run: TextRun, force_style: bool = False) -> str:
 
 **If this table is empty:** Not applicable — assumptions are listed above.
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Font fallback for missing fonts**
+1. **Font fallback for missing fonts** — RESOLVED
    - What we know: `python-pptx` will silently substitute a default font if the named font is not installed. CSS will also fall back if font-family is specified.
-   - What's unclear: Should DocBuilder warn the user when a configured font is unavailable? (Discuss-phase deferred "font/color fallback for missing or invalid values".)
-   - Recommendation: Do nothing in Phase 2; let the OS/PowerPoint/browser handle fallback. Add a warning in Phase 4 or a v1.x seam.
+   - Decision: Do nothing in Phase 2; let the OS/PowerPoint/browser handle fallback. Defer user-facing warnings to Phase 4 or a v1.x seam.
 
-2. **Notes token scope in PPTX**
+2. **Notes token scope in PPTX** — RESOLVED
    - What we know: The `notes` token is for IR blocks with `role="notes"`. The current `simple` template renders notes in a bottom text box using source formatting.
-   - What's unclear: Should the notes token also apply to the `body` blocks that are rendered as italic intro text in the `simple` template, or should there be a separate `intro` token?
-   - Recommendation: In Phase 2, apply the `notes` token only to blocks with `role="notes"`. The italic intro text is a layout choice of the `simple` template, not a semantic note section, and should be handled by the template using the `body` token or its own logic.
+   - Decision: Apply the `notes` token only to blocks with `role="notes"`. The italic intro text in the `simple` template is a layout choice, not a semantic note section, and uses the `body` token.
 
-3. **CSS variable naming convention**
+3. **CSS variable naming convention** — RESOLVED
    - What we know: The current static CSS uses `--title-color` and `--subtitle-color`.
-   - What's unclear: Should the generated CSS use `--title-font-family`, `--title-size`, `--title-color`, `--title-bold`, or a single class-based approach with all properties?
-   - Recommendation: Use classes per token (e.g., `.style-title`, `.style-section-heading`, `.style-body`) and a small set of CSS variables only for shared values. This keeps the generated CSS readable and avoids variable proliferation.
+   - Decision: Use class-based CSS per token (e.g., `.style-title`, `.style-section-heading`, `.style-body`, `.recipe-title`, `.recipe-section-heading`) and a small set of CSS variables only for shared values. The generated `book.css` emits token classes with concrete `font-family`, `font-size`, `color`, `font-weight`, and `font-style` properties.
 
-4. **Cover/section divider token**
+4. **Cover/section divider token** — RESOLVED
    - What we know: The `cover` template renders a section divider slide with a large title (currently hardcoded 36pt Calibri).
-   - What's unclear: Which token should style the section divider? The `title` token or the `section_heading` token?
-   - Recommendation: Use the `title` token for the section divider title because it is the top-level heading of the section; the `section_heading` token is for recipe-internal headings ("Ingrédients", "Préparation").
+   - Decision: Use the `title` token for the section divider title. The `section_heading` token is reserved for recipe-internal headings ("Ingrédients", "Préparation").
 
 ## Environment Availability
 
@@ -582,10 +578,11 @@ def _html_run(run: TextRun, force_style: bool = False) -> str:
 | Pitfalls | HIGH | Verified through local runtime tests and code inspection. |
 
 ### Open Questions
-- Font fallback for missing fonts (deferred to Phase 4 / v1.x).
-- Whether `notes` token should also cover the italic intro block in the `simple` template (recommendation: no, keep as notes-only).
-- Exact CSS variable vs. class naming convention (agent discretion in planning).
-- Which token styles the `cover` section divider (recommendation: `title` token).
+All Phase 2 open questions resolved:
+- Font fallback for missing fonts: deferred to Phase 4 / v1.x.
+- `notes` token covers blocks with `role="notes"` only; italic intro block uses the `body` token.
+- CSS uses class-based token styling (`.style-*` / `.recipe-*`) rather than extensive CSS variables.
+- `cover` section divider uses the `title` token.
 
 ### Ready for Planning
 Research complete. Planner can now create `PLAN.md` files for Phase 2.

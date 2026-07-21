@@ -4,11 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{{ title }}</title>
-  <link rel="stylesheet" href="../book.css">
+  {% set bp = base_path | default('../../') %}
+  <link rel="stylesheet" href="{{ bp }}book.css">
 </head>
 <body>
   <nav class="book-nav">
-    <a href="../index.html">← Table des matières</a>
+    <a href="{{ bp }}index.html">← Table des matières</a>
   </nav>
   <main>
     {{ content | safe }}

@@ -63,12 +63,20 @@ def infer_role(text: str, style_name: str | None, outline_level: int | None) -> 
     """Infer the semantic role of a paragraph/heading.
 
     Priority:
-    1. Recognized paragraph style name alias.
-    2. Outline level fallback.
-    3. Accent-folded full-text synonym match.
+    1. Accent-folded full-text synonym match (section headings such as
+       "Ingrédients" or "Préparation" override generic style names).
+    2. Recognized paragraph style name alias.
+    3. Outline level fallback.
     4. Default to ``body``.
     """
-    # Style name aliases first.
+    # Text synonym match first so that section headings are recognized even
+    # when the source document styles them with a generic "Title" style.
+    normalized = _normalize(text)
+    for role, synonyms in _TEXT_SYNONYMS.items():
+        if normalized in synonyms:
+            return role
+
+    # Style name aliases.
     if style_name:
         style_key = fold_accent(style_name)
         if style_key in _STYLE_ALIASES:
@@ -82,11 +90,5 @@ def infer_role(text: str, style_name: str | None, outline_level: int | None) -> 
             return "heading_1"
         if outline_level == 2:
             return "heading_2"
-
-    # Text synonym match.
-    normalized = _normalize(text)
-    for role, synonyms in _TEXT_SYNONYMS.items():
-        if normalized in synonyms:
-            return role
 
     return "body"

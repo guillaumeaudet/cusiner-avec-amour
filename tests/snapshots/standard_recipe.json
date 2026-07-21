@@ -7,18 +7,25 @@
   "blocks": [
     {
       "kind": "text",
-      "role": "body",
+      "role": "title",
       "text": "Tarte aux pommes",
       "runs": [
         {
           "text": "Tarte aux pommes",
           "bold": false,
           "italic": false,
-          "underline": false
+          "underline": false,
+          "font_name": null,
+          "font_size_pt": null,
+          "color": null
         }
       ],
       "image": null,
-      "is_ordered_list": false
+      "is_ordered_list": false,
+      "style_name": "Normal",
+      "outline_level": null,
+      "space_before_pt": null,
+      "space_after_pt": null
     },
     {
       "kind": "text",
@@ -29,11 +36,18 @@
           "text": "Ingrédients",
           "bold": true,
           "italic": false,
-          "underline": false
+          "underline": false,
+          "font_name": null,
+          "font_size_pt": null,
+          "color": null
         }
       ],
       "image": null,
-      "is_ordered_list": false
+      "is_ordered_list": false,
+      "style_name": "Normal",
+      "outline_level": null,
+      "space_before_pt": null,
+      "space_after_pt": null
     },
     {
       "kind": "list",
@@ -44,11 +58,18 @@
           "text": "Pâte brisée",
           "bold": false,
           "italic": false,
-          "underline": false
+          "underline": false,
+          "font_name": null,
+          "font_size_pt": null,
+          "color": null
         }
       ],
       "image": null,
-      "is_ordered_list": false
+      "is_ordered_list": false,
+      "style_name": "List Bullet",
+      "outline_level": null,
+      "space_before_pt": null,
+      "space_after_pt": null
     },
     {
       "kind": "list",
@@ -59,11 +80,18 @@
           "text": "Pommes",
           "bold": false,
           "italic": false,
-          "underline": false
+          "underline": false,
+          "font_name": null,
+          "font_size_pt": null,
+          "color": null
         }
       ],
       "image": null,
-      "is_ordered_list": false
+      "is_ordered_list": false,
+      "style_name": "List Bullet",
+      "outline_level": null,
+      "space_before_pt": null,
+      "space_after_pt": null
     },
     {
       "kind": "list",
@@ -74,11 +102,18 @@
           "text": "Sucre",
           "bold": false,
           "italic": false,
-          "underline": false
+          "underline": false,
+          "font_name": null,
+          "font_size_pt": null,
+          "color": null
         }
       ],
       "image": null,
-      "is_ordered_list": false
+      "is_ordered_list": false,
+      "style_name": "List Bullet",
+      "outline_level": null,
+      "space_before_pt": null,
+      "space_after_pt": null
     },
     {
       "kind": "text",
@@ -89,11 +124,18 @@
           "text": "Préparation",
           "bold": true,
           "italic": false,
-          "underline": false
+          "underline": false,
+          "font_name": null,
+          "font_size_pt": null,
+          "color": null
         }
       ],
       "image": null,
-      "is_ordered_list": false
+      "is_ordered_list": false,
+      "style_name": "Normal",
+      "outline_level": null,
+      "space_before_pt": null,
+      "space_after_pt": null
     },
     {
       "kind": "list",
@@ -104,11 +146,18 @@
           "text": "Étaler la pâte.",
           "bold": false,
           "italic": false,
-          "underline": false
+          "underline": false,
+          "font_name": null,
+          "font_size_pt": null,
+          "color": null
         }
       ],
       "image": null,
-      "is_ordered_list": true
+      "is_ordered_list": true,
+      "style_name": "List Number",
+      "outline_level": null,
+      "space_before_pt": null,
+      "space_after_pt": null
     },
     {
       "kind": "list",
@@ -119,11 +168,18 @@
           "text": "Disposer les pommes.",
           "bold": false,
           "italic": false,
-          "underline": false
+          "underline": false,
+          "font_name": null,
+          "font_size_pt": null,
+          "color": null
         }
       ],
       "image": null,
-      "is_ordered_list": true
+      "is_ordered_list": true,
+      "style_name": "List Number",
+      "outline_level": null,
+      "space_before_pt": null,
+      "space_after_pt": null
     },
     {
       "kind": "list",
@@ -134,11 +190,18 @@
           "text": "Cuire 30 minutes.",
           "bold": false,
           "italic": false,
-          "underline": false
+          "underline": false,
+          "font_name": null,
+          "font_size_pt": null,
+          "color": null
         }
       ],
       "image": null,
-      "is_ordered_list": true
+      "is_ordered_list": true,
+      "style_name": "List Number",
+      "outline_level": null,
+      "space_before_pt": null,
+      "space_after_pt": null
     },
     {
       "kind": "text",
@@ -149,13 +212,20 @@
           "text": "Servir tiède.",
           "bold": false,
           "italic": false,
-          "underline": false
+          "underline": false,
+          "font_name": null,
+          "font_size_pt": null,
+          "color": null
         }
       ],
       "image": null,
-      "is_ordered_list": false
+      "is_ordered_list": false,
+      "style_name": "Normal",
+      "outline_level": null,
+      "space_before_pt": null,
+      "space_after_pt": null
     }
   ],
   "images": [],
-  "template_name": "image-top"
+  "template_name": "simple"
 }

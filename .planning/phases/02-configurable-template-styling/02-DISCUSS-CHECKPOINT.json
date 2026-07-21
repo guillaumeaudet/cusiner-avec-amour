@@ -1,0 +1,146 @@
+{
+  "phase": "2",
+  "phase_name": "Configurable Template Styling",
+  "timestamp": "2026-07-21T13:04:13Z",
+  "areas_completed": ["Config schema shape", "Style application path", "Override merge semantics"],
+  "areas_remaining": ["Font/color fallback"],
+  "decisions": {
+    "Config schema shape": [
+      {
+        "question": "How should typography settings be grouped in docbuilder.toml?",
+        "answer": "Nested style tokens",
+        "options_presented": [
+          "Nested style tokens",
+          "Flat style keys",
+          "You decide"
+        ],
+        "notes": "Global [styles.<token>] tables plus per-template overrides under a separate top-level [template_overrides.<template>.<token>] table."
+      },
+      {
+        "question": "Which typography tokens should be configurable in Phase 2?",
+        "answer": "Title, heading, body, per-section roles",
+        "options_presented": [
+          "Title, heading, body",
+          "Title, subtitle, heading, body",
+          "Title, heading, body, per-section roles",
+          "You decide"
+        ],
+        "notes": "Tokens: title, section_heading, body, ingredients, steps, notes."
+      },
+      {
+        "question": "What fields should each typography token support?",
+        "answer": "Font, size, color, bold, italic",
+        "options_presented": [
+          "Font, size, color, bold, italic",
+          "Add underline and uppercase",
+          "You decide"
+        ],
+        "notes": "Per-token fields: font_family, size_pt, color, bold, italic."
+      },
+      {
+        "question": "Where should per-template style overrides live in docbuilder.toml?",
+        "answer": "Separate top-level table",
+        "options_presented": [
+          "Under templates.styles",
+          "Separate top-level table",
+          "You decide"
+        ],
+        "notes": "Per-template overrides live under [template_overrides.<template>.<token>], separate from the existing [templates] assignment table."
+      }
+    ],
+    "Style application path": [
+      {
+        "question": "How should templates receive and apply configured styles?",
+        "answer": "Shared style helper",
+        "options_presented": [
+          "Shared style helper",
+          "Templates read config directly",
+          "CSS variables for HTML + helper for PPTX",
+          "You decide"
+        ],
+        "notes": "Add a render/style.py StyleSet helper that templates call per token. HTML will generate book.css from config; PPTX helper applies token styles to runs/paragraphs."
+      },
+      {
+        "question": "When applying a token style, should it override source formatting or only fill in missing values?",
+        "answer": "Override structural tokens fully",
+        "options_presented": [
+          "Override structural tokens fully",
+          "Fill missing values only",
+          "Mixed: override title/heading, preserve body runs",
+          "You decide"
+        ],
+        "notes": "For title, section_heading, body, ingredients, steps, notes tokens, config styles override source formatting entirely on structural elements."
+      },
+      {
+        "question": "Where should the loaded StyleSet live so templates can use it?",
+        "answer": "You decide",
+        "options_presented": [
+          "BuildContext field",
+          "Computed on demand",
+          "Template instance field",
+          "You decide"
+        ],
+        "notes": "Agent has discretion to place the StyleSet where it fits best (likely as a BuildContext field or computed from config)."
+      },
+      {
+        "question": "How should HTML output apply the configured styles?",
+        "answer": "Generate book.css from config",
+        "options_presented": [
+          "Generate book.css from config",
+          "Inline styles per element",
+          "Static CSS + token classes",
+          "You decide"
+        ],
+        "notes": "Build writes a generated book.css with token-based CSS variables/classes; chrome template links it."
+      }
+    ],
+    "Override merge semantics": [
+      {
+        "question": "If a per-template override only sets one field, how should the remaining fields be resolved?",
+        "answer": "Merge with global defaults",
+        "options_presented": [
+          "Merge with global defaults",
+          "Replace whole token",
+          "You decide"
+        ],
+        "notes": "Template overrides merge field-by-field with global [styles.<token>] defaults."
+      },
+      {
+        "question": "What should the built-in fallback defaults be when a style field is not configured?",
+        "answer": "Match current simple template",
+        "options_presented": [
+          "Match current simple template",
+          "Neutral safe defaults",
+          "You decide"
+        ],
+        "notes": "When global config omits a field, fall back to current hardcoded reference values (Georgia title 28pt #F75D5D, etc.)."
+      },
+      {
+        "question": "Which tokens can a template override?",
+        "answer": "Any token",
+        "options_presented": [
+          "Any token",
+          "Structural tokens only",
+          "You decide"
+        ],
+        "notes": "Templates can override title, section_heading, body, ingredients, steps, notes."
+      }
+    ]
+  },
+  "deferred_ideas": [],
+  "canonical_refs": [
+    ".planning/ROADMAP.md",
+    ".planning/REQUIREMENTS.md",
+    ".planning/PROJECT.md",
+    "docbuilder.toml",
+    "src/docbuilder/config.py",
+    "src/docbuilder/templates/loader.py",
+    "src/docbuilder/templates/manifest.py",
+    "src/docbuilder/templates/_builtins/simple/render_html.py",
+    "src/docbuilder/templates/_builtins/simple/render_pptx.py",
+    "src/docbuilder/render/faithful.py",
+    "src/docbuilder/render/html.py",
+    "src/docbuilder/render/pptx.py",
+    "src/docbuilder/context.py"
+  ]
+}

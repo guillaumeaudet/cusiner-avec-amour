@@ -28,10 +28,17 @@ def make_corpus(root: Path) -> Path:
 
 
 def _write_docx(
-    path: Path, title: str, ingredients: list[str], steps: list[str], image: bool = False
+    path: Path,
+    title: str,
+    ingredients: list[str],
+    steps: list[str],
+    image: bool = False,
+    subtitle: str | None = None,
 ) -> None:
     doc = Document()
     doc.add_paragraph(title)
+    if subtitle:
+        doc.add_paragraph(subtitle)
     if ingredients:
         doc.add_paragraph("Ingrédients")
         for item in ingredients:

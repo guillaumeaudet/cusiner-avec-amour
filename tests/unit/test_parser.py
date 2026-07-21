@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from docx import Document
 
 from docbuilder.ingest.book_tree import RecipeStub
 from docbuilder.ir.parser import parse_recipe
@@ -89,7 +90,8 @@ def test_parse_pure_text_title_fallback(fixtures_dir: Path) -> None:
     recipe = parse_recipe(stub, fixtures_dir / "tmp_images")
     assert recipe.title == "This is the first paragraph of plain text."
     assert len(recipe.images) == 0
-    assert all(b.role == "body" for b in recipe.blocks)
+    assert recipe.blocks[0].role == "title"
+    assert all(b.role == "body" for b in recipe.blocks[1:])
 
 
 def test_parse_french_headings(fixtures_dir: Path) -> None:
@@ -102,7 +104,8 @@ def test_parse_french_headings(fixtures_dir: Path) -> None:
     recipe = parse_recipe(stub, fixtures_dir / "tmp_images")
     roles = [b.role for b in recipe.blocks]
     assert roles[0] == "title"
-    assert roles[1] == "heading_1"
+    # "Ingrédients" is recognized as a section heading even when styled Titre 1.
+    assert roles[1] == "ingredients"
 
 
 def test_parse_table_degrade(fixtures_dir: Path, caplog) -> None:
@@ -139,3 +142,25 @@ def test_parse_multi_image_emu_variants(fixtures_dir: Path) -> None:
     assert any(w is not None for w, h in emu_values)
     # At least one image should have EMU present; exact None count depends on python-docx defaults.
     assert all(img.sha256 for img in recipe.images)
+
+
+def test_parse_steps_are_ordered_even_when_bulleted(tmp_path: Path) -> None:
+    """Steps list items are marked ordered regardless of source list style."""
+    docx_path = tmp_path / "steps_bullet.docx"
+    doc = Document()
+    doc.add_paragraph("Tarte")
+    doc.add_paragraph("Préparation")
+    doc.add_paragraph("Étaler la pâte.", style="List Bullet")
+    doc.add_paragraph("Cuire.", style="List Bullet")
+    doc.save(str(docx_path))
+
+    stub = RecipeStub(
+        recipe_id="steps_bullet",
+        source_path=docx_path,
+        section_name="",
+        is_legacy=False,
+    )
+    recipe = parse_recipe(stub, tmp_path / "images")
+    step_lists = [b for b in recipe.blocks_for("steps") if b.kind == "list"]
+    assert len(step_lists) == 2
+    assert all(b.is_ordered_list for b in step_lists)

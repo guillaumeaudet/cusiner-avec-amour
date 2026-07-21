@@ -7,18 +7,25 @@
   "blocks": [
     {
       "kind": "text",
-      "role": "body",
+      "role": "title",
       "text": "Soupe à l'oignon",
       "runs": [
         {
           "text": "Soupe à l'oignon",
           "bold": false,
           "italic": false,
-          "underline": false
+          "underline": false,
+          "font_name": null,
+          "font_size_pt": null,
+          "color": null
         }
       ],
       "image": null,
-      "is_ordered_list": false
+      "is_ordered_list": false,
+      "style_name": "Normal",
+      "outline_level": null,
+      "space_before_pt": null,
+      "space_after_pt": null
     },
     {
       "kind": "text",
@@ -29,11 +36,18 @@
           "text": "",
           "bold": false,
           "italic": false,
-          "underline": false
+          "underline": false,
+          "font_name": null,
+          "font_size_pt": null,
+          "color": null
         }
       ],
       "image": null,
-      "is_ordered_list": false
+      "is_ordered_list": false,
+      "style_name": "Normal",
+      "outline_level": null,
+      "space_before_pt": null,
+      "space_after_pt": null
     },
     {
       "kind": "text",
@@ -44,11 +58,18 @@
           "text": "Une soupe réconfortante avec du fromage gratiné.",
           "bold": false,
           "italic": false,
-          "underline": false
+          "underline": false,
+          "font_name": null,
+          "font_size_pt": null,
+          "color": null
         }
       ],
       "image": null,
-      "is_ordered_list": false
+      "is_ordered_list": false,
+      "style_name": "Normal",
+      "outline_level": null,
+      "space_before_pt": null,
+      "space_after_pt": null
     },
     {
       "kind": "image",
@@ -63,7 +84,11 @@
         "content_type": "image/png",
         "alt_text": ""
       },
-      "is_ordered_list": false
+      "is_ordered_list": false,
+      "style_name": null,
+      "outline_level": null,
+      "space_before_pt": null,
+      "space_after_pt": null
     }
   ],
   "images": [
@@ -76,5 +101,5 @@
       "alt_text": ""
     }
   ],
-  "template_name": "image-top"
+  "template_name": "simple"
 }
