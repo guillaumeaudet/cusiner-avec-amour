@@ -19,7 +19,7 @@
 **Plans**: 3 plans
 
 Plans:
-- [ ] 02-01-PLAN.md — Config schema, StyleSet helper, and BuildContext wiring
+- [x] 02-01-PLAN.md — Config schema, StyleSet helper, and BuildContext wiring
 - [ ] 02-02-PLAN.md — Generated book.css and HTML template updates
 - [ ] 02-03-PLAN.md — PPTX template updates and integration tests
 
@@ -47,6 +47,6 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 2. Configurable Template Styling | 0/0 | Not started | - |
+| 2. Configurable Template Styling | 1/3 | In Progress|  |
 | 3. Configurable Template Layout | 0/0 | Not started | - |
 | 4. Config Validation & Documentation | 0/0 | Not started | - |

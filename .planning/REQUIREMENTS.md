@@ -55,10 +55,10 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Template Styling
 
-- [ ] **TSTYLE-01**: User can configure default recipe title typography (font family, size, color, bold/italic) in `docbuilder.toml`
-- [ ] **TSTYLE-02**: User can configure default section heading typography (font family, size, color, bold/italic) in `docbuilder.toml`
-- [ ] **TSTYLE-03**: User can configure default body text typography (font family, size, color, bold/italic) in `docbuilder.toml`
-- [ ] **TSTYLE-04**: User can configure per-template style overrides in `docbuilder.toml` that take precedence over defaults
+- [x] **TSTYLE-01**: User can configure default recipe title typography (font family, size, color, bold/italic) in `docbuilder.toml`
+- [x] **TSTYLE-02**: User can configure default section heading typography (font family, size, color, bold/italic) in `docbuilder.toml`
+- [x] **TSTYLE-03**: User can configure default body text typography (font family, size, color, bold/italic) in `docbuilder.toml`
+- [x] **TSTYLE-04**: User can configure per-template style overrides in `docbuilder.toml` that take precedence over defaults
 
 ### Template Layout
 
@@ -137,10 +137,10 @@ Deferred. Tracked but not in current roadmap.
 | TOC-03 | Phase 1 | Complete |
 | VAL-01 | Phase 1 | Complete |
 | VAL-02 | Phase 1 | Complete |
-| TSTYLE-01 | Phase 2 | Pending |
-| TSTYLE-02 | Phase 2 | Pending |
-| TSTYLE-03 | Phase 2 | Pending |
-| TSTYLE-04 | Phase 2 | Pending |
+| TSTYLE-01 | Phase 2 | Complete |
+| TSTYLE-02 | Phase 2 | Complete |
+| TSTYLE-03 | Phase 2 | Complete |
+| TSTYLE-04 | Phase 2 | Complete |
 | TLAYOUT-01 | Phase 3 | Pending |
 | TLAYOUT-02 | Phase 3 | Pending |
 | TLAYOUT-03 | Phase 3 | Pending |
