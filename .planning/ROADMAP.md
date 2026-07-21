@@ -2,7 +2,7 @@
 
 ## Phases
 
-- [ ] **Phase 2: Configurable Template Styling** - Typography defaults and per-template overrides in docbuilder.toml
+- [x] **Phase 2: Configurable Template Styling** - Typography defaults and per-template overrides in docbuilder.toml
 - [ ] **Phase 3: Configurable Template Layout** - Page geometry, spacing, and image placement rules in docbuilder.toml
 - [ ] **Phase 4: Config Validation & Documentation** - Schema validation, missing-template fallback, and README updates
 
@@ -19,13 +19,13 @@
   2. User can override any typography setting per-template in `docbuilder.toml`, and the override takes precedence over defaults.
   3. User can edit typography config and regenerate the book with `docbuilder build`; changes appear in the next build without touching Python.
 
-**Plans**: 2/3 plans executed
+**Plans**: 3/3 plans executed
 
 Plans:
 
 - [x] 02-01-PLAN.md — Config schema, StyleSet helper, and BuildContext wiring
 - [x] 02-02-PLAN.md — Generated book.css and HTML template updates
-- [ ] 02-03-PLAN.md — PPTX template updates and integration tests
+- [x] 02-03-PLAN.md — PPTX template updates and integration tests
 
 ### Phase 3: Configurable Template Layout
 
@@ -57,6 +57,6 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 2. Configurable Template Styling | 2/3 | In Progress|  |
+| 2. Configurable Template Styling | 3/3 | Complete | 2026-07-21 |
 | 3. Configurable Template Layout | 0/0 | Not started | - |
 | 4. Config Validation & Documentation | 0/0 | Not started | - |

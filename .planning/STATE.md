@@ -3,17 +3,18 @@ gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Template Configurability
 current_phase: 02
-current_phase_name: configurable-template-styling
-status: executing
-stopped_at: Completed 02-02-PLAN.md
-last_updated: "2026-07-21T14:28:43.760Z"
+status: completed
+stopped_at: Completed 02-03-PLAN.md
+last_updated: "2026-07-21T18:30:00.000Z"
 last_activity: 2026-07-21
+last_activity_desc: Phase 02 marked complete
 progress:
   total_phases: 3
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 3
-  completed_plans: 2
-  percent: 0
+  completed_plans: 3
+  percent: 33
+current_phase_name: configurable-template-styling
 ---
 
 # Project State
@@ -23,20 +24,20 @@ progress:
 See: .planning/PROJECT.md (updated 2026-07-18)
 
 **Core value:** A user with N recipe `.docx` files in a local folder can run `docbuilder build` and get back a book-shaped `.pptx` (and an HTML preview) — with TOC, section dividers, and consistent per-recipe layout — that they can finalize, print, or further edit as a single artifact.
-**Current focus:** Phase 02 — configurable-template-styling
+**Current focus:** Phase 02 — configurable-template-styling (COMPLETE)
 
 ## Current Position
 
-Phase: 02 (configurable-template-styling) — EXECUTING
+Phase: 02 — COMPLETE
 Plan: 3 of 3
-Status: Ready to execute
-Last activity: 2026-07-21
+Status: Phase 02 complete
+Last activity: 2026-07-21 — Phase 02 marked complete
 
 ## v1.1 Roadmap
 
 | Phase | Name | Status |
 |-------|------|--------|
-| 2 | Configurable Template Styling | Not started |
+| 2 | Configurable Template Styling | Complete |
 | 3 | Configurable Template Layout | Not started |
 | 4 | Config Validation & Documentation | Not started |
 
@@ -44,28 +45,21 @@ Last activity: 2026-07-21
 
 **Velocity:**
 
-- Total plans completed: 3
+- Total plans completed: 6
 - Average duration: ~60 min
-- Total execution time: ~180 min
+- Total execution time: ~360 min
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 1. Foundation MVP | 3/3 | ~180 min | ~60 min |
+| 2. Configurable Template Styling | 3/3 | ~180 min | ~60 min |
 
 **Recent Trend:**
 
-- Last 3 plans: 01-01, 01-02, 01-03
-- Trend: All executed inline; no blockers
-
-*Updated after each plan completion*
-| Phase 02-configurable-template-styling P02-01 | 949 | 3 tasks | 10 files |
-**Per-Plan Metrics:**
-
-| Plan | Duration | Tasks | Files |
-|------|----------|-------|-------|
-| Phase 02-configurable-template-styling P02 | 9min | 3 tasks | 10 files |
+- Last 3 plans: 02-01, 02-02, 02-03
+- Trend: Wave-based execution; no blockers
 
 ## Accumulated Context
 
@@ -78,10 +72,11 @@ Recent decisions affecting current work:
 - Internal plan order: 01-01 scaffold → 01-02 parse/IR → 01-03 templates/render
 - Local-only: no Google API, OAuth, token, or `.env`
 - Template is the iteration surface; `.pptx` is the deliverable
-- [Phase ?]: StyleSet kept as plain Python class with arbitrary_types_allowed on BuildContext
-- [Phase ?]: Circular import between context.py and render package resolved via TYPE_CHECKING + lazy StyleSet import
-- [Phase ?]: HTML preview uses global style tokens only; per-template overrides are applied in PPTX path (Plan 02-03) — Matches phase scope: HTML preview reflects global docbuilder.toml [styles.*] values; per-template typography is a PPTX concern in Plan 02-03.
-- [Phase ?]: Recipe titles in HTML templates are escaped with html.escape before Jinja2 |safe interpolation — Prevents markup injection from user-provided recipe titles in templates that render content as safe HTML.
+- [Phase 2]: StyleSet is a plain Python class; BuildContext carries it via `arbitrary_types_allowed`
+- [Phase 2]: Circular import between `context.py` and the `render` package resolved via `TYPE_CHECKING` + lazy `StyleSet` import
+- [Phase 2]: HTML preview uses global style tokens only; per-template overrides are applied in the PPTX path
+- [Phase 2]: Recipe titles in HTML templates are escaped with `html.escape` before Jinja2 `|safe` interpolation
+- [Phase 2]: IR parser promotes the first title-like block to `role="title"` and preserves inline font metadata for PPTX fidelity
 
 ### Pending Todos
 
@@ -96,6 +91,10 @@ None.
 - PPTX page size default: configured in `docbuilder.toml` `[output]` (page_width_in / page_height_in), default 8.5"×11".
 - Overflow policy: auto-fit via `MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE` in PPTX templates; README documents PowerPoint computes shrink at open time.
 - Real `data/Recettes/` heading styles: validated during 01-02; legacy folder force uses `simple` template.
+- Font fallback for missing fonts: deferred to Phase 4 / v1.x.
+- Notes token covers blocks with `role="notes"` only; italic intro block in simple template uses the `body` token.
+- CSS uses class-based token styling (`.style-*` / `.recipe-*`) rather than extensive CSS variables.
+- Cover/section divider uses the `title` token.
 
 ## Deferred Items
 
@@ -107,6 +106,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-07-21T14:28:43.754Z
-Stopped at: Completed 02-02-PLAN.md
+Last session: 2026-07-21T18:30:00.000Z
+Stopped at: Phase 02 complete
 Resume file: None
