@@ -1,11 +1,13 @@
 """Two-column HTML renderer."""
 
+import html
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from docbuilder.context import BuildContext
 from docbuilder.ir.models import Recipe
+from docbuilder.render.faithful import html_block, html_blocks, page_relative_dir
 
 
 def render_html(recipe: Recipe, ctx: BuildContext, out_dir: Path) -> None:
@@ -16,33 +18,42 @@ def render_html(recipe: Recipe, ctx: BuildContext, out_dir: Path) -> None:
     )
     template = env.get_template("_layout.html.j2")
 
+    base_path = page_relative_dir(out_dir, ctx.paths.staging)
+    image_base = page_relative_dir(out_dir, ctx.paths.images)
+
     ingredients = recipe.blocks_for("ingredients")
     steps = recipe.blocks_for("steps")
-    body = [
-        b.text
+    other_blocks = [
+        b
         for b in recipe.blocks
-        if b.role not in {"ingredients", "steps"} and b.kind != "image"
+        if b.role not in {"ingredients", "steps", "title"} and b.kind != "image"
     ]
 
-    left = "\n".join(f"<p>{b.text}</p>" for b in ingredients)
-    right = "\n".join(f"<p>{b.text}</p>" for b in steps)
-    extra = "\n".join(f"<p>{t}</p>" for t in body)
+    left = html_blocks(ingredients, image_base=image_base, force_style=True)
+    right = html_blocks(steps, image_base=image_base, force_style=True)
+    extra = "\n".join(
+        html_block(b, image_base=image_base, force_style=True) for b in other_blocks
+    )
 
     content = f"""
-<h1>{recipe.title}</h1>
+<h1 class="recipe-title">{html.escape(recipe.title)}</h1>
 <div class="two-column">
-  <div class="col">
-    <h2>Ingrédients</h2>
+  <div class="recipe-ingredients">
+    <h2 class="recipe-section-heading">Ingrédients</h2>
     {left}
   </div>
-  <div class="col">
-    <h2>Préparation</h2>
+  <div class="recipe-steps">
+    <h2 class="recipe-section-heading">Préparation</h2>
     {right}
   </div>
 </div>
 {extra}
 """
 
-    html = template.render(title=recipe.title, content=content)
+    page_html = template.render(
+        title=recipe.title,
+        base_path=base_path,
+        content=content,
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / f"{recipe.recipe_id}.html").write_text(html, encoding="utf-8")
+    (out_dir / f"{recipe.recipe_id}.html").write_text(page_html, encoding="utf-8")
