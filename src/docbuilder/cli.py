@@ -68,7 +68,12 @@ def build(
             staging=staging,
             images=staging / "images",
         )
-        inner_ctx = BuildContext(paths=paths, config=config, templates=ctx.templates)
+        inner_ctx = BuildContext(
+            paths=paths,
+            config=config,
+            templates=ctx.templates,
+            style_set=ctx.style_set,
+        )
 
         recipes: list[Recipe] = []
         assignment_map_inner: dict[str, list[str]] = {}
