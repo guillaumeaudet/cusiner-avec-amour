@@ -8,6 +8,7 @@ from pptx.dml.color import RGBColor
 from pptx.util import Pt
 
 from docbuilder.config import Config, SourceConfig, StyleToken
+from docbuilder.context import build_context
 from docbuilder.render.style import FALLBACK_TOKENS, StyleSet
 
 
@@ -102,3 +103,12 @@ def test_apply_to_paragraph_applies_to_all_runs() -> None:
     style_set.apply_to_paragraph(p, "section_heading", template="simple")
     for run in p.runs:
         assert run.font.bold is True
+
+
+def test_build_context_carries_style_set() -> None:
+    """build_context constructs and exposes a StyleSet from the Config."""
+    config = _default_config()
+    config.styles.title.size_pt = 30.0
+    ctx = build_context(config)
+    assert isinstance(ctx.style_set, StyleSet)
+    assert ctx.style_set.resolve("title").size_pt == 30.0

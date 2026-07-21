@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from docbuilder.config import ConfigError, load_docbuilder_toml
+from docbuilder.config import ConfigError, StyleToken, load_docbuilder_toml
 
 
 def test_default_config_from_docbuilder_toml(tmp_path: Path) -> None:
@@ -15,10 +15,8 @@ def test_default_config_from_docbuilder_toml(tmp_path: Path) -> None:
     assert config.output.dir == Path(".build/book")
     assert config.output.page_width_in == 8.5
     assert config.output.page_height_in == 11
-    assert config.templates.default == "image-top"
-    assert config.templates.folders["Plats principaux"] == "image-top"
-    assert config.templates.folders["Desserts"] == "two-column"
-    assert config.templates.folders["Entrées"] == "image-left"
+    assert config.templates.default == "simple"
+    assert config.templates.folders == {}
     assert config.toc.order[0] == "Entrées"
 
 
@@ -79,3 +77,31 @@ def test_missing_file_raises() -> None:
     with pytest.raises(ConfigError) as exc_info:
         load_docbuilder_toml(Path("does_not_exist.toml"))
     assert "not found" in exc_info.value.message.lower()
+
+
+def test_style_and_template_override_tables_parse(tmp_path: Path) -> None:
+    """Phase 2 style tables and template overrides load into typed models."""
+    config_text = """
+[source]
+root = "data/Recettes"
+
+[styles.title]
+font_family = "Georgia"
+size_pt = 28
+color = "#F75D5D"
+
+[styles.section_heading]
+bold = true
+
+[template_overrides.simple.title]
+bold = true
+"""
+    path = tmp_path / "styled_config.toml"
+    path.write_text(config_text, encoding="utf-8")
+    config = load_docbuilder_toml(path)
+
+    assert config.styles.title.font_family == "Georgia"
+    assert config.styles.title.size_pt == 28.0
+    assert config.styles.title.color == "#F75D5D"
+    assert config.styles.section_heading.bold is True
+    assert config.template_overrides["simple"]["title"] == StyleToken(bold=True)

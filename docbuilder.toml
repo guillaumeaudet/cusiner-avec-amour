@@ -10,15 +10,32 @@ page_width_in = 8.5
 page_height_in = 11
 
 [templates]
-default = "image-top"
-
-[templates.folders]
-"Plats principaux" = "image-top"
-"Desserts" = "two-column"
-"Entrées" = "image-left"
+default = "simple"
 
 [templates.recipes]
 # Example: "tarte-ancienne" = "simple"
+
+# Typography tokens — these values match the built-in fallback defaults.
+# Edit them to change fonts, sizes, colors, bold, or italic across all templates.
+[styles.title]
+font_family = "Georgia"
+size_pt = 28
+color = "#F75D5D"
+
+[styles.section_heading]
+font_family = "Georgia"
+size_pt = 18
+color = "#F75D5D"
+bold = true
+
+[styles.body]
+font_family = "Georgia"
+size_pt = 11
+color = "#222222"
+
+# Override a token for a specific template. Fields are merged field-by-field.
+[template_overrides.simple.title]
+# Example: bold = true
 
 [toc]
 order = [
