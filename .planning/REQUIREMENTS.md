@@ -137,11 +137,22 @@ Deferred. Tracked but not in current roadmap.
 | TOC-03 | Phase 1 | Complete |
 | VAL-01 | Phase 1 | Complete |
 | VAL-02 | Phase 1 | Complete |
+| TSTYLE-01 | Phase 2 | Pending |
+| TSTYLE-02 | Phase 2 | Pending |
+| TSTYLE-03 | Phase 2 | Pending |
+| TSTYLE-04 | Phase 2 | Pending |
+| TLAYOUT-01 | Phase 3 | Pending |
+| TLAYOUT-02 | Phase 3 | Pending |
+| TLAYOUT-03 | Phase 3 | Pending |
+| TVAL-01 | Phase 4 | Pending |
+| TVAL-02 | Phase 4 | Pending |
+| TDOC-01 | Phase 4 | Pending |
 
 **Coverage:**
 
 - v1 requirements: 26 total
-- Mapped to phases: 26/26 ✓
+- v1.1 requirements: 10 total
+- Mapped to phases: 36/36 ✓
 - Unmapped: 0
 
 **Plan affinity (within Phase 1 — guidance for plan-phase, not separate roadmap phases):**
@@ -151,6 +162,13 @@ Deferred. Tracked but not in current roadmap.
 | 01-02 Parse + IR + images | PARSE-01..07, VAL-01 |
 | 01-03 Templates + dual render | OUT-01..08, TOC-01..03, VAL-02 |
 
+**v1.1 plan affinity (guidance for plan-phase):**
+| Phase | Requirements |
+|-------|--------------|
+| Phase 2: Configurable Template Styling | TSTYLE-01, TSTYLE-02, TSTYLE-03, TSTYLE-04 |
+| Phase 3: Configurable Template Layout | TLAYOUT-01, TLAYOUT-02, TLAYOUT-03 |
+| Phase 4: Config Validation & Documentation | TVAL-01, TVAL-02, TDOC-01 |
+
 ---
 *Requirements defined: 2026-07-19*
-*Last updated: 2026-07-19 after roadmap creation (Phase 1 maps all 26 v1 reqs)*
+*Last updated: 2026-07-21 after v1.1 roadmap creation (Phases 2–4 map all 10 v1.1 reqs)*

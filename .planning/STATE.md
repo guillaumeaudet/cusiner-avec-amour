@@ -6,7 +6,7 @@ status: planning
 last_updated: "2026-07-21T12:45:52.549Z"
 last_activity: 2026-07-21
 progress:
-  total_phases: 0
+  total_phases: 3
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -20,14 +20,22 @@ progress:
 See: .planning/PROJECT.md (updated 2026-07-18)
 
 **Core value:** A user with N recipe `.docx` files in a local folder can run `docbuilder build` and get back a book-shaped `.pptx` (and an HTML preview) — with TOC, section dividers, and consistent per-recipe layout — that they can finalize, print, or further edit as a single artifact.
-**Current focus:** Phase 1 — Foundation MVP
+**Current focus:** Phase 2 — Configurable Template Styling
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: 2
 Plan: —
-Status: Defining requirements
-Last activity: 2026-07-21 — Milestone v1.1 started
+Status: Roadmap created; ready to plan Phase 2
+Last activity: 2026-07-21 — v1.1 roadmap created (Phases 2–4)
+
+## v1.1 Roadmap
+
+| Phase | Name | Status |
+|-------|------|--------|
+| 2 | Configurable Template Styling | Not started |
+| 3 | Configurable Template Layout | Not started |
+| 4 | Config Validation & Documentation | Not started |
 
 ## Performance Metrics
 
