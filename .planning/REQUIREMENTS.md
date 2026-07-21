@@ -51,6 +51,30 @@ Requirements for initial release. Each maps to roadmap phases.
 - [x] **VAL-01**: User can run `docbuilder validate <path.docx>` to print the parsed IR as a Rich tree and exit 0 on success
 - [x] **VAL-02**: User can run `docbuilder clean` to remove `.build/` (optional keep-images flag may be deferred if not needed)
 
+## v1.1 Requirements
+
+### Template Styling
+
+- [ ] **TSTYLE-01**: User can configure default recipe title typography (font family, size, color, bold/italic) in `docbuilder.toml`
+- [ ] **TSTYLE-02**: User can configure default section heading typography (font family, size, color, bold/italic) in `docbuilder.toml`
+- [ ] **TSTYLE-03**: User can configure default body text typography (font family, size, color, bold/italic) in `docbuilder.toml`
+- [ ] **TSTYLE-04**: User can configure per-template style overrides in `docbuilder.toml` that take precedence over defaults
+
+### Template Layout
+
+- [ ] **TLAYOUT-01**: User can configure page margins and section spacing (before/after paragraphs) in `docbuilder.toml`
+- [ ] **TLAYOUT-02**: User can configure image placement rules (max width/height, alignment, padding) per template in `docbuilder.toml`
+- [ ] **TLAYOUT-03**: User can configure per-section layout overrides (e.g., ingredients list vs. body blocks) in `docbuilder.toml`
+
+### Template Validation
+
+- [ ] **TVAL-01**: Tool validates template config against a schema and reports unknown keys, bad values, or missing required fields before rendering
+- [ ] **TVAL-02**: Tool validates that referenced template files exist and falls back gracefully with a clear error when a template is missing
+
+### Documentation
+
+- [ ] **TDOC-01**: README documents how to edit template config in `docbuilder.toml` and regenerate the book with `docbuilder build`
+
 ## v2 Requirements
 
 Deferred. Tracked but not in current roadmap.
