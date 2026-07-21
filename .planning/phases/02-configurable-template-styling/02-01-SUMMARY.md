@@ -182,6 +182,15 @@ None - no external service configuration required.
 - Phase 2 Plan 03 (PPTX template updates) can call `ctx.style_set.apply_to_paragraph()` / `apply_to_run()` in each builtin template renderer.
 - No blockers.
 
+## Self-Check: PASSED
+
+- [x] `02-01-SUMMARY.md` exists
+- [x] `src/docbuilder/render/style.py` exists
+- [x] `tests/unit/test_style.py` exists
+- [x] All task commits found in git history (`a24dc18`, `2b24207`, `7ef76ca`, `f71cd8c`, `95d05c7`, `6fc70ce`)
+- [x] Unit tests: 59 passed
+- [x] Integration tests: 9 passed
+
 ---
 *Phase: 02-configurable-template-styling*
 *Completed: 2026-07-21*
