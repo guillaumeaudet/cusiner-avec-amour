@@ -2,15 +2,17 @@
 gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Template Configurability
+current_phase: 02
+current_phase_name: configurable-template-styling
 status: executing
-stopped_at: Completed 02-01-PLAN.md
-last_updated: "2026-07-21T14:14:13.227Z"
+stopped_at: Completed 02-02-PLAN.md
+last_updated: "2026-07-21T14:28:43.760Z"
 last_activity: 2026-07-21
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 3
-  completed_plans: 1
+  completed_plans: 2
   percent: 0
 ---
 
@@ -26,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-07-18)
 ## Current Position
 
 Phase: 02 (configurable-template-styling) — EXECUTING
-Plan: 2 of 3
+Plan: 3 of 3
 Status: Ready to execute
 Last activity: 2026-07-21
 
@@ -59,6 +61,11 @@ Last activity: 2026-07-21
 
 *Updated after each plan completion*
 | Phase 02-configurable-template-styling P02-01 | 949 | 3 tasks | 10 files |
+**Per-Plan Metrics:**
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 02-configurable-template-styling P02 | 9min | 3 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -73,6 +80,8 @@ Recent decisions affecting current work:
 - Template is the iteration surface; `.pptx` is the deliverable
 - [Phase ?]: StyleSet kept as plain Python class with arbitrary_types_allowed on BuildContext
 - [Phase ?]: Circular import between context.py and render package resolved via TYPE_CHECKING + lazy StyleSet import
+- [Phase ?]: HTML preview uses global style tokens only; per-template overrides are applied in PPTX path (Plan 02-03) — Matches phase scope: HTML preview reflects global docbuilder.toml [styles.*] values; per-template typography is a PPTX concern in Plan 02-03.
+- [Phase ?]: Recipe titles in HTML templates are escaped with html.escape before Jinja2 |safe interpolation — Prevents markup injection from user-provided recipe titles in templates that render content as safe HTML.
 
 ### Pending Todos
 
@@ -98,6 +107,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-07-21T14:14:13.222Z
-Stopped at: Completed 02-01-PLAN.md
+Last session: 2026-07-21T14:28:43.754Z
+Stopped at: Completed 02-02-PLAN.md
 Resume file: None
