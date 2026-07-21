@@ -16,7 +16,12 @@
   1. User can set default title, section heading, and body typography (font family, size, color, bold/italic) in `docbuilder.toml` and see it applied in both HTML and PPTX output.
   2. User can override any typography setting per-template in `docbuilder.toml`, and the override takes precedence over defaults.
   3. User can edit typography config and regenerate the book with `docbuilder build`; changes appear in the next build without touching Python.
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+- [ ] 02-01-PLAN.md — Config schema, StyleSet helper, and BuildContext wiring
+- [ ] 02-02-PLAN.md — Generated book.css and HTML template updates
+- [ ] 02-03-PLAN.md — PPTX template updates and integration tests
 
 ### Phase 3: Configurable Template Layout
 **Goal**: Users can control page geometry, spacing, and image placement from `docbuilder.toml`.
