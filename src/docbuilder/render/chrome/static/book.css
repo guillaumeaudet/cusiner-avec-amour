@@ -1,6 +1,9 @@
-/* US Letter page: 8.5" x 11" on screen and print. */
+/* US Letter page: 8.5" x 11" on screen and print.
+   Token typography is generated in book.css from docbuilder.toml; this file
+   keeps page geometry, print media, navigation, and structural layout rules.
+*/
 body {
-  font-family: Georgia, serif;
+  font-family: serif;
   line-height: 1.6;
   width: 8.5in;
   min-height: 11in;
@@ -34,8 +37,7 @@ body {
   text-decoration: none;
 }
 
-h1, h2 {
-  font-family: Arial, sans-serif;
+h1, h2, h3 {
   margin-top: 1.5rem;
 }
 
@@ -72,4 +74,62 @@ img.left {
 .cover {
   text-align: center;
   margin-top: 40%;
+}
+
+/* Layout wrappers for the built-in recipe templates. */
+.recipe-simple,
+.recipe-image-top,
+.recipe-image-left {
+  margin: 0;
+}
+
+.recipe-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.recipe-title-block {
+  flex: 1 1 55%;
+}
+
+.recipe-header img.hero-image {
+  flex: 0 0 45%;
+  max-width: 45%;
+  max-height: 3.0in;
+  object-fit: cover;
+  display: block;
+}
+
+.recipe-image img {
+  max-width: 100%;
+  display: block;
+}
+
+.recipe-intro + .recipe-section-heading {
+  margin-top: 1.5rem;
+}
+
+.recipe-ingredients {
+  column-count: 2;
+  column-gap: 1.5rem;
+}
+
+.recipe-ingredients ul,
+.recipe-ingredients ol {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.recipe-steps ol,
+.recipe-steps ul {
+  padding-left: 1.5rem;
+}
+
+.recipe-notes {
+  margin-top: 1rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid #ddd;
 }
