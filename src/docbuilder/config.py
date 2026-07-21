@@ -2,9 +2,20 @@
 
 import unicodedata
 from pathlib import Path
+from typing import Literal
 
 import tomllib
-from pydantic import BaseModel, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
+
+
+StyleRole = Literal[
+    "title",
+    "section_heading",
+    "body",
+    "ingredients",
+    "steps",
+    "notes",
+]
 
 
 class ConfigError(Exception):
@@ -32,7 +43,7 @@ class TemplatesConfig(BaseModel):
     TOML keys are stored NFC-normalized; quote non-ASCII keys in the TOML file.
     """
 
-    default: str = "image-top"
+    default: str = "simple"
     folders: dict[str, str] = {}
     recipes: dict[str, str] = {}
     user_dir: Path | None = None
@@ -58,11 +69,36 @@ class TocConfig(BaseModel):
     ]
 
 
+class StyleToken(BaseModel):
+    """A single typography token for a structural role."""
+
+    font_family: str | None = None
+    size_pt: float | None = None
+    color: str | None = None
+    bold: bool | None = None
+    italic: bool | None = None
+
+
+class StyleConfig(BaseModel):
+    """Global typography configuration for all structural roles."""
+
+    title: StyleToken = StyleToken()
+    section_heading: StyleToken = StyleToken()
+    body: StyleToken = StyleToken()
+    ingredients: StyleToken = StyleToken()
+    steps: StyleToken = StyleToken()
+    notes: StyleToken = StyleToken()
+
+
 class Config(BaseModel):
     source: SourceConfig
     output: OutputConfig = OutputConfig()
     templates: TemplatesConfig = TemplatesConfig()
     toc: TocConfig = TocConfig()
+    styles: StyleConfig = StyleConfig()
+    template_overrides: dict[str, dict[StyleRole, StyleToken]] = Field(
+        default_factory=dict
+    )
 
 
 def load_docbuilder_toml(path: Path) -> Config:
