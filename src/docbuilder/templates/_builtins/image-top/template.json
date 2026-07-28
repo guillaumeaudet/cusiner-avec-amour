@@ -1,1 +1,11 @@
-{"name": "image-top", "description": "Hero image at top, text body below. Default v1.", "fields": ["title", "ingredients", "steps", "body", "notes"]}
+{
+  "name": "image-top",
+  "description": "Hero image at top, text body below. Default v1.",
+  "fields": ["title", "ingredients", "steps", "body", "notes"],
+  "margins": {
+    "top": 0.5,
+    "bottom": 0.5,
+    "left": 0.5,
+    "right": 0.5
+  }
+}

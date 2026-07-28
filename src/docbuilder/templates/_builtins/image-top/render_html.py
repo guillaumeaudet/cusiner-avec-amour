@@ -8,10 +8,14 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from docbuilder.context import BuildContext
 from docbuilder.ir.models import Recipe
 from docbuilder.render.faithful import html_blocks, page_relative_dir
+from docbuilder.templates.manifest import Margins
 
 
-def render_html(recipe: Recipe, ctx: BuildContext, out_dir: Path) -> None:
+def render_html(
+    recipe: Recipe, ctx: BuildContext, out_dir: Path, margins: Margins | None = None
+) -> None:
     """Render a recipe page with hero image at top."""
+    margins = margins or Margins()
     env = Environment(
         loader=FileSystemLoader("src/docbuilder/render/chrome"),
         autoescape=select_autoescape(["html", "xml"]),
@@ -45,6 +49,12 @@ def render_html(recipe: Recipe, ctx: BuildContext, out_dir: Path) -> None:
         title=recipe.title,
         base_path=base_path,
         content='<div class="recipe-image-top">\n' + "\n".join(parts) + "\n</div>",
+        margin_top=margins.top,
+        margin_bottom=margins.bottom,
+        margin_left=margins.left,
+        margin_right=margins.right,
+        page_width=ctx.config.output.page_width_in,
+        page_height=ctx.config.output.page_height_in,
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / f"{recipe.recipe_id}.html").write_text(page_html, encoding="utf-8")

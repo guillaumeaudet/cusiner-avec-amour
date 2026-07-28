@@ -6,13 +6,31 @@
   <title>{{ title }}</title>
   {% set bp = base_path | default('../../') %}
   <link rel="stylesheet" href="{{ bp }}book.css">
+  <style>
+    /* Per-template margin controls. Inches are the template's native unit. */
+    body {
+      padding: {{ margin_top | default(0.75) }}in {{ margin_right | default(0.75) }}in {{ margin_bottom | default(0.75) }}in {{ margin_left | default(0.75) }}in;
+    }
+
+    @media print {
+      @page {
+        size: {{ page_width | default(8.5) }}in {{ page_height | default(11) }}in;
+        margin: {{ margin_top | default(0.75) }}in {{ margin_right | default(0.75) }}in {{ margin_bottom | default(0.75) }}in {{ margin_left | default(0.75) }}in;
+      }
+
+      body {
+        margin: 0;
+        box-shadow: none;
+      }
+    }
+  </style>
 </head>
 <body>
   <nav class="book-nav">
     <a href="{{ bp }}index.html">← Table des matières</a>
   </nav>
   <main>
-    {{ content | safe }}
+    {% block content %}{{ content | safe }}{% endblock %}
   </main>
 </body>
 </html>

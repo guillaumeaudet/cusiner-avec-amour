@@ -104,3 +104,71 @@ def test_build_pptx_per_template_bold_override(tmp_path: Path) -> None:
     prs = Presentation(str(pptx))
     run = _find_title_run(prs, "Poulet rôti")
     assert run.font.bold is True
+
+
+def test_build_pptx_uses_template_margins(tmp_path: Path) -> None:
+    """A custom template's declared margins are reflected in PPTX shape positions."""
+    from pptx.util import Inches
+
+    make_corpus(tmp_path)
+    templates_dir = tmp_path / "templates"
+    custom_dir = templates_dir / "offset"
+    custom_dir.mkdir(parents=True)
+    (custom_dir / "template.json").write_text(
+        '{"name": "offset", "description": "Margin test", "fields": ["title", "body"], '
+        '"margins": {"top": 1.0, "bottom": 1.0, "left": 1.0, "right": 1.0}}',
+        encoding="utf-8",
+    )
+    (custom_dir / "render_pptx.py").write_text(
+        "from pptx.util import Inches\n"
+        "from docbuilder.context import BuildContext\n"
+        "from docbuilder.ir.models import Recipe\n"
+        "from docbuilder.templates.manifest import Margins\n"
+        "def render_pptx(recipe: Recipe, ctx: BuildContext, presentation, margins: Margins | None = None) -> None:\n"
+        "    slide = presentation.slides.add_slide(presentation.slide_layouts[6])\n"
+        "    box = slide.shapes.add_textbox(Inches(margins.left), Inches(margins.top), Inches(5), Inches(1))\n"
+        '    box.text_frame.text = recipe.title\n',
+        encoding="utf-8",
+    )
+    (custom_dir / "render_html.py").write_text(
+        "from pathlib import Path\n"
+        "from docbuilder.context import BuildContext\n"
+        "from docbuilder.ir.models import Recipe\n"
+        "def render_html(recipe: Recipe, ctx: BuildContext, out_dir: Path) -> None:\n"
+        "    out_dir.mkdir(parents=True, exist_ok=True)\n"
+        '    (out_dir / f"{recipe.recipe_id}.html").write_text("ok", encoding="utf-8")\n',
+        encoding="utf-8",
+    )
+
+    config = tmp_path / "docbuilder.toml"
+    config.write_text(
+        f"""
+[source]
+root = "{tmp_path / 'Recettes'}"
+
+[output]
+dir = "{tmp_path / '.build/book'}"
+
+[templates]
+default = "offset"
+user_dir = "{templates_dir}"
+""",
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    pptx = tmp_path / ".build/book" / "book.pptx"
+    prs = Presentation(str(pptx))
+    title_shape = None
+    for slide in list(prs.slides)[2:]:
+        for shape in slide.shapes:
+            if shape.has_text_frame and "Poulet rôti" in shape.text_frame.text:
+                title_shape = shape
+                break
+        if title_shape is not None:
+            break
+    assert title_shape is not None
+    assert title_shape.left == Inches(1.0)
+    assert title_shape.top == Inches(1.0)

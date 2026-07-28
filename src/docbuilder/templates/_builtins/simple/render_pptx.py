@@ -7,17 +7,20 @@ from docbuilder.context import BuildContext
 from docbuilder.ir.models import Block, Recipe
 from docbuilder.ir.section_role import fold_accent
 from docbuilder.render.faithful import pptx_add_blocks, pptx_add_image
+from docbuilder.templates.manifest import Margins
 
 
 # Layout constants for an 8.5" x 11" slide.
 _SLIDE_W = 8.5
 _SLIDE_H = 11.0
-_MARGIN = 0.75
-_LEFT_COL_X = _MARGIN
 _LEFT_COL_W = 3.3
 _IMAGE_MAX_W = 3.5
 _IMAGE_MAX_H = 3.0
-_RIGHT_COL_X = _SLIDE_W - _MARGIN - _IMAGE_MAX_W
+
+
+def _content_box(margins):
+    """Return the content box inside the configured margins."""
+    return margins.content_box(_SLIDE_W, _SLIDE_H)
 
 
 def _set_paragraph_italic(paragraph) -> None:
@@ -43,14 +46,19 @@ def _first_ingredient_index(blocks: list[Block]) -> int | None:
     return None
 
 
-def render_pptx(recipe: Recipe, ctx: BuildContext, presentation: object) -> None:
+def render_pptx(
+    recipe: Recipe, ctx: BuildContext, presentation: object, margins: Margins | None = None
+) -> None:
     """Add a slide with the reference simple recipe layout."""
+    margins = margins or Margins()
+    cx, cy, cw, ch = _content_box(margins)
+
     slide_layout = presentation.slide_layouts[6]
     slide = presentation.slides.add_slide(slide_layout)
 
     # ---- Title (top-left, large coral/salmon serif) ----
     title_box = slide.shapes.add_textbox(
-        Inches(_LEFT_COL_X), Inches(_MARGIN), Inches(_LEFT_COL_W), Inches(1.0)
+        Inches(cx), Inches(cy), Inches(_LEFT_COL_W), Inches(1.0)
     )
     title_tf = title_box.text_frame
     title_tf.word_wrap = True
@@ -66,7 +74,7 @@ def render_pptx(recipe: Recipe, ctx: BuildContext, presentation: object) -> None
     subtitle_text, subtitle_index = _source_subtitle(recipe)
     if subtitle_text:
         subtitle_box = slide.shapes.add_textbox(
-            Inches(_LEFT_COL_X), Inches(1.85), Inches(_LEFT_COL_W), Inches(0.70)
+            Inches(cx), Inches(cy + 1.1), Inches(_LEFT_COL_W), Inches(0.70)
         )
         subtitle_tf = subtitle_box.text_frame
         subtitle_tf.word_wrap = True
@@ -74,10 +82,13 @@ def render_pptx(recipe: Recipe, ctx: BuildContext, presentation: object) -> None
         subtitle_tf.text = subtitle_text
         subtitle_p = subtitle_tf.paragraphs[0]
         subtitle_p.alignment = PP_ALIGN.LEFT
-        ctx.style_set.apply_to_paragraph(subtitle_p, "section_heading", template="simple")
+        ctx.style_set.apply_to_paragraph(
+            subtitle_p, "section_heading", template="simple"
+        )
 
     # ---- Hero image (top-right) ----
     first_image = next((b.image for b in recipe.blocks if b.kind == "image"), None)
+    right_col_x = cx + cw - _IMAGE_MAX_W
     if first_image:
         width_emu, height_emu = _scaled_image_shape(
             first_image, Inches(_IMAGE_MAX_W), Inches(_IMAGE_MAX_H)
@@ -85,8 +96,8 @@ def render_pptx(recipe: Recipe, ctx: BuildContext, presentation: object) -> None
         pptx_add_image(
             slide,
             first_image,
-            Inches(_RIGHT_COL_X),
-            Inches(_MARGIN),
+            Inches(right_col_x),
+            Inches(cy),
             width=width_emu,
             height=height_emu,
         )
@@ -103,9 +114,9 @@ def render_pptx(recipe: Recipe, ctx: BuildContext, presentation: object) -> None
         and not _is_empty_text_block(b)
     ]
 
-    intro_y = 2.0 if subtitle_text is None else 2.65
+    intro_y = cy + 1.25 if subtitle_text is None else cy + 1.9
     intro_box = slide.shapes.add_textbox(
-        Inches(_LEFT_COL_X), Inches(intro_y), Inches(_LEFT_COL_W), Inches(1.1)
+        Inches(cx), Inches(intro_y), Inches(_LEFT_COL_W), Inches(1.1)
     )
     intro_tf = intro_box.text_frame
     intro_tf.word_wrap = True
@@ -117,30 +128,32 @@ def render_pptx(recipe: Recipe, ctx: BuildContext, presentation: object) -> None
         _set_paragraph_italic(paragraph)
 
     # ---- Ingrédients heading (centered, coral/salmon) ----
-    ingredients_y = 3.85
-    _section_heading(slide, "Ingrédients", ingredients_y, ctx)
+    ingredients_y = intro_y + 1.2
+    _section_heading(slide, "Ingrédients", ingredients_y, cw, cx, ctx)
 
     # ---- Two-column ingredient bullets ----
     ingredient_blocks = [
         b for b in recipe.blocks_for("ingredients") if b.kind == "list"
     ]
+    list_top = ingredients_y + 0.35
+    list_height = 2.0
     if ingredient_blocks:
         mid = (len(ingredient_blocks) + 1) // 2
         left_items, right_items = ingredient_blocks[:mid], ingredient_blocks[mid:]
-        col_width = (_SLIDE_W - 2 * _MARGIN - 0.3) / 2
-        list_top = ingredients_y + 0.35
-        list_height = 2.0
-        _bullet_column(slide, _MARGIN, list_top, col_width, list_height, left_items, ctx)
-        _bullet_column(slide, _MARGIN + col_width + 0.3, list_top, col_width, list_height, right_items, ctx)
+        col_width = (cw - 0.3) / 2
+        _bullet_column(slide, cx, list_top, col_width, list_height, left_items, ctx)
+        _bullet_column(
+            slide, cx + col_width + 0.3, list_top, col_width, list_height, right_items, ctx
+        )
 
     # ---- Préparation heading (centered, coral/salmon) ----
-    steps_y = 6.30
-    _section_heading(slide, "Préparation", steps_y, ctx)
+    steps_y = list_top + list_height + 0.25
+    _section_heading(slide, "Préparation", steps_y, cw, cx, ctx)
 
     # ---- Numbered steps (full width) ----
     steps_blocks = [b for b in recipe.blocks_for("steps") if b.kind == "list"]
     steps_box = slide.shapes.add_textbox(
-        Inches(_MARGIN), Inches(steps_y + 0.35), Inches(_SLIDE_W - 2 * _MARGIN), Inches(5.0)
+        Inches(cx), Inches(steps_y + 0.35), Inches(cw), Inches(5.0)
     )
     steps_tf = steps_box.text_frame
     steps_tf.word_wrap = True
@@ -158,7 +171,7 @@ def render_pptx(recipe: Recipe, ctx: BuildContext, presentation: object) -> None
     ]
     if notes_blocks:
         notes_box = slide.shapes.add_textbox(
-            Inches(_MARGIN), Inches(10.0), Inches(_SLIDE_W - 2 * _MARGIN), Inches(0.8)
+            Inches(cx), Inches(cy + ch - 0.8), Inches(cw), Inches(0.8)
         )
         notes_tf = notes_box.text_frame
         notes_tf.word_wrap = True
@@ -167,10 +180,12 @@ def render_pptx(recipe: Recipe, ctx: BuildContext, presentation: object) -> None
             ctx.style_set.apply_to_paragraph(paragraph, "notes", template="simple")
 
 
-def _section_heading(slide, text: str, top_in: float, ctx: BuildContext) -> None:
+def _section_heading(
+    slide, text: str, top_in: float, content_w: float, content_x: float, ctx: BuildContext
+) -> None:
     """Add a centered section heading styled from config."""
     box = slide.shapes.add_textbox(
-        Inches(_MARGIN), Inches(top_in), Inches(_SLIDE_W - 2 * _MARGIN), Inches(0.35)
+        Inches(content_x), Inches(top_in), Inches(content_w), Inches(0.35)
     )
     tf = box.text_frame
     tf.text = text

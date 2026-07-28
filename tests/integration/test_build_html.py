@@ -173,3 +173,118 @@ order = ["Entrées"]
     assert 'class="recipe-section-heading"' in text
     assert "Ingrédients" in text
     assert "Préparation" in text
+
+
+def test_html_page_uses_template_margins(tmp_path: Path) -> None:
+    """The generated page CSS uses the per-template margin values."""
+    recettes = tmp_path / "Recettes"
+    section = recettes / "Entrées"
+    section.mkdir(parents=True)
+    _write_docx(
+        section / "sample.docx",
+        "Tarte",
+        ["Pâte", "Pommes"],
+        ["Cuire"],
+        image=True,
+        subtitle="RECETTE DE CAROLE",
+    )
+
+    config = tmp_path / "docbuilder.toml"
+    config.write_text(
+        f"""
+[source]
+root = "{recettes}"
+
+[output]
+dir = "{tmp_path / '.build/book'}"
+page_width_in = 8.5
+page_height_in = 11
+
+[templates]
+default = "simple"
+
+[toc]
+order = ["Entrées"]
+""",
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    page = tmp_path / ".build/book/pages/entrees/sample.html"
+    text = page.read_text(encoding="utf-8")
+    # The simple built-in template declares 0.75" margins on all sides.
+    assert "padding: 0.75in 0.75in 0.75in 0.75in" in text
+    assert "@page" in text
+    assert "margin: 0.75in 0.75in 0.75in 0.75in" in text
+
+
+def test_html_page_per_template_margins_override(tmp_path: Path) -> None:
+    """A user template can declare asymmetric margins and the page uses them."""
+    recettes = tmp_path / "Recettes"
+    section = recettes / "Entrées"
+    section.mkdir(parents=True)
+    _write_docx(
+        section / "sample.docx",
+        "Tarte",
+        ["Pâte", "Pommes"],
+        ["Cuire"],
+        image=False,
+    )
+
+    templates_dir = tmp_path / "templates"
+    custom_dir = templates_dir / "wide"
+    custom_dir.mkdir(parents=True)
+    (custom_dir / "template.json").write_text(
+        '{"name": "wide", "description": "Wide margins", "fields": ["title", "body"], '
+        '"margins": {"top": 1.5, "bottom": 1.5, "left": 1.0, "right": 2.0}}',
+        encoding="utf-8",
+    )
+    (custom_dir / "render_html.py").write_text(
+        "from pathlib import Path\n"
+        "from docbuilder.context import BuildContext\n"
+        "from docbuilder.ir.models import Recipe\n"
+        "from docbuilder.templates.manifest import Margins\n"
+        "def render_html(recipe: Recipe, ctx: BuildContext, out_dir: Path, margins: Margins | None = None) -> None:\n"
+        "    out_dir.mkdir(parents=True, exist_ok=True)\n"
+        '    (out_dir / f"{recipe.recipe_id}.html").write_text(f"MARGINS:{margins.top},{margins.bottom},{margins.left},{margins.right}", encoding="utf-8")\n',
+        encoding="utf-8",
+    )
+    (custom_dir / "render_pptx.py").write_text(
+        "from pptx.util import Inches\n"
+        "from docbuilder.context import BuildContext\n"
+        "from docbuilder.ir.models import Recipe\n"
+        "from docbuilder.templates.manifest import Margins\n"
+        "def render_pptx(recipe: Recipe, ctx: BuildContext, presentation, margins: Margins | None = None) -> None:\n"
+        "    slide = presentation.slides.add_slide(presentation.slide_layouts[6])\n"
+        "    box = slide.shapes.add_textbox(Inches(0.5), Inches(0.5), Inches(5), Inches(1))\n"
+        '    box.text_frame.text = f"MARGINS:{margins.top},{margins.bottom},{margins.left},{margins.right}"\n',
+        encoding="utf-8",
+    )
+
+    config = tmp_path / "docbuilder.toml"
+    config.write_text(
+        f"""
+[source]
+root = "{recettes}"
+
+[output]
+dir = "{tmp_path / '.build/book'}"
+
+[templates]
+default = "wide"
+user_dir = "{templates_dir}"
+
+[toc]
+order = ["Entrées"]
+""",
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    page = tmp_path / ".build/book/pages/entrees/sample.html"
+    text = page.read_text(encoding="utf-8")
+    assert "MARGINS:1.5,1.5,1.0,2.0" in text

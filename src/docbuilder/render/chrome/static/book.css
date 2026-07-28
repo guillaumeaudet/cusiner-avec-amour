@@ -1,6 +1,9 @@
 /* US Letter page: 8.5" x 11" on screen and print.
    Token typography is generated in book.css from docbuilder.toml; this file
    keeps page geometry, print media, navigation, and structural layout rules.
+
+   Per-template page/body margins are injected by _layout.html.j2 from the
+   template's declared margin values, so this file does not hardcode them.
 */
 body {
   font-family: serif;
@@ -8,7 +11,6 @@ body {
   width: 8.5in;
   min-height: 11in;
   margin: 2rem auto;
-  padding: 1in;
   color: #222;
   background: #fff;
   box-shadow: 0 0 10px rgba(0, 0, 0, 0.15);
@@ -18,7 +20,6 @@ body {
 @media print {
   @page {
     size: 8.5in 11in;
-    margin: 1in;
   }
 
   body {

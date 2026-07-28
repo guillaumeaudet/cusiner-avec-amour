@@ -6,8 +6,8 @@ current_phase: 02
 status: completed
 stopped_at: Completed 02-03-PLAN.md
 last_updated: "2026-07-21T18:30:00.000Z"
-last_activity: 2026-07-21
-last_activity_desc: Phase 02 marked complete
+last_activity: 2026-07-28
+last_activity_desc: Completed quick task 20260728-margin-controls
 progress:
   total_phases: 3
   completed_phases: 1
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-07-18)
 Phase: 02 — COMPLETE
 Plan: 3 of 3
 Status: Phase 02 complete
-Last activity: 2026-07-21 — Phase 02 marked complete
+Last activity: 2026-07-28 — Completed quick task 20260728-margin-controls
 
 ## v1.1 Roadmap
 
@@ -85,6 +85,12 @@ None.
 ### Blockers/Concerns
 
 None.
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 20260728-margin-controls | Add per-side margin controls to templates for PPTX and HTML output | 2026-07-28 | TBD | [20260728-margin-controls](./quick/20260728-margin-controls/) |
 
 ### Closed Open Questions
 

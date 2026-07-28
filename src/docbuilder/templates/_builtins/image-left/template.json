@@ -1,1 +1,11 @@
-{"name": "image-left", "description": "Image floated left with body text on the right", "fields": ["title", "ingredients", "steps", "body", "notes"]}
+{
+  "name": "image-left",
+  "description": "Image floated left with body text on the right",
+  "fields": ["title", "ingredients", "steps", "body", "notes"],
+  "margins": {
+    "top": 0.5,
+    "bottom": 0.5,
+    "left": 0.5,
+    "right": 0.5
+  }
+}
