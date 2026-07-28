@@ -7,7 +7,7 @@ status: completed
 stopped_at: Completed 02-03-PLAN.md
 last_updated: "2026-07-21T18:30:00.000Z"
 last_activity: 2026-07-28
-last_activity_desc: Completed quick task 20260728-margin-controls
+last_activity_desc: Completed quick task 260728-bij: add custom text color overrides in templating system based on string matching
 progress:
   total_phases: 3
   completed_phases: 1
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-07-18)
 Phase: 02 — COMPLETE
 Plan: 3 of 3
 Status: Phase 02 complete
-Last activity: 2026-07-28 — Completed quick task 20260728-margin-controls
+Last activity: 2026-07-28 — Completed quick task 260728-bij: add custom text color overrides in templating system based on string matching
 
 ## v1.1 Roadmap
 
@@ -91,6 +91,7 @@ None.
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 20260728-margin-controls | Add per-side margin controls to templates for PPTX and HTML output | 2026-07-28 | 1dbdebb | [20260728-margin-controls](./quick/20260728-margin-controls/) |
+| 260728-bij | add custom text color overrides in templating system based on string matching | 2026-07-28 | 4450d10 | [260728-bij-add-custom-text-color-overrides-in-templ](./quick/260728-bij-add-custom-text-color-overrides-in-templ/) |
 
 ### Closed Open Questions
 
