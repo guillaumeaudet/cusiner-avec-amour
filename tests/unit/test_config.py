@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from docbuilder.config import ConfigError, StyleToken, load_docbuilder_toml
+from docbuilder.config import ConfigError, StyleToken, TextColorOverride, load_docbuilder_toml
 
 
 def test_default_config_from_docbuilder_toml(tmp_path: Path) -> None:
@@ -105,3 +105,40 @@ bold = true
     assert config.styles.title.color == "#F75D5D"
     assert config.styles.section_heading.bold is True
     assert config.template_overrides["simple"]["title"] == StyleToken(bold=True)
+
+
+def test_text_color_overrides_round_trip(tmp_path: Path) -> None:
+    """[[text_color_overrides]] entries in TOML parse into TextColorOverride objects."""
+    config_text = """
+[source]
+root = "data/Recettes"
+
+[[text_color_overrides]]
+pattern = "suzanne"
+color = "#3A7CA5"
+
+[[text_color_overrides]]
+pattern = "carole"
+color = "#FF0000"
+"""
+    path = tmp_path / "color_config.toml"
+    path.write_text(config_text, encoding="utf-8")
+    config = load_docbuilder_toml(path)
+
+    assert len(config.text_color_overrides) == 2
+    assert config.text_color_overrides[0].pattern == "suzanne"
+    assert config.text_color_overrides[0].color == "#3A7CA5"
+    assert config.text_color_overrides[1].pattern == "carole"
+    assert config.text_color_overrides[1].color == "#FF0000"
+
+
+def test_text_color_overrides_defaults_empty(tmp_path: Path) -> None:
+    """Config without [[text_color_overrides]] has an empty list by default."""
+    config_text = """
+[source]
+root = "data/Recettes"
+"""
+    path = tmp_path / "no_overrides.toml"
+    path.write_text(config_text, encoding="utf-8")
+    config = load_docbuilder_toml(path)
+    assert config.text_color_overrides == []

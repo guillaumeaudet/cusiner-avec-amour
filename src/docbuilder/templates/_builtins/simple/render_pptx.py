@@ -1,5 +1,6 @@
 """Simple PPTX renderer matching the reference layout."""
 
+from pptx.dml.color import RGBColor
 from pptx.enum.text import MSO_AUTO_SIZE, PP_ALIGN
 from pptx.util import Emu, Inches
 
@@ -85,6 +86,16 @@ def render_pptx(
         ctx.style_set.apply_to_paragraph(
             subtitle_p, "section_heading", template="simple"
         )
+        override_color = ctx.style_set.resolve_text_color(
+            subtitle_text, ctx.config.text_color_overrides
+        )
+        if override_color:
+            try:
+                subtitle_p.font.color.rgb = RGBColor.from_string(
+                    override_color.lstrip("#")
+                )
+            except Exception:
+                pass
 
     # ---- Hero image (top-right) ----
     first_image = next((b.image for b in recipe.blocks if b.kind == "image"), None)

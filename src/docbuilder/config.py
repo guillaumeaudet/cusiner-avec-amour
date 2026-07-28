@@ -79,6 +79,13 @@ class StyleToken(BaseModel):
     italic: bool | None = None
 
 
+class TextColorOverride(BaseModel):
+    """A pattern→color rule for subtitle text matching."""
+
+    pattern: str
+    color: str  # CSS hex color, e.g. "#3A7CA5"
+
+
 class StyleConfig(BaseModel):
     """Global typography configuration for all structural roles."""
 
@@ -99,6 +106,7 @@ class Config(BaseModel):
     template_overrides: dict[str, dict[StyleRole, StyleToken]] = Field(
         default_factory=dict
     )
+    text_color_overrides: list[TextColorOverride] = Field(default_factory=list)
 
 
 def load_docbuilder_toml(path: Path) -> Config:
