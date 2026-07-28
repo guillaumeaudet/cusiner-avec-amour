@@ -89,11 +89,18 @@ def render_html(
         if block.kind != "image" and not _is_empty_text_block(block)
     ]
 
-    subtitle_html = (
-        f'<p class="recipe-subtitle">{html.escape(subtitle_text)}</p>'
-        if subtitle_text
-        else ""
-    )
+    if subtitle_text:
+        override_color = ctx.style_set.resolve_text_color(
+            subtitle_text, ctx.config.text_color_overrides
+        )
+        style_attr = (
+            f' style="color: {html.escape(override_color)};"' if override_color else ""
+        )
+        subtitle_html = (
+            f'<p class="recipe-subtitle"{style_attr}>{html.escape(subtitle_text)}</p>'
+        )
+    else:
+        subtitle_html = ""
 
     content = f"""<div class="recipe-simple">
   <header class="recipe-header">
