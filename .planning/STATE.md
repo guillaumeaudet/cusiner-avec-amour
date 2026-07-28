@@ -90,7 +90,7 @@ None.
 
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
-| 20260728-margin-controls | Add per-side margin controls to templates for PPTX and HTML output | 2026-07-28 | TBD | [20260728-margin-controls](./quick/20260728-margin-controls/) |
+| 20260728-margin-controls | Add per-side margin controls to templates for PPTX and HTML output | 2026-07-28 | 1dbdebb | [20260728-margin-controls](./quick/20260728-margin-controls/) |
 
 ### Closed Open Questions
 
