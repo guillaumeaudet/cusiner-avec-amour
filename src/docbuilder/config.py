@@ -1,12 +1,11 @@
 """Configuration model and loader for DocBuilder."""
 
+import tomllib
 import unicodedata
 from pathlib import Path
 from typing import Literal
 
-import tomllib
 from pydantic import BaseModel, Field, ValidationError, field_validator
-
 
 StyleRole = Literal[
     "title",
@@ -29,6 +28,14 @@ class ConfigError(Exception):
 
 class SourceConfig(BaseModel):
     root: Path
+    # Optional INDEX .docx that drives section structure and recipe order.
+    # When set, the folder hierarchy is ignored; recipes listed in the index
+    # are included (in index order) and everything else is skipped.
+    index: Path | None = None
+    # Front-matter .docx files rendered before the TOC (title page, dedication
+    # preface...), in book order. Each file gets its own page followed by a
+    # blank verso for duplex printing.
+    front_matter: list[Path] = []
 
 
 class OutputConfig(BaseModel):
@@ -79,13 +86,6 @@ class StyleToken(BaseModel):
     italic: bool | None = None
 
 
-class TextColorOverride(BaseModel):
-    """A pattern→color rule for subtitle text matching."""
-
-    pattern: str
-    color: str  # CSS hex color, e.g. "#3A7CA5"
-
-
 class StyleConfig(BaseModel):
     """Global typography configuration for all structural roles."""
 
@@ -106,7 +106,6 @@ class Config(BaseModel):
     template_overrides: dict[str, dict[StyleRole, StyleToken]] = Field(
         default_factory=dict
     )
-    text_color_overrides: list[TextColorOverride] = Field(default_factory=list)
 
 
 def load_docbuilder_toml(path: Path) -> Config:

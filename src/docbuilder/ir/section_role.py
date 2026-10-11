@@ -18,6 +18,7 @@ Style-name aliases (case-insensitive, accent-insensitive):
 Any non-match falls through to ``body``.
 """
 
+import re
 import unicodedata
 from typing import Literal
 
@@ -59,15 +60,52 @@ def _normalize(text: str) -> str:
     return fold_accent(text.strip())
 
 
+# Characters that may follow the leading section word (e.g. "Ingrédients :",
+# "Ingrédients du gâteau", "Préparation - la sauce").
+_LEADING_SPLIT = re.compile(r"[\s:,;!.?\-–—(]+")
+
+
+def _leading_token(normalized: str) -> str:
+    """Return the first word of already-folded ``normalized`` text."""
+    return re.split(_LEADING_SPLIT, normalized, maxsplit=1)[0].strip()
+
+
+# Source-attribution headings ("RECETTE DE CAROLE", ...). Recognized
+# case-insensitively on accent-folded text; the simple template treats these
+# as the recipe subtitle instead of a heading.
+_ATTRIBUTION_PREFIXES = (
+    "recette de",
+    "recette cree",
+    "recette creee",
+    "recette inspiree de",
+    "recette faite par",
+    "recette par",
+)
+
+
+def is_source_attribution(text: str | None) -> bool:
+    """True when ``text`` is a source-attribution line ("RECETTE DE ...").
+
+    Case- and accent-insensitive, matching the convention used when the
+    simple template renders the recipe subtitle.
+    """
+    if not text:
+        return False
+    normalized = fold_accent(text.strip()).lower()
+    return any(normalized.startswith(prefix) for prefix in _ATTRIBUTION_PREFIXES)
+
+
 def infer_role(text: str, style_name: str | None, outline_level: int | None) -> Role:
     """Infer the semantic role of a paragraph/heading.
 
     Priority:
     1. Accent-folded full-text synonym match (section headings such as
        "Ingrédients" or "Préparation" override generic style names).
-    2. Recognized paragraph style name alias.
-    3. Outline level fallback.
-    4. Default to ``body``.
+    2. Accent-folded leading-word match: headings like "Ingrédients de la
+       salade" or "Préparation de la sauce" count as the matching section.
+    3. Recognized paragraph style name alias.
+    4. Outline level fallback.
+    5. Default to ``body``.
     """
     # Text synonym match first so that section headings are recognized even
     # when the source document styles them with a generic "Title" style.
@@ -75,6 +113,13 @@ def infer_role(text: str, style_name: str | None, outline_level: int | None) -> 
     for role, synonyms in _TEXT_SYNONYMS.items():
         if normalized in synonyms:
             return role
+
+    # Leading-word match for compound section headings.
+    token = _leading_token(normalized)
+    if token:
+        for role, synonyms in _TEXT_SYNONYMS.items():
+            if token in synonyms:
+                return role
 
     # Style name aliases.
     if style_name:

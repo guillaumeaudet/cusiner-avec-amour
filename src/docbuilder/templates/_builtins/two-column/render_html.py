@@ -7,8 +7,44 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from docbuilder.context import BuildContext
 from docbuilder.ir.models import Recipe
-from docbuilder.render.faithful import html_block, html_blocks, page_relative_dir
+from docbuilder.render.faithful import (
+    html_blocks,
+    html_title,
+    page_relative_dir,
+)
 from docbuilder.templates.manifest import Margins
+
+
+def _section_heading_html(recipe: Recipe, role: str, fallback_text: str) -> str:
+    """Render the source heading block for a section, or a plain fallback."""
+    heading_block = next(
+        (
+            b
+            for b in recipe.blocks_for(role)  # type: ignore[arg-type]
+            if b.kind == "text" and b.text.strip()
+        ),
+        None,
+    )
+    if heading_block is not None:
+        return html_blocks([heading_block]).strip()
+    return f'<h2 class="recipe-section-heading">{html.escape(fallback_text)}</h2>'
+
+
+def _section_items(recipe: Recipe, role: str) -> list:
+    """Return the section's blocks except its heading text block."""
+    heading_block = next(
+        (
+            b
+            for b in recipe.blocks_for(role)  # type: ignore[arg-type]
+            if b.kind == "text" and b.text.strip()
+        ),
+        None,
+    )
+    return [
+        b
+        for b in recipe.blocks_for(role)  # type: ignore[arg-type]
+        if b is not heading_block
+    ]
 
 
 def render_html(
@@ -25,29 +61,29 @@ def render_html(
     base_path = page_relative_dir(out_dir, ctx.paths.staging)
     image_base = page_relative_dir(out_dir, ctx.paths.images)
 
-    ingredients = recipe.blocks_for("ingredients")
-    steps = recipe.blocks_for("steps")
+    ingredients_heading = _section_heading_html(recipe, "ingredients", "Ingrédients")
+    steps_heading = _section_heading_html(recipe, "steps", "Préparation")
+    ingredients = _section_items(recipe, "ingredients")
+    steps = _section_items(recipe, "steps")
     other_blocks = [
         b
         for b in recipe.blocks
         if b.role not in {"ingredients", "steps", "title"} and b.kind != "image"
     ]
 
-    left = html_blocks(ingredients, image_base=image_base, force_style=True)
-    right = html_blocks(steps, image_base=image_base, force_style=True)
-    extra = "\n".join(
-        html_block(b, image_base=image_base, force_style=True) for b in other_blocks
-    )
+    left = html_blocks(ingredients, image_base=image_base)
+    right = html_blocks(steps, image_base=image_base)
+    extra = "\n".join(html_blocks([b], image_base=image_base) for b in other_blocks)
 
     content = f"""
-<h1 class="recipe-title">{html.escape(recipe.title)}</h1>
+{html_title(recipe)}
 <div class="two-column">
   <div class="recipe-ingredients">
-    <h2 class="recipe-section-heading">Ingrédients</h2>
+    {ingredients_heading}
     {left}
   </div>
   <div class="recipe-steps">
-    <h2 class="recipe-section-heading">Préparation</h2>
+    {steps_heading}
     {right}
   </div>
 </div>

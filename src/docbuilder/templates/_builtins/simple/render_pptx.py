@@ -1,15 +1,13 @@
 """Simple PPTX renderer matching the reference layout."""
 
-from pptx.dml.color import RGBColor
 from pptx.enum.text import MSO_AUTO_SIZE, PP_ALIGN
 from pptx.util import Emu, Inches
 
 from docbuilder.context import BuildContext
 from docbuilder.ir.models import Block, Recipe
-from docbuilder.ir.section_role import fold_accent
+from docbuilder.ir.section_role import infer_role
 from docbuilder.render.faithful import pptx_add_blocks, pptx_add_image
 from docbuilder.templates.manifest import Margins
-
 
 # Layout constants for an 8.5" x 11" slide.
 _SLIDE_W = 8.5
@@ -22,12 +20,6 @@ _IMAGE_MAX_H = 3.0
 def _content_box(margins):
     """Return the content box inside the configured margins."""
     return margins.content_box(_SLIDE_W, _SLIDE_H)
-
-
-def _set_paragraph_italic(paragraph) -> None:
-    """Force italic on every run in a paragraph (layout choice, not a token)."""
-    for run in paragraph.runs:
-        run.font.italic = True
 
 
 def _scaled_image_shape(image, max_w, max_h):
@@ -50,52 +42,43 @@ def _first_ingredient_index(blocks: list[Block]) -> int | None:
 def render_pptx(
     recipe: Recipe, ctx: BuildContext, presentation: object, margins: Margins | None = None
 ) -> None:
-    """Add a slide with the reference simple recipe layout."""
+    """Add a slide with the reference simple recipe layout.
+
+    All text (title, subtitle, headings, lists, notes) is rendered with its
+    source .docx formatting via the faithful helpers; the template only
+    decides geometry (boxes, columns, image placement).
+    """
     margins = margins or Margins()
     cx, cy, cw, ch = _content_box(margins)
 
     slide_layout = presentation.slide_layouts[6]
     slide = presentation.slides.add_slide(slide_layout)
 
-    # ---- Title (top-left, large coral/salmon serif) ----
-    title_box = slide.shapes.add_textbox(
-        Inches(cx), Inches(cy), Inches(_LEFT_COL_W), Inches(1.0)
-    )
-    title_tf = title_box.text_frame
-    title_tf.word_wrap = True
-    title_blocks = [b for b in recipe.blocks if b.role == "title"]
-    pptx_add_blocks(title_tf, title_blocks)
-    if not title_tf.text.strip():
-        title_tf.text = recipe.title
-    for paragraph in title_tf.paragraphs:
-        paragraph.alignment = PP_ALIGN.LEFT
-        ctx.style_set.apply_to_paragraph(paragraph, "title", template="simple")
+    # Where the ingredients section starts (first ingredients/steps/notes block).
+    section_start = _first_ingredient_index(recipe.blocks)
 
-    # ---- Subtitle (blue sans-serif, wraps to two lines) ----
-    subtitle_text, subtitle_index = _source_subtitle(recipe)
-    if subtitle_text:
-        subtitle_box = slide.shapes.add_textbox(
-            Inches(cx), Inches(cy + 1.1), Inches(_LEFT_COL_W), Inches(0.70)
-        )
-        subtitle_tf = subtitle_box.text_frame
-        subtitle_tf.word_wrap = True
-        subtitle_tf.auto_size = MSO_AUTO_SIZE.NONE
-        subtitle_tf.text = subtitle_text
-        subtitle_p = subtitle_tf.paragraphs[0]
-        subtitle_p.alignment = PP_ALIGN.LEFT
-        ctx.style_set.apply_to_paragraph(
-            subtitle_p, "section_heading", template="simple"
-        )
-        override_color = ctx.style_set.resolve_text_color(
-            subtitle_text, ctx.config.text_color_overrides
-        )
-        if override_color:
-            try:
-                subtitle_p.font.color.rgb = RGBColor.from_string(
-                    override_color.lstrip("#")
-                )
-            except Exception:
-                pass
+    # Fixed vertical plan for an 8.5" x 11" page.
+    ingredients_y = cy + 3.1
+    header_h = ingredients_y - cy - 0.2
+
+    # ---- Header stack (top-left): title, provenance, note, free text ----
+    # All pre-section blocks flow in source order in ONE textbox so the
+    # vertical rhythm (space before/after, line spacing) is the source's own.
+    header_blocks = [
+        b
+        for i, b in enumerate(recipe.blocks)
+        if b.kind != "image"
+        and (section_start is None or i < section_start)
+        and not _is_empty_text_block(b)
+    ]
+    header_box = slide.shapes.add_textbox(
+        Inches(cx), Inches(cy), Inches(_LEFT_COL_W), Inches(header_h)
+    )
+    header_tf = header_box.text_frame
+    header_tf.word_wrap = True
+    pptx_add_blocks(header_tf, header_blocks)
+    if not header_tf.text.strip():
+        header_tf.text = recipe.title
 
     # ---- Hero image (top-right) ----
     first_image = next((b.image for b in recipe.blocks if b.kind == "image"), None)
@@ -113,66 +96,67 @@ def render_pptx(
             height=height_emu,
         )
 
-    # ---- Intro paragraph (italic, below title/subtitle on the left) ----
-    section_start = _first_ingredient_index(recipe.blocks)
-    intro_blocks = [
+    # ---- Ingredients: groups of (heading, items) ----
+    # A source with several ingredient lists (e.g. "Ingrédients de la salade"
+    # then "Ingrédients de la vinaigrette") renders each group with its own
+    # heading centered across the full width, followed by its items in two
+    # columns; the next group starts below the previous one.
+    groups = _ingredient_groups(recipe)
+    y = ingredients_y
+    if groups:
+        for g_idx, (g_heading, g_items) in enumerate(groups):
+            if g_heading is not None or g_items:
+                if g_idx == 0:
+                    # First heading is synthesized when the source has none.
+                    _section_heading(slide, g_heading, "Ingrédients", y, cw, cx)
+                else:
+                    _section_heading(slide, g_heading, g_heading.text, y, cw, cx)
+            y += 0.45
+            if g_items:
+                g_items = [b for b in g_items if b.kind == "list" or b.text.strip()]
+                if g_items:
+                    mid = (len(g_items) + 1) // 2
+                    left_items, right_items = g_items[:mid], g_items[mid:]
+                    col_width = (cw - 0.3) / 2
+                    col_h = _column_height(left_items, right_items)
+                    _bullet_column(slide, cx, y, col_width, col_h, left_items)
+                    _bullet_column(
+                        slide, cx + col_width + 0.3, y, col_width, col_h, right_items
+                    )
+                    y += col_h
+            y += 0.2
+        steps_y = y + 0.05
+    else:
+        # Preserve the legacy geometry when no ingredient group exists.
+        steps_y = ingredients_y + 0.35 + 2.0 + 0.25
+
+    # ---- Préparation heading (source heading block, or synthesized) ----
+    steps_heading = next(
+        (
+            b
+            for b in recipe.blocks_for("steps")
+            if b.kind == "text" and b.text.strip() and not _is_empty_text_block(b)
+        ),
+        None,
+    )
+    steps_flow = [
         b
-        for i, b in enumerate(recipe.blocks)
-        if b.role != "title"
-        and b.kind != "image"
-        and (section_start is None or i < section_start)
-        and i != subtitle_index
-        and not _is_empty_text_block(b)
+        for b in recipe.blocks_for("steps")
+        if b is not steps_heading and not _is_empty_text_block(b)
     ]
+    if steps_heading is not None or steps_flow:
+        _section_heading(slide, steps_heading, "Préparation", steps_y, cw, cx)
 
-    intro_y = cy + 1.25 if subtitle_text is None else cy + 1.9
-    intro_box = slide.shapes.add_textbox(
-        Inches(cx), Inches(intro_y), Inches(_LEFT_COL_W), Inches(1.1)
-    )
-    intro_tf = intro_box.text_frame
-    intro_tf.word_wrap = True
-    intro_tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
-    pptx_add_blocks(intro_tf, intro_blocks)
-    for paragraph in intro_tf.paragraphs:
-        paragraph.alignment = PP_ALIGN.LEFT
-        ctx.style_set.apply_to_paragraph(paragraph, "body", template="simple")
-        _set_paragraph_italic(paragraph)
-
-    # ---- Ingrédients heading (centered, coral/salmon) ----
-    ingredients_y = intro_y + 1.2
-    _section_heading(slide, "Ingrédients", ingredients_y, cw, cx, ctx)
-
-    # ---- Two-column ingredient bullets ----
-    ingredient_blocks = [
-        b for b in recipe.blocks_for("ingredients") if b.kind == "list"
-    ]
-    list_top = ingredients_y + 0.35
-    list_height = 2.0
-    if ingredient_blocks:
-        mid = (len(ingredient_blocks) + 1) // 2
-        left_items, right_items = ingredient_blocks[:mid], ingredient_blocks[mid:]
-        col_width = (cw - 0.3) / 2
-        _bullet_column(slide, cx, list_top, col_width, list_height, left_items, ctx)
-        _bullet_column(
-            slide, cx + col_width + 0.3, list_top, col_width, list_height, right_items, ctx
+        # ---- Numbered steps (full width, clamped to the content box) ----
+        steps_top = steps_y + 0.35
+        steps_h = min(5.0, max(0.5, cy + ch - steps_top))
+        steps_box = slide.shapes.add_textbox(
+            Inches(cx), Inches(steps_top), Inches(cw), Inches(steps_h)
         )
-
-    # ---- Préparation heading (centered, coral/salmon) ----
-    steps_y = list_top + list_height + 0.25
-    _section_heading(slide, "Préparation", steps_y, cw, cx, ctx)
-
-    # ---- Numbered steps (full width) ----
-    steps_blocks = [b for b in recipe.blocks_for("steps") if b.kind == "list"]
-    steps_box = slide.shapes.add_textbox(
-        Inches(cx), Inches(steps_y + 0.35), Inches(cw), Inches(5.0)
-    )
-    steps_tf = steps_box.text_frame
-    steps_tf.word_wrap = True
-    steps_tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
-    pptx_add_blocks(steps_tf, steps_blocks)
-    for paragraph in steps_tf.paragraphs:
-        paragraph.alignment = PP_ALIGN.LEFT
-        ctx.style_set.apply_to_paragraph(paragraph, "steps", template="simple")
+        steps_tf = steps_box.text_frame
+        steps_tf.word_wrap = True
+        steps_tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+        pptx_add_blocks(steps_tf, steps_flow)
 
     # ---- Notes (anything left over) ----
     notes_blocks = [
@@ -187,23 +171,98 @@ def render_pptx(
         notes_tf = notes_box.text_frame
         notes_tf.word_wrap = True
         pptx_add_blocks(notes_tf, notes_blocks)
-        for paragraph in notes_tf.paragraphs:
-            ctx.style_set.apply_to_paragraph(paragraph, "notes", template="simple")
+
+
+def _ingredient_groups(recipe: Recipe) -> list[tuple[Block | None, list[Block]]]:
+    """Split ``ingredients`` blocks into (heading, items) groups.
+
+    A text block that itself reads as a section heading ("Ingrédients …",
+    "Préparation …") starts a new group; items appearing before any heading
+    belong to the first group with ``heading=None``. Continuation fragments
+    Word stores as plain paragraphs after a list item (e.g. "…finement" then
+    "ciselés") are fused back into that item so they stay in the same column
+    and paragraph as the source.
+    """
+    groups: list[tuple[Block | None, list[Block]]] = []
+    heading: Block | None = None
+    items: list[Block] = []
+    for block in recipe.blocks_for("ingredients"):
+        if _is_empty_text_block(block):
+            continue
+        if block.kind == "text" and infer_role(block.text, None, None) != "body":
+            if heading is not None or items:
+                groups.append((heading, items))
+            heading, items = block, []
+            continue
+        if block.kind == "list":
+            items.append(block)
+        elif items and items[-1].kind == "list":
+            # Continuation fragment: fuse into the preceding list item.
+            prev = items[-1]
+            runs: list = list(prev.runs)
+            if (
+                runs
+                and block.runs
+                and not runs[-1].text.endswith((" ", "\u00a0"))
+                and not block.runs[0].text.startswith((" ", "\u00a0"))
+            ):
+                runs[-1] = runs[-1].model_copy(update={"text": runs[-1].text + " "})
+            runs.extend(block.runs)
+            items[-1] = prev.model_copy(
+                update={
+                    "text": (prev.text + " " + block.text).strip(),
+                    "runs": runs,
+                }
+            )
+        else:
+            items.append(block)
+    if heading is not None or items:
+        groups.append((heading, items))
+    return groups
+
+
+# Rough text metrics for estimating the height of a bullet column (~11pt).
+_COLUMNS_CHARS_PER_LINE = 34
+_COLUMNS_LINE_H = 0.24
+_COLUMNS_PAD = 0.15
+
+
+def _column_height(left_items: list[Block], right_items: list[Block]) -> float:
+    """Estimate the rendered height (in inches) of the taller bullet column."""
+    import math
+
+    def lines(items: list[Block]) -> int:
+        return sum(
+            max(1, math.ceil(len(item.text) / _COLUMNS_CHARS_PER_LINE))
+            for item in items
+        )
+
+    return max(lines(left_items), lines(right_items)) * _COLUMNS_LINE_H + _COLUMNS_PAD
 
 
 def _section_heading(
-    slide, text: str, top_in: float, content_w: float, content_x: float, ctx: BuildContext
+    slide,
+    heading_block: Block | None,
+    fallback_text: str,
+    top_in: float,
+    content_w: float,
+    content_x: float,
 ) -> None:
-    """Add a centered section heading styled from config."""
+    """Add a section heading using the source heading block when present.
+
+    The source's own heading paragraph is rendered with its formatting. When
+    the source has no heading for the section, a plain fallback label is
+    rendered (no template typography).
+    """
     box = slide.shapes.add_textbox(
         Inches(content_x), Inches(top_in), Inches(content_w), Inches(0.35)
     )
     tf = box.text_frame
-    tf.text = text
-    p = tf.paragraphs[0]
-    p.alignment = PP_ALIGN.CENTER
-    ctx.style_set.apply_to_paragraph(p, "section_heading", template="simple")
-    p.alignment = PP_ALIGN.CENTER
+    if heading_block is not None:
+        pptx_add_blocks(tf, [heading_block])
+    else:
+        tf.text = fallback_text
+        tf.paragraphs[0].alignment = PP_ALIGN.CENTER
 
 
 def _bullet_column(
@@ -213,9 +272,8 @@ def _bullet_column(
     width_in: float,
     height_in: float,
     blocks: list[Block],
-    ctx: BuildContext,
 ) -> None:
-    """Render a column of bullet-list blocks."""
+    """Render a column of bullet-list blocks with source formatting."""
     if not blocks:
         return
     box = slide.shapes.add_textbox(
@@ -225,33 +283,6 @@ def _bullet_column(
     tf.word_wrap = True
     tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
     pptx_add_blocks(tf, blocks)
-    for paragraph in tf.paragraphs:
-        paragraph.alignment = PP_ALIGN.LEFT
-        ctx.style_set.apply_to_paragraph(paragraph, "ingredients", template="simple")
-
-
-def _is_source_subtitle_text(text: str | None) -> bool:
-    """Return True if ``text`` looks like a source subtitle.
-
-    Recognized source-attribution patterns (case- and accent-insensitive):
-    - "RECETTE DE ..."
-    - "RECETTE CRÉE(E) PAR ..."
-    - "RECETTE INSPIRÉE DE ..."
-    - "RECETTE FAITE PAR ..."
-    - "RECETTE PAR ..."
-    """
-    if not text:
-        return False
-    normalized = fold_accent(text.strip()).lower()
-    known_prefixes = (
-        "recette de",
-        "recette cree",
-        "recette creee",
-        "recette inspiree de",
-        "recette faite par",
-        "recette par",
-    )
-    return any(normalized.startswith(p) for p in known_prefixes)
 
 
 def _is_empty_text_block(block: Block) -> bool:
@@ -261,21 +292,3 @@ def _is_empty_text_block(block: Block) -> bool:
     if block.text.strip():
         return False
     return not any(run.text.strip() for run in block.runs)
-
-
-def _source_subtitle(recipe: Recipe) -> tuple[str | None, int | None]:
-    """Return the source subtitle text and its block index if present.
-
-    A source subtitle is a body/intro paragraph that starts with 'RECETTE DE '
-    (case-insensitive, accent-insensitive). Only blocks before the first
-    ingredient/step/notes section are considered.
-    """
-    section_start = _first_ingredient_index(recipe.blocks)
-    for i, block in enumerate(recipe.blocks):
-        if block.role == "title":
-            continue
-        if section_start is not None and i >= section_start:
-            break
-        if block.kind != "image" and _is_source_subtitle_text(block.text):
-            return block.text, i
-    return None, None

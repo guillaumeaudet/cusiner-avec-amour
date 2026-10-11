@@ -7,6 +7,8 @@ from pydantic import BaseModel, Field
 
 Role = Literal["title", "heading_1", "heading_2", "ingredients", "steps", "notes", "body"]
 
+Alignment = Literal["left", "center", "right", "justify"]
+
 
 class TextRun(BaseModel):
     """A single run of text with inline formatting."""
@@ -42,8 +44,11 @@ class Block(BaseModel):
     is_ordered_list: bool = False
     style_name: str | None = None
     outline_level: int | None = None
+    alignment: Alignment | None = None
     space_before_pt: float | None = None
     space_after_pt: float | None = None
+    line_spacing: float | None = None
+    line_spacing_exact_pt: float | None = None
 
 
 class Recipe(BaseModel):

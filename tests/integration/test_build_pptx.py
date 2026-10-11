@@ -7,7 +7,7 @@ from pptx.dml.color import RGBColor
 from typer.testing import CliRunner
 
 from docbuilder.cli import app
-from tests.integration import make_config_file, make_corpus
+from tests.integration import _write_docx, make_config_file, make_corpus
 
 
 def _make_config_with_styles(tmp_path: Path, template: str, extra_toml: str) -> Path:
@@ -34,7 +34,7 @@ def _find_title_run(prs: Presentation, title: str):
 
     Skips the TOC slide and section-divider slides at the start of the deck.
     """
-    for slide in list(prs.slides)[2:]:
+    for slide in list(prs.slides)[2:]:  # TOC pages first; a blank verso has no shapes
         for shape in slide.shapes:
             if not shape.has_text_frame:
                 continue
@@ -56,8 +56,8 @@ def test_build_pptx(tmp_path: Path) -> None:
     assert pptx.stat().st_size > 0
 
     prs = Presentation(str(pptx))
-    # 1 TOC + 2 sections + 4 recipes = 7 slides
-    assert len(prs.slides) == 7
+    # 1 TOC + 2 × (divider + blank verso) + 4 recipes = 9 slides
+    assert len(prs.slides) == 9
 
     # TOC slide should have internal links to non-None slides.
     toc_slide = prs.slides[0]
@@ -72,13 +72,23 @@ def test_build_pptx(tmp_path: Path) -> None:
     assert linked >= 4
 
 
-def test_build_pptx_global_title_color(tmp_path: Path) -> None:
-    """Configured global title color appears in the generated PPTX."""
-    make_corpus(tmp_path)
+def test_build_pptx_source_title_formatting_wins(tmp_path: Path) -> None:
+    """Source run formatting wins; config [styles.title] never touches recipe titles."""
+    recettes = make_corpus(tmp_path)
+    plats = recettes / "Plats principaux"
+    _write_docx(
+        plats / "a.docx",
+        "Poulet rôti",
+        ["Sel", "Poivre"],
+        ["Cuire"],
+        image=True,
+        title_color="#123456",
+        title_size_pt=26,
+    )
     config = _make_config_with_styles(
         tmp_path,
         "simple",
-        '[styles.title]\ncolor = "#123456"',
+        '[styles.title]\ncolor = "#654321"',
     )
     result = CliRunner().invoke(app, ["build", "--config", str(config)])
     assert result.exit_code == 0, result.output
@@ -87,10 +97,11 @@ def test_build_pptx_global_title_color(tmp_path: Path) -> None:
     prs = Presentation(str(pptx))
     run = _find_title_run(prs, "Poulet rôti")
     assert run.font.color.rgb == RGBColor.from_string("123456")
+    assert run.font.size.pt == 26
 
 
-def test_build_pptx_per_template_bold_override(tmp_path: Path) -> None:
-    """Per-template bold override is respected in the generated PPTX."""
+def test_build_pptx_config_bold_does_not_apply(tmp_path: Path) -> None:
+    """Config bold tokens no longer apply to recipe titles."""
     make_corpus(tmp_path)
     config = _make_config_with_styles(
         tmp_path,
@@ -103,7 +114,7 @@ def test_build_pptx_per_template_bold_override(tmp_path: Path) -> None:
     pptx = tmp_path / ".build/book" / "book.pptx"
     prs = Presentation(str(pptx))
     run = _find_title_run(prs, "Poulet rôti")
-    assert run.font.bold is True
+    assert run.font.bold is not True
 
 
 def test_build_pptx_uses_template_margins(tmp_path: Path) -> None:

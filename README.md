@@ -31,8 +31,10 @@ Open `.build/book/book.pptx` in PowerPoint, Keynote, or LibreOffice. To use it
 in Google Slides, upload the file to Drive and open it with Slides manually.
 
 **Important:** the `.pptx` is the source of truth. Google Slides import is
-best-effort and may be lossy. Builtin templates prefer Calibri/Arial for
-cross-app parity.
+best-effort and may be lossy. Recipe content formatting (fonts, sizes, colors,
+bold/italic/underline, alignment, spacing) is reproduced 1:1 from the source
+`.docx` files in both the PPTX and the HTML preview; templates only control
+layout.
 
 ## Fail-the-whole-build policy
 

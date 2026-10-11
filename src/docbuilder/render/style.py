@@ -49,7 +49,13 @@ FALLBACK_TOKENS: dict[StyleRole, StyleToken] = {
 
 
 class StyleSet:
-    """Resolve typography tokens for structural roles with fallback defaults."""
+    """Resolve typography tokens for structural roles with fallback defaults.
+
+    Chrome-only: these tokens are used exclusively for *generated* content that
+    has no source formatting to reproduce (section-divider slides, TOC, cover).
+    Recipe content is rendered source-faithfully by docbuilder.render.faithful
+    and never passes through StyleSet.
+    """
 
     def __init__(
         self,
@@ -72,24 +78,6 @@ class StyleSet:
             override = self.overrides[template][role]
             merged = merged.model_copy(update=override.model_dump(exclude_none=True))
         return merged
-
-    def resolve_text_color(
-        self,
-        text: str,
-        overrides: list,  # list[TextColorOverride] — duck-typed to avoid circular import
-    ) -> str | None:
-        """Return the first override color whose pattern substring-matches text.
-
-        Matching is accent- and case-insensitive using fold_accent from
-        docbuilder.ir.section_role. Returns None when no override matches.
-        """
-        from docbuilder.ir.section_role import fold_accent
-
-        needle_text = fold_accent(text).lower()
-        for ov in overrides:
-            if fold_accent(ov.pattern).lower() in needle_text:
-                return ov.color
-        return None
 
     def apply_to_run(self, p_run, role: StyleRole, template: str | None = None) -> None:
         """Apply the resolved token for ``role`` to a python-pptx run."""

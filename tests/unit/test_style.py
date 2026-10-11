@@ -7,7 +7,7 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.util import Pt
 
-from docbuilder.config import Config, SourceConfig, StyleToken, TextColorOverride
+from docbuilder.config import Config, SourceConfig, StyleToken
 from docbuilder.context import build_context
 from docbuilder.render.style import FALLBACK_TOKENS, StyleSet
 
@@ -112,46 +112,3 @@ def test_build_context_carries_style_set() -> None:
     ctx = build_context(config)
     assert isinstance(ctx.style_set, StyleSet)
     assert ctx.style_set.resolve("title").size_pt == 30.0
-
-
-def test_resolve_text_color_match() -> None:
-    """resolve_text_color returns the color when pattern substring-matches text."""
-    style_set = StyleSet(_default_config().styles, {})
-    result = style_set.resolve_text_color(
-        "RECETTE DE SUZANNE",
-        [TextColorOverride(pattern="suzanne", color="#3A7CA5")],
-    )
-    assert result == "#3A7CA5"
-
-
-def test_resolve_text_color_no_match() -> None:
-    """resolve_text_color returns None when no pattern matches."""
-    style_set = StyleSet(_default_config().styles, {})
-    result = style_set.resolve_text_color(
-        "RECETTE DE CAROLE",
-        [TextColorOverride(pattern="suzanne", color="#3A7CA5")],
-    )
-    assert result is None
-
-
-def test_resolve_text_color_accent_insensitive() -> None:
-    """resolve_text_color matches with accent-insensitive comparison."""
-    style_set = StyleSet(_default_config().styles, {})
-    result = style_set.resolve_text_color(
-        "RECETTE DE HÉLÉNE",
-        [TextColorOverride(pattern="helene", color="#FF0000")],
-    )
-    assert result == "#FF0000"
-
-
-def test_resolve_text_color_first_match_wins() -> None:
-    """When two overrides match, the first one in the list wins."""
-    style_set = StyleSet(_default_config().styles, {})
-    result = style_set.resolve_text_color(
-        "RECETTE DE SUZANNE ET CAROLE",
-        [
-            TextColorOverride(pattern="suzanne", color="#3A7CA5"),
-            TextColorOverride(pattern="carole", color="#FF0000"),
-        ],
-    )
-    assert result == "#3A7CA5"

@@ -15,6 +15,7 @@ from docbuilder.config import ConfigError, load_docbuilder_toml
 from docbuilder.context import build_context
 from docbuilder.ingest.book_tree import RecipeStub
 from docbuilder.ingest.folder_walker import walk_source_folder
+from docbuilder.ingest.index_walker import walk_index
 from docbuilder.ir import Recipe
 from docbuilder.ir.parser import parse_recipe
 from docbuilder.logging import get_logger
@@ -50,7 +51,10 @@ def build(
         console.print(f"[bold red]Template error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
 
-    tree = walk_source_folder(config.source.root, config)
+    if config.source.index is not None:
+        tree = walk_index(config.source.root, config.source.index, config)
+    else:
+        tree = walk_source_folder(config.source.root, config)
     if not any(s.recipes for s in tree.sections):
         console.print("[bold yellow]No recipes found.[/bold yellow]")
         raise typer.Exit(code=3)

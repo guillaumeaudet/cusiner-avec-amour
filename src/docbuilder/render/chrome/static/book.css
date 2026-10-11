@@ -1,6 +1,7 @@
 /* US Letter page: 8.5" x 11" on screen and print.
-   Token typography is generated in book.css from docbuilder.toml; this file
-   keeps page geometry, print media, navigation, and structural layout rules.
+   Recipe content typography comes from the source .docx files (inline styles
+   emitted by the faithful render helpers); this file only keeps page geometry,
+   print media, navigation, and structural layout rules.
 
    Per-template page/body margins are injected by _layout.html.j2 from the
    template's declared margin values, so this file does not hardcode them.

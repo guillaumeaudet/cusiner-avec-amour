@@ -15,8 +15,8 @@
           "bold": false,
           "italic": false,
           "underline": false,
-          "font_name": null,
-          "font_size_pt": null,
+          "font_name": "Cambria",
+          "font_size_pt": 11.0,
           "color": null
         }
       ],
@@ -24,8 +24,11 @@
       "is_ordered_list": false,
       "style_name": "Normal",
       "outline_level": null,
+      "alignment": null,
       "space_before_pt": null,
-      "space_after_pt": null
+      "space_after_pt": 10.0,
+      "line_spacing": 1.15,
+      "line_spacing_exact_pt": null
     },
     {
       "kind": "text",
@@ -37,8 +40,8 @@
           "bold": false,
           "italic": false,
           "underline": false,
-          "font_name": null,
-          "font_size_pt": null,
+          "font_name": "Cambria",
+          "font_size_pt": 11.0,
           "color": null
         }
       ],
@@ -46,8 +49,11 @@
       "is_ordered_list": false,
       "style_name": "Normal",
       "outline_level": null,
+      "alignment": null,
       "space_before_pt": null,
-      "space_after_pt": null
+      "space_after_pt": 10.0,
+      "line_spacing": 1.15,
+      "line_spacing_exact_pt": null
     },
     {
       "kind": "text",
@@ -59,8 +65,8 @@
           "bold": false,
           "italic": false,
           "underline": false,
-          "font_name": null,
-          "font_size_pt": null,
+          "font_name": "Cambria",
+          "font_size_pt": 11.0,
           "color": null
         }
       ],
@@ -68,8 +74,11 @@
       "is_ordered_list": false,
       "style_name": "Normal",
       "outline_level": null,
+      "alignment": null,
       "space_before_pt": null,
-      "space_after_pt": null
+      "space_after_pt": 10.0,
+      "line_spacing": 1.15,
+      "line_spacing_exact_pt": null
     },
     {
       "kind": "image",
@@ -87,8 +96,11 @@
       "is_ordered_list": false,
       "style_name": null,
       "outline_level": null,
+      "alignment": null,
       "space_before_pt": null,
-      "space_after_pt": null
+      "space_after_pt": null,
+      "line_spacing": null,
+      "line_spacing_exact_pt": null
     }
   ],
   "images": [

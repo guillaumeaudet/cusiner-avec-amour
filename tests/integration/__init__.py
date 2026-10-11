@@ -4,6 +4,8 @@ import base64
 from pathlib import Path
 
 from docx import Document
+from docx.shared import Pt as DocxPt
+from docx.shared import RGBColor as DocxRGB
 
 PNG_BYTES = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
@@ -34,9 +36,15 @@ def _write_docx(
     steps: list[str],
     image: bool = False,
     subtitle: str | None = None,
+    title_color: str | None = None,
+    title_size_pt: float | None = None,
 ) -> None:
     doc = Document()
-    doc.add_paragraph(title)
+    p = doc.add_paragraph(title)
+    if title_color and p.runs:
+        p.runs[0].font.color.rgb = DocxRGB.from_string(title_color.lstrip("#"))
+    if title_size_pt and p.runs:
+        p.runs[0].font.size = DocxPt(int(title_size_pt))
     if subtitle:
         doc.add_paragraph(subtitle)
     if ingredients:
@@ -69,3 +77,34 @@ default = "image-top"
     path = tmp_path / "docbuilder.toml"
     path.write_text(config, encoding="utf-8")
     return path
+
+
+def write_index_docx(path: Path, sections: list[tuple[str | None, list[str]]]) -> None:
+    """Write a docx that mimics the INDEX RECETTES layout.
+
+    ``sections`` holds ``(section_name_or_None, entries)``: a section name
+    becomes a 16pt heading paragraph, an entry a 12pt bold paragraph, and a
+    32pt "INDEX DES RECETTES" title is written first (it must be ignored by
+    the parser).
+    """
+    doc = Document()
+    title = doc.add_paragraph("       INDEX DES RECETTES")
+    title.runs[0].font.size = DocxPt(32)
+    for section_name, entries in sections:
+        if section_name is None:
+            for entry in entries:
+                p = doc.add_paragraph(f"       {entry}")
+                p.runs[0].bold = True
+                p.runs[0].font.size = DocxPt(12)
+        else:
+            p = doc.add_paragraph(f"                    {section_name}")
+            p.runs[0].font.size = DocxPt(16)
+            for i, entry in enumerate(entries, start=1):
+                numbered = f"       {i}. {entry}"
+                p = doc.add_paragraph(numbered)
+                p.runs[0].bold = True
+                p.runs[0].font.size = DocxPt(12)
+            # Two blank paragraphs between sections, as in the real index.
+            doc.add_paragraph("")
+            doc.add_paragraph("")
+    doc.save(str(path))

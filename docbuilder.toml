@@ -3,6 +3,14 @@
 
 [source]
 root = "data/Recettes"
+# INDEX .docx drives sections + recipe order; recipes not listed are skipped.
+index = "data/Recettes/Nouvelles Recettes/INDEX RECETTES 1.docx"
+# Front-matter pages, in book order; each followed by a blank verso.
+front_matter = [
+  "data/Recettes/Nouvelles Recettes/PageTitre.docx",
+  "data/Recettes/Nouvelles Recettes/À la douce mémoire de Florence et Marguerite….docx",
+  "data/Recettes/Nouvelles Recettes/PRÉFACE.docx",
+]
 
 [output]
 dir = ".build/book"
@@ -15,8 +23,11 @@ default = "simple"
 [templates.recipes]
 # Example: "tarte-ancienne" = "simple"
 
-# Typography tokens — these values match the built-in fallback defaults.
-# Edit them to change fonts, sizes, colors, bold, or italic across all templates.
+# Typography tokens — chrome only.
+# These values match the built-in fallback defaults. They are applied ONLY to
+# generated content with no source formatting to reproduce (section-divider
+# slides, cover, TOC). Recipe content typography always comes from the source
+# .docx files and is never touched by these tokens.
 [styles.title]
 font_family = "Georgia"
 size_pt = 28

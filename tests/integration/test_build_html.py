@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from docx import Document
 from typer.testing import CliRunner
 
 from docbuilder.cli import app
@@ -25,12 +26,12 @@ def test_build_html(tmp_path: Path) -> None:
     assert "c.html" in text
     assert (build_dir / "book.css").exists()
     css_text = (build_dir / "book.css").read_text(encoding="utf-8")
-    assert ".recipe-title" in css_text
-    assert ".recipe-section-heading" in css_text
-    assert ".recipe-body" in css_text
-    assert ".recipe-ingredients" in css_text
-    assert ".recipe-steps" in css_text
-    assert ".recipe-notes" in css_text
+    # book.css is base layout only: page geometry, print rules, nav. No
+    # per-role typography token rules.
+    assert "@media print" in css_text
+    assert ".recipe-title {" not in css_text
+    assert ".style-title" not in css_text
+    assert "Georgia" not in css_text
     page = build_dir / "pages" / "plats-principaux" / "a.html"
     assert page.exists()
     page_text = page.read_text(encoding="utf-8")
@@ -43,11 +44,12 @@ def test_build_html(tmp_path: Path) -> None:
     assert 'src="../../images/' in page_text
 
 
-def test_generated_book_css_uses_config_colors(tmp_path: Path) -> None:
+def test_recipe_page_carries_inline_source_styles(tmp_path: Path) -> None:
+    """Recipe pages carry inline source styles; config tokens never override them."""
     recettes = tmp_path / "Recettes"
     section = recettes / "Entrées"
     section.mkdir(parents=True)
-    _write_docx(section / "sample.docx", "Tarte", ["Pâte"], ["Cuire"], image=False)
+    _write_docx(section / "sample.docx", "Tarte", ["Pâte"], ["Cuire"], image=False, title_color="#123456")
 
     config = tmp_path / "docbuilder.toml"
     config.write_text(
@@ -62,7 +64,7 @@ dir = "{tmp_path / '.build/book'}"
 default = "simple"
 
 [styles.title]
-color = "#123456"
+color = "#654321"
 
 [toc]
 order = ["Entrées"]
@@ -73,12 +75,17 @@ order = ["Entrées"]
     result = CliRunner().invoke(app, ["build", "--config", str(config)])
     assert result.exit_code == 0, result.output
 
+    # book.css is base layout only: no config colors make it in.
     css = (tmp_path / ".build/book/book.css").read_text(encoding="utf-8")
-    assert "#123456" in css
+    assert "#123456" not in css
+    assert "#654321" not in css
     page = tmp_path / ".build/book/pages/entrees/sample.html"
     assert page.exists()
     text = page.read_text(encoding="utf-8")
     assert 'class="recipe-title"' in text
+    # The title run carries its source color inline, not the config color.
+    assert "color: #123456" in text
+    assert "#654321" not in text
 
 
 def test_simple_template_layout(tmp_path: Path) -> None:
@@ -126,9 +133,10 @@ order = ["Entrées"]
     assert "RECETTE DE FLORENCE" not in text
     assert 'class="hero-image"' in text
     assert 'src="../../images/' in text
-    assert 'class="recipe-section-heading"' in text
-    assert "Ingrédients" in text
-    assert "Préparation" in text
+    # Source heading paragraphs render as faithful inline-styled <p> blocks.
+    assert "<p style=" in text
+    assert ">Ingrédients</span></p>" in text
+    assert ">Préparation</span></p>" in text
     assert 'class="recipe-ingredients"' in text
     assert 'class="recipe-steps"' in text
     # The source subtitle should be rendered only once (as the subtitle), not in the intro.
@@ -170,9 +178,48 @@ order = ["Entrées"]
     assert "Tarte" in text
     assert 'class="recipe-subtitle"' not in text
     assert "RECETTE DE FLORENCE" not in text
-    assert 'class="recipe-section-heading"' in text
-    assert "Ingrédients" in text
-    assert "Préparation" in text
+    assert "<p style=" in text
+    assert ">Ingrédients</span></p>" in text
+    assert ">Préparation</span></p>" in text
+
+
+def test_simple_template_fallback_section_headings(tmp_path: Path) -> None:
+    """Recipes whose source lacks section headers get plain fallback headings."""
+    recettes = tmp_path / "Recettes"
+    section = recettes / "Entrées"
+    section.mkdir(parents=True)
+    doc = Document()
+    doc.add_paragraph("Velouté")
+    doc.add_paragraph("Carottes")
+    doc.add_paragraph("Cuire 20 minutes.")
+    doc.save(str(section / "noheadings.docx"))
+
+    config = tmp_path / "docbuilder.toml"
+    config.write_text(
+        f"""
+[source]
+root = "{recettes}"
+
+[output]
+dir = "{tmp_path / '.build/book'}"
+
+[templates]
+default = "simple"
+
+[toc]
+order = ["Entrées"]
+""",
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    page = tmp_path / ".build/book/pages/entrees/noheadings.html"
+    assert page.exists()
+    text = page.read_text(encoding="utf-8")
+    assert '<h2 class="recipe-section-heading">Ingrédients</h2>' in text
+    assert '<h2 class="recipe-section-heading">Préparation</h2>' in text
 
 
 def test_html_page_uses_template_margins(tmp_path: Path) -> None:

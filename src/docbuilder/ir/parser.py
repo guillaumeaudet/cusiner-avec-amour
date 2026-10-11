@@ -1,20 +1,52 @@
 """Parse a .docx file into the DocBuilder Recipe IR."""
 
 import logging
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from docx import Document
-from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
+from lxml import etree  # type: ignore[import-untyped]
 
 from docbuilder.ingest.book_tree import RecipeStub
 from docbuilder.ir.images import extract_images
-from docbuilder.ir.models import Block, Image, Recipe, TextRun
-from docbuilder.ir.section_role import Role, infer_role
+from docbuilder.ir.models import Alignment, Block, Image, Recipe, TextRun
+from docbuilder.ir.section_role import Role, infer_role, is_source_attribution
+
+_SECTION_LIMIT: set[Role] = {"ingredients", "steps", "notes", "heading_1", "heading_2"}
+_TITLE_EXPLICIT_PT = 28.0  # Word's Title-style default size
 
 logger = logging.getLogger("docbuilder")
+
+# OOXML "off" values for toggle properties like w:b / w:i.
+_OFF_VALUES = {"0", "false", "none"}
+
+# Map Word theme-color names to DrawingML clrScheme slot names.
+_THEME_COLOR_MAP = {
+    "dark1": "dk1",
+    "text1": "dk1",
+    "light1": "lt1",
+    "background1": "lt1",
+    "dark2": "dk2",
+    "text2": "dk2",
+    "light2": "lt2",
+    "background2": "lt2",
+    **{f"accent{i}": f"accent{i}" for i in range(1, 7)},
+    "hyperlink": "hlink",
+    "followedHyperlink": "folHlink",
+}
+
+# Map w:jc values to IR alignment values.
+_JC_MAP: dict[str, Alignment] = {
+    "left": "left",
+    "start": "left",
+    "center": "center",
+    "right": "right",
+    "end": "right",
+    "both": "justify",
+}
 
 
 def _style_name(paragraph: Paragraph) -> str | None:
@@ -41,76 +73,268 @@ def _outline_level(paragraph: Paragraph) -> int | None:
         return None
 
 
-def _run_color(run: Any) -> str | None:
-    """Return hex color (#RRGGBB) for a run, or None if not set."""
-    try:
-        color = run.font.color
-    except Exception:
-        return None
-    if color is None or color.type is None:
-        return None
-    try:
-        rgb = color.rgb
-    except Exception:
-        return None
-    if rgb is None:
-        return None
-    return f"#{rgb}"
+_W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
 
-def _run_font_size_pt(run: Any) -> float | None:
-    """Return explicit run font size in points, or None if not set."""
-    try:
-        size = run.font.size
-    except Exception:
+def _find(element: Any, path: str) -> Any:
+    """Namespace-safe child lookup for a slash-separated tag path.
+
+    Tags may be qualified (``w:rPr``) or bare local names in the Word
+    namespace (``docDefaults/pPrDefault/pPr``).
+    """
+    if element is None:
         return None
-    if size is None:
-        return None
-    try:
-        return float(size.pt)
-    except Exception:
-        return None
+    node = element
+    for tag in path.split("/"):
+        qualified = qn(tag) if ":" in tag else f"{{{_W_NS}}}{tag}"
+        node = node.find(qualified)
+    return node
 
 
-def _runs(paragraph: Paragraph) -> list[TextRun]:
-    return [
-        TextRun(
-            text=run.text,
-            bold=bool(run.bold),
-            italic=bool(run.italic),
-            underline=bool(run.underline),
-            font_name=run.font.name,
-            font_size_pt=_run_font_size_pt(run),
-            color=_run_color(run),
+class _FormatResolver:
+    """Resolve effective run and paragraph formatting from a .docx document.
+
+    Word documents rarely carry formatting directly on runs or paragraphs;
+    the visible look usually comes from character/paragraph styles, their
+    based-on inheritance chains, document defaults (docDefaults), or theme
+    references. This resolver walks every layer so the IR captures what the
+    document actually looks like, not just its direct formatting.
+    """
+
+    _A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+
+    def __init__(self, doc: Any) -> None:
+        self._doc = doc
+        self._theme_fonts: dict[str, str] = {}
+        self._theme_colors: dict[str, str] = {}
+        self._load_theme()
+        styles_el = doc.styles.element
+        self._default_rPr = _find(styles_el, "docDefaults/rPrDefault/rPr")
+        self._default_pPr = _find(styles_el, "docDefaults/pPrDefault/pPr")
+
+    # -- theme ------------------------------------------------------------
+
+    def _load_theme(self) -> None:
+        """Load major/minor fonts and the color scheme from theme1.xml."""
+        theme_blob: bytes | None = None
+        try:
+            for part in self._doc.part.package.parts:
+                name = str(part.partname)
+                if name.endswith(("theme1.xml", "theme.xml")):
+                    theme_blob = part.blob
+                    break
+        except Exception:
+            return
+        if not theme_blob:
+            return
+        try:
+            root = etree.fromstring(theme_blob)
+        except Exception:
+            return
+
+        def _local(tag: str) -> str:
+            return f"{{{self._A_NS}}}{tag}"
+
+        for scheme in root.iter(_local("fontScheme")):
+            for kind in ("majorFont", "minorFont"):
+                fonts = scheme.find(_local(kind))
+                if fonts is None:
+                    continue
+                latin = fonts.find(_local("latin"))
+                if latin is not None and latin.get("typeface"):
+                    self._theme_fonts[kind] = latin.get("typeface")
+            break
+
+        for scheme in root.iter(_local("clrScheme")):
+            for slot in scheme:
+                tag = etree.QName(slot).localname
+                srgb = slot.find(_local("srgbClr"))
+                if srgb is not None and srgb.get("val"):
+                    self._theme_colors[tag] = f"#{srgb.get('val')}"
+                    continue
+                sysclr = slot.find(_local("sysClr"))
+                if sysclr is not None and sysclr.get("lastClr"):
+                    self._theme_colors[tag] = f"#{sysclr.get('lastClr')}"
+            break
+
+    def _theme_font(self, kind: str) -> str | None:
+        """Resolve an rFonts theme reference (e.g. majorHAnsi) to a typeface."""
+        base = kind[:-4] if kind.lower().endswith(("hansi", "eastasia", "bidi")) else kind
+        # majorHAnsi/minorHAnsi/... -> majorFont/minorFont scheme entries.
+        key = "majorFont" if base.lower() == "major" else "minorFont"
+        return self._theme_fonts.get(key)
+
+    def _theme_color(self, name: str) -> str | None:
+        slot = _THEME_COLOR_MAP.get(name)
+        if slot is None:
+            return None
+        return self._theme_colors.get(slot)
+
+    # -- style chains -----------------------------------------------------
+
+    def _style_chain(self, style: Any) -> Iterator[Any]:
+        """Yield style elements following the based-on chain (cycle-safe)."""
+        seen: set[int] = set()
+        current = style
+        while current is not None:
+            element = getattr(current, "element", None)
+            if element is None or id(element) in seen:
+                break
+            seen.add(id(element))
+            yield element
+            try:
+                current = current.base_style
+            except Exception:
+                break
+
+    def _paragraph_style_chain(self, paragraph: Paragraph) -> list[Any]:
+        try:
+            style = paragraph.style
+        except Exception:
+            return []
+        return list(self._style_chain(style))
+
+    # -- run properties ---------------------------------------------------
+
+    def _rpr_props(self, rPr: Any) -> dict[str, Any]:
+        """Extract present formatting properties from a single w:rPr element."""
+        props: dict[str, Any] = {}
+        if rPr is None:
+            return props
+
+        rFonts = rPr.find(qn("w:rFonts"))
+        if rFonts is not None:
+            name = rFonts.get(qn("w:ascii")) or rFonts.get(qn("w:hAnsi"))
+            if not name:
+                theme_kind = rFonts.get(qn("w:asciiTheme")) or rFonts.get(qn("w:hAnsiTheme"))
+                if theme_kind:
+                    name = self._theme_font(theme_kind)
+            if name:
+                props["font_name"] = name
+
+        sz = rPr.find(qn("w:sz"))
+        if sz is not None and sz.get(qn("w:val")):
+            try:
+                props["font_size_pt"] = int(sz.get(qn("w:val"))) / 2.0
+            except ValueError:
+                pass
+
+        color = rPr.find(qn("w:color"))
+        if color is not None:
+            theme_name = color.get(qn("w:themeColor"))
+            value = color.get(qn("w:val"))
+            resolved = self._theme_color(theme_name) if theme_name else None
+            if not resolved and value and value not in {"auto"}:
+                resolved = f"#{value}"
+            if resolved:
+                props["color"] = resolved
+
+        for tag, key in ((qn("w:b"), "bold"), (qn("w:i"), "italic")):
+            toggle = rPr.find(tag)
+            if toggle is not None:
+                val = toggle.get(qn("w:val"))
+                props[key] = val is None or val not in _OFF_VALUES
+
+        underline = rPr.find(qn("w:u"))
+        if underline is not None:
+            val = underline.get(qn("w:val"))
+            props["underline"] = val is None or val not in _OFF_VALUES
+
+        return props
+
+    def effective_run_props(self, run: Any, paragraph: Paragraph) -> dict[str, Any]:
+        """Resolve the formatting a run effectively renders with.
+
+        Merge order (most specific first): direct run rPr, run character
+        style chain, paragraph style chain, docDefaults.
+        """
+        chain: list[Any] = [run._element.rPr]
+        try:
+            char_style = run.style
+        except Exception:
+            char_style = None
+        for element in self._style_chain(char_style):
+            chain.append(_find(element, "rPr"))
+        for element in self._paragraph_style_chain(paragraph):
+            chain.append(_find(element, "rPr"))
+        chain.append(self._default_rPr)
+
+        merged: dict[str, Any] = {}
+        for rPr in chain:
+            for key, value in self._rpr_props(rPr).items():
+                merged.setdefault(key, value)
+        return merged
+
+    # -- paragraph properties ----------------------------------------------
+
+    def _ppr_props(self, pPr: Any) -> dict[str, Any]:
+        """Extract alignment/spacing properties present on a w:pPr element."""
+        props: dict[str, Any] = {}
+        if pPr is None:
+            return props
+
+        jc = pPr.find(qn("w:jc"))
+        if jc is not None and jc.get(qn("w:val")):
+            alignment = _JC_MAP.get(jc.get(qn("w:val")))
+            if alignment:
+                props["alignment"] = alignment
+
+        spacing = pPr.find(qn("w:spacing"))
+        if spacing is not None:
+            for attr, key in (("before", "space_before_pt"), ("after", "space_after_pt")):
+                raw = spacing.get(qn(f"w:{attr}"))
+                if raw is not None:
+                    try:
+                        props[key] = int(raw) / 20.0
+                    except ValueError:
+                        pass
+            line = spacing.get(qn("w:line"))
+            rule = spacing.get(qn("w:lineRule"))
+            if line is not None:
+                try:
+                    value = int(line)
+                except ValueError:
+                    value = -1
+                if value >= 0:
+                    if rule in {"exact", "atLeast"}:
+                        props["line_spacing_exact_pt"] = value / 20.0
+                    else:
+                        # auto: 240 units = single line spacing.
+                        props["line_spacing"] = round(value / 240.0, 3)
+
+        return props
+
+    def effective_paragraph_props(self, paragraph: Paragraph) -> dict[str, Any]:
+        """Resolve the paragraph-level formatting (most specific first)."""
+        chain: list[Any] = [paragraph._element.pPr]
+        for element in self._paragraph_style_chain(paragraph):
+            chain.append(_find(element, "pPr"))
+        chain.append(self._default_pPr)
+
+        merged: dict[str, Any] = {}
+        for pPr in chain:
+            for key, value in self._ppr_props(pPr).items():
+                merged.setdefault(key, value)
+        return merged
+
+
+def _runs(paragraph: Paragraph, resolver: _FormatResolver) -> list[TextRun]:
+    """Build TextRuns carrying the *effective* formatting of each source run."""
+    runs: list[TextRun] = []
+    for run in paragraph.runs:
+        props = resolver.effective_run_props(run, paragraph)
+        runs.append(
+            TextRun(
+                text=run.text,
+                bold=bool(props.get("bold", False)),
+                italic=bool(props.get("italic", False)),
+                underline=bool(props.get("underline", False)),
+                font_name=props.get("font_name"),
+                font_size_pt=props.get("font_size_pt"),
+                color=props.get("color"),
+            )
         )
-        for run in paragraph.runs
-    ]
-
-
-def _paragraph_spacing(paragraph: Paragraph) -> tuple[float | None, float | None]:
-    """Return (space_before_pt, space_after_pt) from paragraph properties."""
-    pPr = paragraph._element.pPr
-    if pPr is None:
-        return None, None
-    before = pPr.find(qn("w:spacing"))
-    if before is None:
-        return None, None
-    before_pt: float | None = None
-    after_pt: float | None = None
-    before_val = before.get(qn("w:before"))
-    after_val = before.get(qn("w:after"))
-    # Values are in twentieths of a point (twips).
-    if before_val is not None:
-        try:
-            before_pt = int(before_val) / 20.0
-        except ValueError:
-            before_pt = None
-    if after_val is not None:
-        try:
-            after_pt = int(after_val) / 20.0
-        except ValueError:
-            after_pt = None
-    return before_pt, after_pt
+    return runs
 
 
 def _list_kind(paragraph: Paragraph) -> tuple[bool, bool]:
@@ -161,6 +385,7 @@ def parse_recipe(stub: RecipeStub, images_dir: Path) -> Recipe:
     then images (in file-appearance order), then table cells degraded to text.
     """
     doc = Document(str(stub.source_path))
+    resolver = _FormatResolver(doc)
     blocks: list[Block] = []
     active_role: Role = "body"
     SECTION_ROLES: set[Role] = {"title", "heading_1", "heading_2", "ingredients", "steps", "notes"}
@@ -175,17 +400,19 @@ def parse_recipe(stub: RecipeStub, images_dir: Path) -> Recipe:
         if inferred in SECTION_ROLES:
             active_role = inferred
 
-        runs = _runs(paragraph)
-        space_before_pt, space_after_pt = _paragraph_spacing(paragraph)
+        para_props = resolver.effective_paragraph_props(paragraph)
         block = Block(
             kind="text",
             role=inferred,
             text=text,
-            runs=runs,
+            runs=_runs(paragraph, resolver),
             style_name=style_name,
             outline_level=outline_level,
-            space_before_pt=space_before_pt,
-            space_after_pt=space_after_pt,
+            alignment=para_props.get("alignment"),
+            space_before_pt=para_props.get("space_before_pt"),
+            space_after_pt=para_props.get("space_after_pt"),
+            line_spacing=para_props.get("line_spacing"),
+            line_spacing_exact_pt=para_props.get("line_spacing_exact_pt"),
         )
 
         is_list, is_ordered = _list_kind(paragraph)
@@ -205,20 +432,95 @@ def parse_recipe(stub: RecipeStub, images_dir: Path) -> Recipe:
 
         blocks.append(block)
 
-    # Title resolution: prefer first title or heading_1, fallback to first non-empty paragraph.
+    # Title resolution. Whitespace-only lines and source attributions
+    # ("RECETTE DE CAROLE") never become the title. Preference order:
+    # (0) explicitly title-grade typography (a run of >= _TITLE_EXPLICIT_PT,
+    #     Word's Title-style default — "Sauce pour " 32pt + "fondue"),
+    # (1) first title-styled (or heading_1) non-blank candidate,
+    # (2) first non-blank block.
+    # A title split across same-size lines is joined for the book label
+    # (``recipe.title``) only — blocks stay untouched, so slides and HTML
+    # keep flowing from the source 1:1.
+    zone_end = next(
+        (i for i, block in enumerate(blocks) if block.role in _SECTION_LIMIT),
+        len(blocks),
+    )
+
+    # A Titre-styled "RECETTE DE ..." line is attribution, not the title.
+    for block in blocks[:zone_end]:
+        if block.role in {"title", "heading_1"} and is_source_attribution(block.text):
+            block.role = "body"
+
+    # Explicit per-run sizes (python-docx); inherited style sizes excluded so
+    # uniformly formatted documents never trigger the size-based passes.
+    def _explicit_size(idx: int) -> float:
+        sizes = [
+            run.font.size.pt
+            for run in doc.paragraphs[idx].runs
+            if run.font.size is not None
+        ]
+        return max(sizes) if sizes else 0.0
+
     title = ""
     title_index: int | None = None
-    for i, block in enumerate(blocks):
-        if block.role in {"title", "heading_1"}:
-            title = block.text
-            title_index = i
-            break
-    if not title:
-        for i, block in enumerate(blocks):
-            if block.text.strip():
+    big_pt = max(
+        (_explicit_size(i) for i, block in enumerate(blocks[:zone_end])
+         if block.kind == "text" and block.text.strip()),
+        default=0.0,
+    )
+    if big_pt >= _TITLE_EXPLICIT_PT:
+        for i, block in enumerate(blocks[:zone_end]):
+            if (
+                block.kind == "text"
+                and block.text.strip()
+                and not is_source_attribution(block.text)
+                and _explicit_size(i) == big_pt
+            ):
                 title = block.text.strip()
                 title_index = i
                 break
+
+    if title_index is None:
+        for i, block in enumerate(blocks[:zone_end]):
+            if block.kind != "text" or not block.text.strip():
+                continue
+            if is_source_attribution(block.text):
+                continue
+            if block.role in {"title", "heading_1"}:
+                title = block.text.strip()
+                title_index = i
+                break
+    if title_index is None:
+        for i, block in enumerate(blocks):
+            if (
+                block.kind == "text"
+                and block.text.strip()
+                and not is_source_attribution(block.text)
+            ):
+                title = block.text.strip()
+                title_index = i
+                break
+    if title_index is None:
+        # Document made only of attribution lines: keep the first non-blank.
+        for i, block in enumerate(blocks):
+            if block.kind == "text" and block.text.strip():
+                title = block.text.strip()
+                title_index = i
+                break
+
+    if title_index is not None and _explicit_size(title_index) > 0:
+        piece_size = _explicit_size(title_index)
+        pieces = [title]
+        for j in range(title_index + 1, zone_end):
+            block = blocks[j]
+            if block.kind != "text" or not block.text.strip():
+                break
+            if block.role in _SECTION_LIMIT or is_source_attribution(block.text):
+                break
+            if _explicit_size(j) != piece_size:
+                break
+            pieces.append(block.text.strip())
+        title = " ".join(pieces)
 
     # Promote the title block to the "title" role so templates can identify it.
     if title_index is not None:
@@ -248,11 +550,3 @@ def parse_recipe(stub: RecipeStub, images_dir: Path) -> Recipe:
         blocks=blocks,
         images=images,
     )
-
-
-def _ensure_style(document: Any, name: str) -> None:
-    """Ensure the document has a style named ``name``; create it if missing."""
-    try:
-        document.styles[name]
-    except KeyError:
-        document.styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)

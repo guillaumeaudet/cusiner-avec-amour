@@ -4,6 +4,9 @@ from pathlib import Path
 
 import pytest
 from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.shared import Pt as DocxPt
+from docx.shared import RGBColor as DocxRGB
 
 from docbuilder.ingest.book_tree import RecipeStub
 from docbuilder.ir.parser import parse_recipe
@@ -94,6 +97,73 @@ def test_parse_pure_text_title_fallback(fixtures_dir: Path) -> None:
     assert all(b.role == "body" for b in recipe.blocks[1:])
 
 
+def test_parse_skips_blank_title_batches(tmp_path: Path) -> None:
+    """Leading whitespace-only paragraphs never become the title."""
+    doc = Document()
+    blank = doc.add_paragraph()
+    blank.add_run("\n")
+    doc.add_paragraph("")  # whitespace-free but empty
+    titled = doc.add_paragraph("Popsicle au Jello")
+    titled.style = doc.styles["Title"]
+    path = tmp_path / "blank_title.docx"
+    doc.save(str(path))
+
+    stub = RecipeStub(
+        recipe_id="blank_title",
+        source_path=path,
+        section_name="Bonus",
+        is_legacy=False,
+    )
+    recipe = parse_recipe(stub, tmp_path / "imgs")
+    assert recipe.title == "Popsicle au Jello"
+
+
+def test_parse_attribution_and_run_on_titles(tmp_path: Path) -> None:
+    """Corpus patterns: credit lines never win; split titles are joined."""
+    tmp = tmp_path / "imgs"
+
+    # A: Titre-styled title followed by a Titre-styled attribution line.
+    doc = Document()
+    doc.add_paragraph("Popsicle au Jello").style = doc.styles["Title"]
+    doc.add_paragraph().style = doc.styles["Title"]
+    credit = doc.add_paragraph("RECETTE DE CAROLE")
+    credit.style = doc.styles["Title"]
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("Sel", style="List Bullet")
+    pa = tmp_path / "attribution.docx"
+    doc.save(str(pa))
+    recipe = parse_recipe(
+        RecipeStub(
+            recipe_id="attribution", source_path=pa, section_name="", is_legacy=False
+        ),
+        tmp,
+    )
+    assert recipe.title == "Popsicle au Jello"
+
+    # B: doc-level title split across same-size runs, credit line in-between
+    # an inner Titre-styled sub-heading ("Sauce du Diable").
+    doc = Document()
+    empty = doc.add_paragraph()
+    empty.style = doc.styles["Title"]
+    t1 = doc.add_paragraph()
+    t1.add_run("Sauce pour ").font.size = DocxPt(32)
+    t2 = doc.add_paragraph()
+    t2.add_run("fondue").font.size = DocxPt(32)
+    credit = doc.add_paragraph("RECETTE DE CAROLE")
+    credit.style = doc.styles["Title"]
+    sub = doc.add_paragraph("Sauce du Diable")
+    sub.style = doc.styles["Title"]
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("Ail", style="List Bullet")
+    pb = tmp_path / "run_on.docx"
+    doc.save(str(pb))
+    recipe = parse_recipe(
+        RecipeStub(recipe_id="run_on", source_path=pb, section_name="", is_legacy=False),
+        tmp,
+    )
+    assert recipe.title == "Sauce pour fondue"
+
+
 def test_parse_french_headings(fixtures_dir: Path) -> None:
     stub = RecipeStub(
         recipe_id="french_headings",
@@ -164,3 +234,86 @@ def test_parse_steps_are_ordered_even_when_bulleted(tmp_path: Path) -> None:
     step_lists = [b for b in recipe.blocks_for("steps") if b.kind == "list"]
     assert len(step_lists) == 2
     assert all(b.is_ordered_list for b in step_lists)
+
+
+def _parse(tmp_path: Path, doc: Document, name: str = "sample"):
+    docx_path = tmp_path / f"{name}.docx"
+    doc.save(str(docx_path))
+    stub = RecipeStub(
+        recipe_id=name,
+        source_path=docx_path,
+        section_name="",
+        is_legacy=False,
+    )
+    return parse_recipe(stub, tmp_path / "images")
+
+
+def test_effective_formatting_from_paragraph_style(tmp_path: Path) -> None:
+    """A paragraph style's run properties apply when runs have no direct formatting."""
+    doc = Document()
+    style = doc.styles.add_style("RecipeTitle", 1)  # 1 = paragraph style
+    style.font.name = "Georgia"
+    style.font.size = DocxPt(14)
+    style.font.color.rgb = DocxRGB(0x12, 0x34, 0x56)
+    style.font.bold = True
+    doc.add_paragraph("Tarte aux pommes", style="RecipeTitle")
+
+    recipe = _parse(tmp_path, doc)
+    title_block = next(b for b in recipe.blocks if b.role == "title")
+    run = title_block.runs[0]
+    assert run.font_name == "Georgia"
+    assert run.font_size_pt == 14.0
+    assert run.color == "#123456"
+    assert run.bold is True
+
+
+def test_effective_run_defaults_from_doc_defaults(tmp_path: Path) -> None:
+    """Every run resolves docDefaults: w:sz 22 → 11.0pt and the theme minor font."""
+    doc = Document()
+    doc.add_paragraph("Tarte aux pommes")
+
+    recipe = _parse(tmp_path, doc)
+    for block in recipe.blocks:
+        for run in block.runs:
+            assert run.font_size_pt == 11.0
+            assert run.font_name is not None
+
+
+def test_paragraph_alignment(tmp_path: Path) -> None:
+    doc = Document()
+    doc.add_paragraph("Gauche")
+    doc.add_paragraph("Centré")
+    doc.add_paragraph("Droite")
+    doc.paragraphs[1].alignment = WD_ALIGN_PARAGRAPH.CENTER
+    doc.paragraphs[2].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+
+    recipe = _parse(tmp_path, doc)
+    alignments = [b.alignment for b in recipe.blocks if b.kind == "text"]
+    assert alignments == [None, "center", "right"]
+
+
+def test_paragraph_line_spacing(tmp_path: Path) -> None:
+    doc = Document()
+    doc.add_paragraph("Multiple")
+    doc.add_paragraph("Exact")
+    doc.paragraphs[0].paragraph_format.line_spacing = 1.5
+    doc.paragraphs[1].paragraph_format.line_spacing = DocxPt(18)
+
+    recipe = _parse(tmp_path, doc)
+    text_blocks = [b for b in recipe.blocks if b.kind == "text" and b.text in {"Multiple", "Exact"}]
+    by_text = {b.text: b for b in text_blocks}
+    assert by_text["Multiple"].line_spacing == 1.5
+    assert by_text["Multiple"].line_spacing_exact_pt is None
+    assert by_text["Exact"].line_spacing_exact_pt == 18.0
+
+
+def test_paragraph_spacing_before_after(tmp_path: Path) -> None:
+    doc = Document()
+    doc.add_paragraph("Marge")
+    doc.paragraphs[0].paragraph_format.space_before = DocxPt(6)
+    doc.paragraphs[0].paragraph_format.space_after = DocxPt(12)
+
+    recipe = _parse(tmp_path, doc)
+    block = next(b for b in recipe.blocks if b.text == "Marge")
+    assert block.space_before_pt == 6.0
+    assert block.space_after_pt == 12.0

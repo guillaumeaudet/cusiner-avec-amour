@@ -1,13 +1,12 @@
 """Image-left HTML renderer."""
 
-import html
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from docbuilder.context import BuildContext
 from docbuilder.ir.models import Recipe
-from docbuilder.render.faithful import html_blocks, page_relative_dir
+from docbuilder.render.faithful import html_blocks, html_title, page_relative_dir
 from docbuilder.templates.manifest import Margins
 
 
@@ -25,7 +24,7 @@ def render_html(
     base_path = page_relative_dir(out_dir, ctx.paths.staging)
     image_base = page_relative_dir(out_dir, ctx.paths.images)
 
-    parts: list[str] = [f'<h1 class="recipe-title">{html.escape(recipe.title)}</h1>']
+    parts: list[str] = [html_title(recipe)]
     first_image_index = next(
         (i for i, b in enumerate(recipe.blocks) if b.kind == "image"), None
     )
@@ -43,7 +42,7 @@ def render_html(
         for i, b in enumerate(recipe.blocks)
         if i != first_image_index and b.role != "title"
     ]
-    parts.append(f'<div class="recipe-body">{html_blocks(body_blocks, image_base=image_base, force_style=True)}</div>')
+    parts.append(f'<div class="recipe-body">{html_blocks(body_blocks, image_base=image_base)}</div>')
 
     page_html = template.render(
         title=recipe.title,

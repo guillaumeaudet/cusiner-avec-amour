@@ -2,19 +2,19 @@
 gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Template Configurability
-current_phase: 02
-status: completed
-stopped_at: Completed 02-03-PLAN.md
-last_updated: "2026-07-21T18:30:00.000Z"
-last_activity: 2026-07-28
-last_activity_desc: Completed quick task 260728-bij: add custom text color overrides in templating system based on string matching
+current_phase: 05
+status: not_started
+stopped_at: Phase 5 added to roadmap; ready for planning
+last_updated: "2026-10-10T00:00:00.000Z"
+last_activity: 2026-10-10
+last_activity_desc: Added Phase 5 (INFO RECETTES styling + spacing fidelity) to roadmap
 progress:
-  total_phases: 3
+  total_phases: 4
   completed_phases: 1
   total_plans: 3
   completed_plans: 3
-  percent: 33
-current_phase_name: configurable-template-styling
+  percent: 25
+current_phase_name: info-recettes-template-styling-and-spacing-fidelity
 ---
 
 # Project State
@@ -24,14 +24,14 @@ current_phase_name: configurable-template-styling
 See: .planning/PROJECT.md (updated 2026-07-18)
 
 **Core value:** A user with N recipe `.docx` files in a local folder can run `docbuilder build` and get back a book-shaped `.pptx` (and an HTML preview) — with TOC, section dividers, and consistent per-recipe layout — that they can finalize, print, or further edit as a single artifact.
-**Current focus:** Phase 02 — configurable-template-styling (COMPLETE)
+**Current focus:** Phase 05 — INFO RECETTES template styling and spacing fidelity (NOT STARTED)
 
 ## Current Position
 
-Phase: 02 — COMPLETE
-Plan: 3 of 3
-Status: Phase 02 complete
-Last activity: 2026-07-28 — Completed quick task 260728-bij: add custom text color overrides in templating system based on string matching
+Phase: 05 — NOT STARTED
+Plan: 0 of 0
+Status: Phase 5 added to roadmap; ready for planning
+Last activity: 2026-10-10 — Added Phase 5 (INFO RECETTES styling + spacing fidelity) to roadmap
 
 ## v1.1 Roadmap
 
@@ -40,6 +40,7 @@ Last activity: 2026-07-28 — Completed quick task 260728-bij: add custom text c
 | 2 | Configurable Template Styling | Complete |
 | 3 | Configurable Template Layout | Not started |
 | 4 | Config Validation & Documentation | Not started |
+| 5 | INFO RECETTES Template Styling & Spacing Fidelity | Not started |
 
 ## Performance Metrics
 
@@ -77,6 +78,10 @@ Recent decisions affecting current work:
 - [Phase 2]: HTML preview uses global style tokens only; per-template overrides are applied in the PPTX path
 - [Phase 2]: Recipe titles in HTML templates are escaped with `html.escape` before Jinja2 `|safe` interpolation
 - [Phase 2]: IR parser promotes the first title-like block to `role="title"` and preserves inline font metadata for PPTX fidelity
+
+### Roadmap Evolution
+
+- Phase 5 added: INFO RECETTES template styling and spacing fidelity — per-section typography from `data/INFO RECETTES.docx` style guide + full-faithful spacing (source `.docx` formatting wins; guide typography is fallback only). User-confirmed decisions: new dedicated phase; full faithful mode.
 
 ### Pending Todos
 

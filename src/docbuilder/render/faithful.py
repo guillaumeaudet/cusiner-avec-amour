@@ -20,7 +20,7 @@ from pptx.dml.color import RGBColor
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Emu, Pt
 
-from docbuilder.ir.models import Block, Image, Role, TextRun
+from docbuilder.ir.models import Block, Image, Recipe, TextRun
 
 if TYPE_CHECKING:
     from pptx.text.text import _Paragraph, _TextFrame
@@ -78,6 +78,12 @@ def _html_block_open(block: Block) -> tuple[str, str]:
         style_parts.append(f"margin-top: {block.space_before_pt:.1f}pt")
     if block.space_after_pt is not None:
         style_parts.append(f"margin-bottom: {block.space_after_pt:.1f}pt")
+    if block.line_spacing is not None:
+        style_parts.append(f"line-height: {block.line_spacing:g}")
+    elif block.line_spacing_exact_pt is not None:
+        style_parts.append(f"line-height: {block.line_spacing_exact_pt:.1f}pt")
+    if block.alignment is not None:
+        style_parts.append(f"text-align: {block.alignment}")
     style = f' style="{"; ".join(style_parts)}"' if style_parts else ""
 
     if role == "title":
@@ -104,6 +110,29 @@ def html_block(
     inner = "".join(_html_run(run, force_style=force_style) for run in block.runs)
     if not inner and block.text:
         # Fallback for blocks that have text but no runs (e.g. table cells).
+        inner = html.escape(block.text)
+    return f"{open_tag}{inner}{close_tag}"
+
+
+def html_title(recipe: Recipe, css_class: str = "recipe-title") -> str:
+    """Render the recipe title as an ``<h1>`` with source formatting preserved.
+
+    Falls back to a plain escaped ``<h1>`` when the recipe has no title block.
+    """
+    block = next(
+        (
+            b
+            for b in recipe.blocks
+            if b.role == "title" and b.kind == "text" and b.text.strip()
+        ),
+        None,
+    )
+    if block is None:
+        return f'<h1 class="{html.escape(css_class)}">{html.escape(recipe.title)}</h1>'
+    open_tag, close_tag = _html_block_open(block)
+    open_tag = open_tag.replace("<h1", f'<h1 class="{html.escape(css_class)}"', 1)
+    inner = "".join(_html_run(run) for run in block.runs)
+    if not inner and block.text:
         inner = html.escape(block.text)
     return f"{open_tag}{inner}{close_tag}"
 
@@ -170,26 +199,20 @@ def _pptx_run(paragraph: _Paragraph, run: TextRun) -> None:
     p_run.font.underline = run.underline
 
 
-def _pptx_role_font_size(role: Role) -> float:
-    """Default font size in points for a heading role when source has no size."""
-    if role == "title":
-        return 24
-    if role == "heading_1":
-        return 20
-    if role == "heading_2":
-        return 16
-    return 11
-
-
-def _pptx_role_alignment(role: Role) -> int:
-    """Default paragraph alignment for a role."""
-    if role == "title":
+def _pptx_block_alignment(block: Block) -> int:
+    """Map the source paragraph alignment to a PP_ALIGN value."""
+    alignment = block.alignment
+    if alignment == "center":
         return PP_ALIGN.CENTER
+    if alignment == "right":
+        return PP_ALIGN.RIGHT
+    if alignment == "justify":
+        return PP_ALIGN.JUSTIFY
     return PP_ALIGN.LEFT
 
 
 def _pptx_block_spacing(paragraph: _Paragraph, block: Block) -> None:
-    """Apply paragraph spacing when source values are present."""
+    """Apply source paragraph spacing and line spacing when present."""
     if block.space_before_pt is not None:
         try:
             paragraph.space_before = Pt(block.space_before_pt)
@@ -198,6 +221,16 @@ def _pptx_block_spacing(paragraph: _Paragraph, block: Block) -> None:
     if block.space_after_pt is not None:
         try:
             paragraph.space_after = Pt(block.space_after_pt)
+        except Exception:
+            pass
+    if block.line_spacing is not None:
+        try:
+            paragraph.line_spacing = block.line_spacing
+        except Exception:
+            pass
+    elif block.line_spacing_exact_pt is not None:
+        try:
+            paragraph.line_spacing = Pt(block.line_spacing_exact_pt)
         except Exception:
             pass
 
@@ -221,7 +254,7 @@ def _copy_run_format(src: TextRun, dst) -> None:
 def pptx_add_block(text_frame: _TextFrame, block: Block, bullet_prefix: str | None = None) -> None:
     """Add a paragraph to ``text_frame`` that faithfully renders ``block``."""
     paragraph = text_frame.paragraphs[0] if text_frame.paragraphs and text_frame.text == "" else text_frame.add_paragraph()
-    paragraph.alignment = _pptx_role_alignment(block.role)
+    paragraph.alignment = _pptx_block_alignment(block)
     _pptx_block_spacing(paragraph, block)
 
     if block.kind == "image":
@@ -241,12 +274,6 @@ def pptx_add_block(text_frame: _TextFrame, block: Block, bullet_prefix: str | No
     elif block.text:
         p_run = paragraph.add_run()
         p_run.text = block.text
-
-    # If no explicit font size was set, apply a sensible default per role.
-    if block.runs and all(run.font_size_pt is None for run in block.runs):
-        paragraph.font.size = Pt(_pptx_role_font_size(block.role))
-    elif not block.runs:
-        paragraph.font.size = Pt(_pptx_role_font_size(block.role))
 
     # Apply default bullet/numbering indentation for list blocks.
     if block.kind == "list":

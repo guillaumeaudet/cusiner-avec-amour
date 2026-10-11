@@ -23,6 +23,19 @@ def test_text_synonyms_ingredients() -> None:
     assert infer_role("INGREDIENT", "Normal", None) == "ingredients"
 
 
+def test_leading_word_matches_compound_headings() -> None:
+    """Headings that start with a synonym count as the matching section."""
+    assert infer_role("Ingrédients de la salade", "Heading 1", None) == "ingredients"
+    assert infer_role("Ingrédients Gâteau", "Title", None) == "ingredients"
+    assert infer_role("Ingrédient pour le poulet", "Titre 1", None) == "ingredients"
+    assert infer_role("Préparation de la sauce", "Normal", None) == "steps"
+    assert infer_role("Ingrédients :", "Normal", None) == "ingredients"
+
+    # The heading text never wins over a body paragraph's actual synonyms.
+    assert infer_role("Salade d'orzo sucrée salée", "Normal", None) == "body"
+    assert infer_role("RECETTE DE LISE", "Title", None) == "title"
+
+
 def test_text_synonyms_steps() -> None:
     assert infer_role("Préparation", "Normal", None) == "steps"
     assert infer_role("Méthode", "Normal", None) == "steps"

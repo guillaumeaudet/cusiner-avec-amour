@@ -31,7 +31,10 @@ def test_toc_integrity(tmp_path: Path) -> None:
                 break
 
     for paragraph in toc_tf.paragraphs:
-        entry_text = paragraph.text.strip()
+        if not paragraph.runs:
+            continue
+        # runs[0] is the visible title; runs[1] is the dot-leader page number.
+        entry_text = paragraph.runs[0].text.strip()
         if not entry_text:
             continue
         for run in paragraph.runs:
@@ -45,3 +48,89 @@ def test_toc_integrity(tmp_path: Path) -> None:
             target_title = slide_titles.get(target_slide_idx, "")
             assert target_title == entry_text or entry_text in target_title
             break
+
+
+def test_toc_page_numbers_match_slide_positions(tmp_path: Path) -> None:
+    make_corpus(tmp_path)
+    config = make_config_file(tmp_path)
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
+    slides = list(prs.slides)
+    toc_slide = slides[0]
+    toc_tf = toc_slide.shapes[0].text_frame
+
+    for paragraph in toc_tf.paragraphs:
+        if not paragraph.runs:
+            continue
+        number_run = paragraph.runs[-1]
+        # The page-number run is a tab then the slide index; the "Table des
+        # matières" heading paragraph is skipped (no tab run).
+        if "\t" not in number_run.text:
+            continue
+        page = int(number_run.text.split("\t")[1])
+        target_title = " ".join(paragraph.runs[0].text.split())
+        visible_title = slides[page - 1].shapes[0].text_frame.text.strip()
+        assert target_title in visible_title
+        # Dot-leader tab stop: right-aligned at the TOC box width.
+        from pptx.oxml.ns import qn
+
+        pPr = paragraph._p.get_or_add_pPr()
+        tab = pPr.find(qn("a:tabLst")).find(qn("a:tab"))
+        assert tab is not None
+        assert tab.get("leader") == "dot"
+        assert tab.get("algn") == "r"
+
+
+def test_every_slide_has_page_number_footer(tmp_path: Path) -> None:
+    make_corpus(tmp_path)
+    config = make_config_file(tmp_path)
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
+    for page, slide in enumerate(prs.slides, start=1):
+        if len(slide.shapes) == 0:
+            # Intentional blank verso (after a section divider): no footer,
+            # but the page still counts in the numbering.
+            continue
+        footers = [
+            shape
+            for shape in slide.shapes
+            if shape.has_text_frame and shape.text_frame.text.strip() == str(page)
+        ]
+        assert footers, f"Slide {page} has no page-number footer"
+        footer = footers[0]
+        # Bottom-center of the 8.5 x 11 page.
+        assert abs(footer.left + footer.width / 2 - 4.25 * 914400) < 914400 * 0.01
+        assert footer.top > 9.5 * 914400
+        run = footer.text_frame.paragraphs[0].runs[0]
+        assert run.font.size.pt == 10
+
+
+def test_blank_page_follows_every_section_divider(tmp_path: Path) -> None:
+    make_corpus(tmp_path)
+    config = make_config_file(tmp_path)
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
+    slides = list(prs.slides)
+    # The blank pages exist only as section-divider back sides: exactly one
+    # after each divider, nowhere else.
+    section_names = {
+        p.runs[0].text.strip()
+        for p in slides[0].shapes[0].text_frame.paragraphs
+        if p.level == 0
+        and p.runs
+        and p.runs[0].text.strip()
+        and not p.runs[0].text.strip().startswith("Table des matières")
+    }
+    blanks = [i for i, s in enumerate(slides) if len(s.shapes) == 0]
+    assert len(blanks) == len(section_names)
+    for i in blanks:
+        assert i > 0
+        prev_text = slides[i - 1].shapes[0].text_frame.text.strip()
+        assert prev_text in section_names, f"Blank slide {i} follows {prev_text!r}"
+        assert i + 1 < len(slides), f"Blank slide {i} is the last slide"
