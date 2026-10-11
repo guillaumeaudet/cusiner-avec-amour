@@ -24,6 +24,10 @@ class Section(BaseModel, frozen=True):
     path: Path
     is_legacy: bool
     recipes: list[RecipeStub]
+    # INDEX mode only: one stub per index entry, in index order, ``None``
+    # where the entry matched no recipe file. Lets the TOC number entries
+    # that were matched and leave the rest blank.
+    entry_stubs: list[RecipeStub | None] = []
 
 
 class BookTree(BaseModel, frozen=True):

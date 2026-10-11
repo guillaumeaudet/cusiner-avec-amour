@@ -10,15 +10,15 @@ Tables and inline images are not supported and produce a WARNING when found.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 from docx import Document
 from docx.enum.dml import MSO_COLOR_TYPE
 from docx.enum.text import WD_PARAGRAPH_ALIGNMENT
-from docx.oxml.ns import qn
 from docx.shared import Pt
 from pptx.slide import Slide
 
+from docbuilder.docx_util import paragraph_mark_size_pt
 from docbuilder.logging import get_logger
 
 if TYPE_CHECKING:
@@ -26,7 +26,6 @@ if TYPE_CHECKING:
 
 
 _PAGE_MARGIN_IN = 0.25
-_EMPTY_FALLBACK_PT = 12.0
 
 _ALIGN_BY_NAME = {
     WD_PARAGRAPH_ALIGNMENT.LEFT: None,
@@ -36,31 +35,6 @@ _ALIGN_BY_NAME = {
 }
 
 logger = get_logger()
-
-
-def _paragraph_mark_size_pt(paragraph: Any, doc: Any) -> float:
-    """Height Word gives a line in this document: paragraph-mark size first,
-    then the Normal style, then the document default, then a 12pt fallback."""
-    pPr = paragraph._p.pPr
-    if pPr is not None:
-        rPr = pPr.find(qn("w:rPr"))
-        if rPr is not None:
-            sz = rPr.find(qn("w:sz"))
-            if sz is not None and sz.get(qn("w:val")):
-                return float(sz.get(qn("w:val"))) / 2.0
-    try:
-        style_size = doc.styles["Normal"].font.size
-        if style_size is not None:
-            return float(style_size.pt)
-    except KeyError:
-        pass
-    styles = doc.styles.element
-    default = styles.find(qn("w:docDefaults"))
-    if default is not None:
-        sz = default.find(qn("w:rPrDefault") + "/" + qn("w:rPr") + "/" + qn("w:sz"))
-        if sz is not None and sz.get(qn("w:val")):
-            return float(sz.get(qn("w:val"))) / 2.0
-    return _EMPTY_FALLBACK_PT
 
 
 def _usable_paths(paths: list[Path]) -> list[Path]:
@@ -110,7 +84,7 @@ def render_front_matter_doc(
         if not source_para.runs:
             # Empty source line: keep the vertical layout by giving the empty
             # paragraph the height the source would have used.
-            para.font.size = Pt(_paragraph_mark_size_pt(source_para, doc))
+            para.font.size = Pt(paragraph_mark_size_pt(source_para, doc))
             continue
 
         if source_para.alignment is None:

@@ -1,0 +1,175 @@
+"""Integration test: index-mode TOC mirrors the source INDEX .docx style.
+
+The TOC pages are the original index document poured onto slides — fonts,
+sizes, colours, manual-space indentation, blank spacing and order — with a
+deck page number appended to matched entry lines (right tab, entry-styled,
+no hyperlinks).
+"""
+
+from pathlib import Path
+
+from docx import Document
+from docx.shared import Pt as DocxPt
+from docx.shared import RGBColor as DocxRGB
+from pptx import Presentation
+from pptx.oxml.ns import qn
+from typer.testing import CliRunner
+
+from docbuilder.cli import app
+from docbuilder.render.toc_index import _ENTRY_BULLET, _ENTRY_INDENT_SPACES
+from tests.integration import _write_docx, write_index_docx
+
+
+def _index_config(tmp_path: Path, index: Path) -> Path:
+    config = tmp_path / "docbuilder.toml"
+    config.write_text(
+        f"""
+[source]
+root = "{tmp_path / "Recettes"}"
+index = "{index}"
+
+[output]
+dir = "{tmp_path / ".build/book"}"
+
+[templates]
+default = "image-top"
+""",
+        encoding="utf-8",
+    )
+    return config
+
+
+def _styled_index(tmp_path: Path) -> Path:
+    """An INDEX docx with distinct run styling to check for on the slides."""
+    recettes = tmp_path / "Recettes"
+    recettes.mkdir()
+    _write_docx(recettes / "Poulet roti.docx", "Poulet rôti", ["Sel"], ["Cuire"])
+    _write_docx(recettes / "Mousse.docx", "Mousse", ["Chocolat"], ["Battre"])
+    doc = Document()
+    doc.add_paragraph("")
+    title = doc.add_paragraph("       INDEX DES RECETTES")
+    title.runs[0].font.size = DocxPt(32)
+    heading = doc.add_paragraph("                    PLATS")
+    heading.runs[0].font.size = DocxPt(16)
+    entry1 = doc.add_paragraph("       1. POULET RÔTI")
+    run = entry1.runs[0]
+    run.font.size = DocxPt(12)
+    run.font.bold = True
+    run.font.name = "Georgia"
+    run.font.color.rgb = DocxRGB(0x38, 0x76, 0x1D)
+    entry2 = doc.add_paragraph("       2. GATEAU FANTOME")
+    entry2.runs[0].font.size = DocxPt(12)
+    entry2.runs[0].font.bold = True
+    path = tmp_path / "INDEX RECETTES.docx"
+    doc.save(str(path))
+    return path
+
+
+def _toc_run_specs(slide) -> list[tuple[str, str | None, float | None, str | None]]:
+    """(text, font, size_pt, color) per run on the TOC slide."""
+    specs = []
+    for paragraph in slide.shapes[0].text_frame.paragraphs:
+        for run in paragraph.runs:
+            color = None
+            if run.font.color is not None and run.font.color.type is not None:
+                color = str(run.font.color.rgb) if run.font.color.rgb else None
+            specs.append(
+                (
+                    run.text,
+                    run.font.name,
+                    run.font.size.pt if run.font.size else None,
+                    color,
+                )
+            )
+    return specs
+
+
+def test_toc_keeps_source_style_and_numbers(tmp_path: Path) -> None:
+    index = _styled_index(tmp_path)
+    config = _index_config(tmp_path, index)
+
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
+    toc_slide = prs.slides[0]
+
+    # Title and heading styles survive (32pt / 16pt lines).
+    specs = _toc_run_specs(toc_slide)
+    title_run = next(spec for spec in specs if "INDEX DES RECETTES" in spec[0])
+    assert title_run[2] == 32.0
+    heading_run = next(spec for spec in specs if spec[0].strip() == "PLATS")
+    assert heading_run[2] == 16.0
+
+    # The source's entry colour becomes the bullet colour; the item text and
+    # its appended page number are set black. The "1." row numbering and the
+    # hand-typed indent are gone; the bullet keeps Georgia 12pt bold.
+    entry_indent = " " * _ENTRY_INDENT_SPACES
+    entry_para = next(
+        p
+        for p in toc_slide.shapes[0].text_frame.paragraphs
+        if p.runs and any(r.text.strip() == "POULET RÔTI" for r in p.runs)
+    )
+    entry_runs = [
+        (
+            r.text,
+            r.font.name,
+            r.font.size.pt if r.font.size else None,
+            str(r.font.color.rgb) if r.font.color and r.font.color.type is not None else None,
+        )
+        for r in entry_para.runs
+    ]
+    assert entry_runs == [
+        (entry_indent + _ENTRY_BULLET, "Georgia", 12.0, "38761D"),
+        ("POULET RÔTI", "Georgia", 12.0, "000000"),
+        ("\t4", "Georgia", 12.0, "000000"),
+    ]
+
+    # Unmatched entries render but get no page number.
+    unmatched = [text for text, *_ in specs if "GATEAU FANTOME" in text]
+    assert len(unmatched) == 1 and "\t" not in unmatched[0]
+
+    # No hyperlinks anywhere on the TOC slide (printed-book usage).
+    hyperlink_ops = [
+        r
+        for paragraph in toc_slide.shapes[0].text_frame.paragraphs
+        for r in paragraph.runs
+        if r._r.find(qn("a:rPr") + "/" + qn("a:hlinkClick")) is not None
+    ]
+    assert hyperlink_ops == []
+
+    # The number points at the slide whose footer shows that same number.
+    assert prs.slides[3].shapes[-1].text_frame.text.strip() == "4"
+
+
+def test_toc_numbers_match_footer_pages(tmp_path: Path) -> None:
+    _named_corpus = tmp_path / "Recettes"
+    _named_corpus.mkdir()
+    _write_docx(_named_corpus / "Poulet roti.docx", "Poulet rôti", ["Sel"], ["Cuire"])
+    _write_docx(_named_corpus / "Mousse.docx", "Mousse", ["Ch"], ["Battre"])
+    index = tmp_path / "INDEX RECETTES.docx"
+    write_index_docx(
+        index,
+        [("PLATS", ["POULET RÔTI"]), ("DOUCEURS", ["MOUSSE", "GATEAU FANTOME"])],
+    )
+    config = _index_config(tmp_path, index)
+
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
+    # TOC + PLATS divider + blank + Poulet + DOUCEURS divider + blank
+    # + Mousse = 7 slides.
+    assert len(prs.slides) == 7
+    numbers = [
+        (
+            "".join(r.text for r in p.runs[:-1]).strip(),
+            int(p.runs[-1].text.split("\t")[1]),
+        )
+        for p in prs.slides[0].shapes[0].text_frame.paragraphs
+        if len(p.runs) >= 2 and "\t" in p.runs[-1].text
+    ]
+    assert numbers == [(f"{_ENTRY_BULLET}POULET RÔTI", 4), (f"{_ENTRY_BULLET}MOUSSE", 7)]
+    for _, page in numbers:
+        footer = prs.slides[page - 1].shapes[-1].text_frame.text.strip()
+        assert footer == str(page)

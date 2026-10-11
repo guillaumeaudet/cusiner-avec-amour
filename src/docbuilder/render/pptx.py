@@ -8,6 +8,7 @@ from pptx.util import Inches, Pt
 
 from docbuilder.context import BuildContext
 from docbuilder.ingest.book_tree import BookTree
+from docbuilder.ingest.index_walker import read_index_flow
 from docbuilder.ir.models import Recipe
 from docbuilder.render.front_matter import _usable_paths, render_front_matter_doc
 from docbuilder.render.toc import (
@@ -18,6 +19,11 @@ from docbuilder.render.toc import (
     build_toc_tree,
     finish_toc_slide,
     plan_toc_pages,
+)
+from docbuilder.render.toc_index import (
+    plan_index_pages,
+    read_source_margins,
+    render_index_toc_pages,
 )
 from docbuilder.templates.loader import Template
 
@@ -68,11 +74,12 @@ def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
     """Write the .pptx book into the staging directory.
 
     Front-matter pages (title page, dedication, preface) come first, each
-    followed by a blank verso, then the TOC pages, then section dividers and
-    recipe slides. Every divider is also followed by a fully blank slide so
-    its back side prints blank. Slides get a bottom-center page number
-    (blanks stay unnumbered but keep their place in the count, like a printed
-    book), and TOC lines print the page they target with a dot leader.
+    followed by a blank verso. Then the TOC pages: in index mode the TOC is
+    the original INDEX .docx look with deck page numbers added (no links);
+    in folder mode it is the generated chrome listing. After that, section
+    dividers and recipe slides; every divider is followed by a fully blank
+    slide so its back side prints blank. Slides get a bottom-center page
+    number (blanks stay unnumbered but keep their place in the count).
     """
     prs = Presentation()
     page_w_in = ctx.config.output.page_width_in
@@ -84,12 +91,65 @@ def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
 
     # Front matter: one page per configured .docx, then a blank verso so the
     # back side prints blank (the blank keeps its page number in the count).
-    for doc_path in _usable_paths(ctx.config.source.front_matter):
+    front_docs = _usable_paths(ctx.config.source.front_matter)
+    for doc_path in front_docs:
         render_front_matter_doc(prs, doc_path, page_w_in, page_h_in)
         prs.slides.add_slide(prs.slide_layouts[6])
         blank_slide_ids.add(prs.slides[-1].slide_id)
 
     toc_entries = build_toc_tree(tree, recipes)
+    index_mode = ctx.config.source.index is not None
+    toc_lines: list[tuple[Any, Slide]] = []
+    pending: Any = iter(())  # legacy mode pairs TOC paragraphs with slides
+
+    if index_mode:
+        _add_index_toc_pages(ctx, tree, prs, page_h_in)
+    else:
+        paragraphs = _add_generated_toc_pages(ctx, toc_entries, recipes, prs, page_h_in)
+        pending = iter(paragraphs)
+
+    cover_template: Template = ctx.templates["cover"]
+
+    for entry in toc_entries:
+        # Add section divider slide, then a blank verso so its back side
+        # prints blank (the blank slide keeps its page number in the count).
+        cover_template.pptx_render(entry.section_name, ctx, prs)
+        divider_slide = prs.slides[-1]
+        prs.slides.add_slide(prs.slide_layouts[6])
+        blank_slide_ids.add(prs.slides[-1].slide_id)
+        if entry.section_name and not index_mode:
+            toc_lines.append((next(pending), divider_slide))
+
+        for recipe_id in entry.recipe_ids:
+            recipe = next(r for r in recipes if r.recipe_id == recipe_id)
+            template = ctx.templates.get(recipe.template_name)
+            if template is None:
+                template = ctx.templates[ctx.config.templates.default]
+            template.pptx_render(recipe, ctx, prs)
+            if not index_mode:
+                toc_lines.append((next(pending), prs.slides[-1]))
+
+    if not index_mode:
+        # Page numbers in the TOC need the final slide order, so this runs
+        # last. Index mode precomputed its numbers instead (no links).
+        finish_toc_slide(prs, toc_lines, tab_pos_emu=Inches(4.95))
+    add_page_numbers(prs, skip_slide_ids=blank_slide_ids)
+    prs.save(str(ctx.paths.staging / "book.pptx"))
+
+
+def _add_generated_toc_pages(
+    ctx: BuildContext,
+    toc_entries: list[Any],
+    recipes: list[Recipe],
+    prs: "_Presentation",
+    page_h_in: float,
+) -> list[Any]:
+    """Folder-mode TOC: generate chrome lines and paginate them.
+
+    Returns the flat paragraphs in deck order so callers can pair each with
+    the slide it jumps to. Page 0 is titled "Table des matières";
+    continuation pages get "(suite)".
+    """
     recipe_by_id = {r.recipe_id: r for r in recipes}
 
     # Flat TOC lines in deck order: section headers with their recipes.
@@ -104,34 +164,36 @@ def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
     pages = plan_toc_pages(lines, page_h_in)
 
     # TOC pages first: one slide per planned page.
-    paragraphs = _add_toc_pages(prs, pages, page_h_in)
+    return _add_toc_pages(prs, pages, page_h_in)
 
-    # (TOC paragraph, slide it jumps to), in visible order: content slides are
-    # created in the same order the paragraphs were planned, so pairing is a
-    # sequential walk.
-    toc_lines: list[tuple[Any, Slide]] = []
-    pending = iter(paragraphs)
-    cover_template: Template = ctx.templates["cover"]
 
-    for entry in toc_entries:
-        # Add section divider slide, then a blank verso so its back side
-        # prints blank (the blank slide keeps its page number in the count).
-        cover_template.pptx_render(entry.section_name, ctx, prs)
-        divider_slide = prs.slides[-1]
-        prs.slides.add_slide(prs.slide_layouts[6])
-        blank_slide_ids.add(prs.slides[-1].slide_id)
-        if entry.section_name:
-            toc_lines.append((next(pending), divider_slide))
+def _add_index_toc_pages(
+    ctx: BuildContext, tree: BookTree, prs: "_Presentation", page_h_in: float
+) -> None:
+    """Index-mode TOC: re-render the INDEX .docx look with page numbers.
 
-        for recipe_id in entry.recipe_ids:
-            recipe = next(r for r in recipes if r.recipe_id == recipe_id)
-            template = ctx.templates.get(recipe.template_name)
-            if template is None:
-                template = ctx.templates[ctx.config.templates.default]
-            template.pptx_render(recipe, ctx, prs)
-            toc_lines.append((next(pending), prs.slides[-1]))
+    The flow, its page packing and the deck positions are all deterministic,
+    so numbers are computed up front — no hyperlinks are added.
+    """
+    assert ctx.config.source.index is not None
+    lines, _ = read_index_flow(ctx.config.source.index)
+    left, top, right, bottom = read_source_margins(ctx.config.source.index)
 
-    # Page numbers in the TOC need the final slide order, so this runs last.
-    finish_toc_slide(prs, toc_lines, tab_pos_emu=Inches(4.95))
-    add_page_numbers(prs, skip_slide_ids=blank_slide_ids)
-    prs.save(str(ctx.paths.staging / "book.pptx"))
+    n_front = 2 * len(_usable_paths(ctx.config.source.front_matter))
+    usable_pt = (page_h_in - top - bottom) * 72
+    pages = plan_index_pages(lines, usable_pt)
+
+    # Recipe slide numbers: front pages + TOC pages, then per section a
+    # divider + blank verso + one slide per recipe.
+    numbers: dict[tuple[int, int], int] = {}
+    cursor = n_front + len(pages)
+    for s_idx, section in enumerate(tree.sections):
+        cursor += 2  # divider + blank verso
+        for e_idx, stub in enumerate(section.entry_stubs):
+            if stub is None:
+                continue
+            cursor += 1
+            numbers[(s_idx, e_idx)] = cursor
+    render_index_toc_pages(
+        prs, pages, (left, top, ctx.config.output.page_width_in - left - right, page_h_in - top - bottom), numbers
+    )

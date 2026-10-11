@@ -6,6 +6,7 @@ from pptx import Presentation
 from typer.testing import CliRunner
 
 from docbuilder.cli import app
+from docbuilder.render.toc_index import _ENTRY_BULLET, _ENTRY_INDENT_SPACES
 from tests.integration import _write_docx, make_config_file, make_corpus, write_index_docx
 
 
@@ -71,8 +72,10 @@ def test_build_with_index_drives_order_and_sections(tmp_path: Path) -> None:
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
     firsts = _first_text_per_slide(prs)
-    # 1 TOC + (2 dividers + blank verso each) + 4 recipes = 9 slides.
+    # 1 TOC page (the index doc look) + (2 dividers + blank verso each)
+    # + 4 recipes = 9 slides.
     assert len(prs.slides) == 9
+    assert firsts[0] == "INDEX DES RECETTES"
     assert firsts[1:] == [
         "DOUCEURS",
         "",  # blank verso after the divider
@@ -83,19 +86,24 @@ def test_build_with_index_drives_order_and_sections(tmp_path: Path) -> None:
         "Boeuf",
         "Poulet rôti",
     ]
-    # TOC lines carry index-driven page numbers (blanks count, unnumbered).
+    # Entry rows are levelled to _ENTRY_INDENT_SPACES deeper than the section
+    # level, drop the source's "N." numbering, and carry a bullet prefix;
+    # sections stay unnumbered, like the source document; blanks count but
+    # stay unnumbered. ("•" is bullet text: source colour becomes the
+    # bullet's colour and the item text goes black — coloured verified in
+    # test_index_toc.py.)
+    entry_indent = " " * _ENTRY_INDENT_SPACES
+    bullet = _ENTRY_BULLET
     toc_lines = [
-        (p.runs[0].text, p.runs[-1].text)
+        ("".join(r.text for r in p.runs[:-1]), p.runs[-1].text)
         for p in prs.slides[0].shapes[0].text_frame.paragraphs
         if p.runs and "\t" in p.runs[-1].text
     ]
     assert toc_lines == [
-        ("DOUCEURS", "\t2"),
-        ("Mousse", "\t4"),
-        ("Tarte", "\t5"),
-        ("PLATS", "\t6"),
-        ("Boeuf", "\t8"),
-        ("Poulet rôti", "\t9"),
+        (entry_indent + bullet + "MOUSSE", "\t4"),
+        (entry_indent + bullet + "TARTE", "\t5"),
+        (entry_indent + bullet + "BOEUF", "\t8"),
+        (entry_indent + bullet + "POULET RÔTI", "\t9"),
     ]
 
 
@@ -110,7 +118,12 @@ def test_build_with_index_skips_unlisted_recipes(tmp_path: Path) -> None:
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
     assert len(prs.slides) == 4  # TOC + divider + blank verso + one recipe
-    assert _first_text_per_slide(prs) == ["Table des matières", "PLATS", "", "Boeuf"]
+    assert _first_text_per_slide(prs) == [
+        "INDEX DES RECETTES",
+        "PLATS",
+        "",
+        "Boeuf",
+    ]
 
 
 def test_build_without_index_uses_folder_walk(tmp_path: Path) -> None:
@@ -145,7 +158,7 @@ def _big_index_corpus(tmp_path: Path, per_section: int = 40) -> dict[str, list[s
     return titles
 
 
-def test_toc_paginates_and_keeps_sections_whole(tmp_path: Path) -> None:
+def test_toc_paginates_and_keeps_source_flow(tmp_path: Path) -> None:
     titles = _big_index_corpus(tmp_path)
     index = tmp_path / "INDEX RECETTES.docx"
     write_index_docx(index, [(name, entries) for name, entries in titles.items()])
@@ -158,51 +171,39 @@ def test_toc_paginates_and_keeps_sections_whole(tmp_path: Path) -> None:
     # 2 TOC pages + 2 × (divider + blank verso + 40 recipes) = 86 slides.
     assert len(prs.slides) == 86
 
-    # TOC pages lead the deck; map TOC line text -> page index.
-    toc_pages: dict[int, dict[str, str]] = {}
-    toc_count = 0
-    for idx, slide in enumerate(prs.slides):
+    # TOC pages lead the deck; collect every numbered entry line.
+    numbers: dict[str, int] = {}
+    toc_slide_count = 0
+    for slide in prs.slides:
         tf = slide.shapes[0].text_frame
         first = tf.text.strip().splitlines()[0] if tf.text.strip() else ""
-        if not first.startswith("Table des matières"):
+        if first == "PLATS":  # first divider marks the end of the TOC pages
             break
-        toc_count += 1
-        toc_pages[toc_count - 1] = {}
+        toc_slide_count += 1
         for p in tf.paragraphs:
             runs = p.runs
             if len(runs) < 2 or "\t" not in runs[-1].text:
                 continue
-            toc_pages[toc_count - 1][runs[0].text.strip()] = runs[-1].text
-    assert toc_count == 2
-    assert all("Table des matières" in text for text in
-               [prs.slides[i].shapes[0].text_frame.text for i in range(toc_count)])
+            key = "".join(r.text for r in runs[:-1]).strip()
+            assert key not in numbers, f"{key} on two TOC pages"
+            numbers[key] = int(runs[-1].text.split("\t")[1])
+    assert toc_slide_count == 2
+    assert len(numbers) == 80  # 40 BOEUF + 40 MOUSSE, each exactly once
 
-    # Every recipe line exists exactly once, and each section block (header +
-    # all its recipes) sits entirely on one TOC page.
-    seen: dict[str, int] = {}
-    for page_idx, lines in toc_pages.items():
-        for text in lines:
-            assert text not in seen, f"{text} on two TOC pages"
-            seen[text] = page_idx
-    for name, entries in titles.items():
-        pages_of_block = {seen[name]} | {seen[e] for e in entries}
-        assert len(pages_of_block) == 1, f"{name} split across TOC pages {pages_of_block}"
-
-    # Page numbers still resolve to real slides: PLATS divider = page 3 (after
-    # the two TOC pages), its blank verso is unnumbered page 4, BOEUF K00..39
-    # = pages 5..44, DESSERTS divider = page 45.
-    assert toc_pages[0]["PLATS"] == "\t3"
-    assert toc_pages[0]["BOEUF K00"] == "\t5"
-    assert toc_pages[0]["BOEUF K39"] == "\t44"
-    assert toc_pages[1]["DESSERTS"] == "\t45"
-    assert toc_pages[1]["MOUSSE K00"] == "\t47"
+    # Page numbers resolve to real slides (PLATS divider = page 3, its blank
+    # verso is unnumbered page 4, BOEUF K00..39 = pages 5..44, DESSERTS
+    # divider = page 45, MOUSSE K00..39 = pages 47..86). Row labels are the
+    # bare names behind a "• " bullet — source numbering is dropped.
+    bullet = _ENTRY_BULLET
+    assert numbers[bullet + "BOEUF K00"] == 5
+    assert numbers[bullet + "BOEUF K39"] == 44
+    assert numbers[bullet + "MOUSSE K00"] == 47
+    assert numbers[bullet + "MOUSSE K39"] == 86
 
     # Content follows the TOC pages in index order; each divider is followed
     # by its blank verso.
     firsts = _first_text_per_slide(prs)
-    assert firsts[:5] == [
-        "Table des matières",
-        "Table des matières (suite)",
+    assert firsts[2:5] == [
         "PLATS",
         "",  # blank verso
         "BOEUF K00",
