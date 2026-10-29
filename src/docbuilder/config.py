@@ -36,6 +36,9 @@ class SourceConfig(BaseModel):
     # preface...), in book order. Each file gets its own page followed by a
     # blank verso for duplex printing.
     front_matter: list[Path] = []
+    # End-matter .docx files rendered after the last section (acknowledgements
+    # ...), in book order. Same page + blank-verso treatment as front matter.
+    end_matter: list[Path] = []
 
 
 class OutputConfig(BaseModel):

@@ -1,5 +1,6 @@
 """Render the .pptx book."""
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pptx import Presentation
@@ -78,8 +79,10 @@ def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
     the original INDEX .docx look with deck page numbers added (no links);
     in folder mode it is the generated chrome listing. After that, section
     dividers and recipe slides; every divider is followed by a fully blank
-    slide so its back side prints blank. Slides get a bottom-center page
-    number (blanks stay unnumbered but keep their place in the count).
+    slide so its back side prints blank. End-matter pages (acknowledgements
+    ...) are appended after the last section, each followed by a blank
+    verso. Slides get a bottom-center page number (blanks stay unnumbered
+    but keep their place in the count).
     """
     prs = Presentation()
     page_w_in = ctx.config.output.page_width_in
@@ -91,11 +94,9 @@ def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
 
     # Front matter: one page per configured .docx, then a blank verso so the
     # back side prints blank (the blank keeps its page number in the count).
-    front_docs = _usable_paths(ctx.config.source.front_matter)
-    for doc_path in front_docs:
-        render_front_matter_doc(prs, doc_path, page_w_in, page_h_in)
-        prs.slides.add_slide(prs.slide_layouts[6])
-        blank_slide_ids.add(prs.slides[-1].slide_id)
+    _add_matter_pages(
+        prs, _usable_paths(ctx.config.source.front_matter), page_w_in, page_h_in, blank_slide_ids
+    )
 
     toc_entries = build_toc_tree(tree, recipes)
     index_mode = ctx.config.source.index is not None
@@ -129,12 +130,41 @@ def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
             if not index_mode:
                 toc_lines.append((next(pending), prs.slides[-1]))
 
+    # End matter: same page + blank-verso treatment, after the last section.
+    # It sits beyond every TOC reference, so the precomputed numbers hold.
+    _add_matter_pages(
+        prs,
+        _usable_paths(ctx.config.source.end_matter, label="End-matter"),
+        page_w_in,
+        page_h_in,
+        blank_slide_ids,
+    )
+
     if not index_mode:
         # Page numbers in the TOC need the final slide order, so this runs
         # last. Index mode precomputed its numbers instead (no links).
         finish_toc_slide(prs, toc_lines, tab_pos_emu=Inches(4.95))
     add_page_numbers(prs, skip_slide_ids=blank_slide_ids)
     prs.save(str(ctx.paths.staging / "book.pptx"))
+
+
+def _add_matter_pages(
+    prs: "_Presentation",
+    doc_paths: list[Path],
+    page_w_in: float,
+    page_h_in: float,
+    blank_slide_ids: set[int],
+) -> None:
+    """Append one rich-text slide per matter .docx, each with a blank verso.
+
+    Used for front matter (before the TOC) and end matter (after the last
+    section): every page's back side must print blank, and each blank keeps
+    its place in the page count while staying unnumbered.
+    """
+    for doc_path in doc_paths:
+        render_front_matter_doc(prs, doc_path, page_w_in, page_h_in)
+        prs.slides.add_slide(prs.slide_layouts[6])
+        blank_slide_ids.add(prs.slides[-1].slide_id)
 
 
 def _add_generated_toc_pages(

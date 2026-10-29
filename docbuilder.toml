@@ -11,6 +11,11 @@ front_matter = [
   "data/Recettes/Nouvelles Recettes/À la douce mémoire de Florence et Marguerite….docx",
   "data/Recettes/Nouvelles Recettes/PRÉFACE.docx",
 ]
+# End-matter pages, appended after the last section; each followed by a
+# blank verso.
+end_matter = [
+  "data/Recettes/Nouvelles Recettes/REMERCIEMENTS.docx",
+]
 
 [output]
 dir = ".build/book"

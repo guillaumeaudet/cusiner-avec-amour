@@ -1,10 +1,12 @@
-"""Render front-matter .docx files (title page, dedication, preface) as slides.
+"""Render book-matter .docx files (title page, preface, acknowledgements...).
 
-Front matter is not a recipe: it is whole-document book chrome. Each file is
-poured into a single slide as taken from the source: paragraph order, empty
-paragraphs (which carry the vertical layout), run formatting (font, size,
-bold, italic, colour) and paragraph alignment are all preserved 1:1.
-Tables and inline images are not supported and produce a WARNING when found.
+Matter documents are not recipes: they are whole-document book chrome, used
+for both front matter (before the TOC) and end matter (after the last
+section). Each file is poured into a single slide as taken from the source:
+paragraph order, empty paragraphs (which carry the vertical layout), run
+formatting (font, size, bold, italic, colour) and paragraph alignment are
+all preserved 1:1. Tables and inline images are not supported and produce a
+WARNING when found.
 """
 
 from __future__ import annotations
@@ -37,14 +39,14 @@ _ALIGN_BY_NAME = {
 logger = get_logger()
 
 
-def _usable_paths(paths: list[Path]) -> list[Path]:
-    """Filter configured front matter, warning when a file is missing."""
+def _usable_paths(paths: list[Path], label: str = "Front-matter") -> list[Path]:
+    """Filter matter paths, warning when a file is missing."""
     usable: list[Path] = []
     for path in paths:
         if path.is_file():
             usable.append(path)
         else:
-            logger.warning("Front-matter file not found (skipped): %s", path)
+            logger.warning("%s file not found (skipped): %s", label, path)
     return usable
 
 
@@ -54,7 +56,7 @@ def render_front_matter_doc(
     page_w_in: float,
     page_h_in: float,
 ) -> Slide:
-    """Render one front-matter .docx as a single rich-text slide."""
+    """Render one matter .docx as a single rich-text slide."""
     from pptx.enum.text import PP_ALIGN
     from pptx.util import Inches
 
