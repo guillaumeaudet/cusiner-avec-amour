@@ -4,17 +4,17 @@
 [source]
 root = "data/Recettes"
 # INDEX .docx drives sections + recipe order; recipes not listed are skipped.
-index = "data/Recettes/Nouvelles Recettes/INDEX RECETTES 1.docx"
+index = "data/Recettes/Extra/INDEX RECETTES 1.docx"
 # Front-matter pages, in book order; each followed by a blank verso.
 front_matter = [
-  "data/Recettes/Nouvelles Recettes/PageTitre.docx",
-  "data/Recettes/Nouvelles Recettes/À la douce mémoire de Florence et Marguerite….docx",
-  "data/Recettes/Nouvelles Recettes/PRÉFACE.docx",
+  "data/Recettes/Extra/PageTitre.docx",
+  "data/Recettes/Extra/À la douce mémoire de Florence et Marguerite….docx",
+  "data/Recettes/Extra/PRÉFACE.docx",
 ]
 # End-matter pages, appended after the last section; each followed by a
 # blank verso.
 end_matter = [
-  "data/Recettes/Nouvelles Recettes/REMERCIEMENTS.docx",
+  "data/Recettes/Extra/REMERCIEMENTS.docx",
 ]
 
 [output]
