@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from docx.oxml.ns import qn
 from pptx.dml.color import RGBColor
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Emu, Pt
@@ -67,7 +68,31 @@ def _html_block_image(image: Image, css_class: str = "", image_base: str = "../i
     rel = f"{image_base}{image.local_path.name}"
     cls = f' class="{html.escape(css_class)}"' if css_class else ""
     alt = html.escape(image.alt_text)
-    return f'<img{cls} src="{rel}" alt="{alt}">'
+    img = f'<img{cls} src="{rel}" alt="{alt}">'
+    if not image.is_cropped or not image.width_emu or not image.height_emu:
+        return img
+    # CSS cannot paint area beyond the source edge, so negative crops ("uncrop"
+    # in Word) are clamped here; the PPTX passes them through verbatim.
+    crop_l, crop_t = max(image.crop_left, 0.0), max(image.crop_top, 0.0)
+    crop_r, crop_b = max(image.crop_right, 0.0), max(image.crop_bottom, 0.0)
+    # Reproduce the Word crop non-destructively: the wrapper has the visible
+    # (cropped-result) aspect from wp:extent, and the full uncropped source is
+    # sized by the crop fractions and offset so the kept window fills it.
+    vis_w, vis_h = 1 - crop_l - crop_r, 1 - crop_t - crop_b
+    if vis_w <= 0 or vis_h <= 0:  # degenerate crop; show as-is
+        return img
+    style = f"position:relative;overflow:hidden;aspect-ratio:{image.width_emu}/{image.height_emu};"
+    flip = ""
+    if image.flip_h or image.flip_v:
+        sx, sy = ("-" if image.flip_h else "", "-" if image.flip_v else "")
+        flip = f"transform:scale({sx or '1'},{sy or '1'});"
+    return (
+        f'<div class="cropped-image" style="{style}">'
+        f'<img{cls} src="{rel}" alt="{alt}" '
+        f'style="position:absolute;width:{100 / vis_w:.4f}%;height:{100 / vis_h:.4f}%;'
+        f'left:{-(crop_l / vis_w) * 100:.4f}%;top:{-(crop_t / vis_h) * 100:.4f}%;{flip}">'
+        f"</div>"
+    )
 
 
 def _html_block_open(block: Block) -> tuple[str, str]:
@@ -98,7 +123,11 @@ def _html_block_open(block: Block) -> tuple[str, str]:
 
 
 def html_block(
-    block: Block, *, image_class: str = "", image_base: str = "../images/", force_style: bool = False
+    block: Block,
+    *,
+    image_class: str = "",
+    image_base: str = "../images/",
+    force_style: bool = False,
 ) -> str:
     """Render a single block as HTML, preserving inline formatting."""
     if block.kind == "image":
@@ -120,11 +149,7 @@ def html_title(recipe: Recipe, css_class: str = "recipe-title") -> str:
     Falls back to a plain escaped ``<h1>`` when the recipe has no title block.
     """
     block = next(
-        (
-            b
-            for b in recipe.blocks
-            if b.role == "title" and b.kind == "text" and b.text.strip()
-        ),
+        (b for b in recipe.blocks if b.role == "title" and b.kind == "text" and b.text.strip()),
         None,
     )
     if block is None:
@@ -138,7 +163,11 @@ def html_title(recipe: Recipe, css_class: str = "recipe-title") -> str:
 
 
 def html_blocks(
-    blocks: list[Block], *, image_class: str = "", image_base: str = "../images/", force_style: bool = False
+    blocks: list[Block],
+    *,
+    image_class: str = "",
+    image_base: str = "../images/",
+    force_style: bool = False,
 ) -> str:
     """Render ``blocks`` as faithful HTML.
 
@@ -153,7 +182,11 @@ def html_blocks(
             if current_list_tag:
                 parts.append(f"</{current_list_tag}>")
                 current_list_tag = None
-            parts.append(_html_block_image(block.image, image_class, image_base=image_base) if block.image else "")
+            parts.append(
+                _html_block_image(block.image, image_class, image_base=image_base)
+                if block.image
+                else ""
+            )
             continue
 
         if block.kind == "list":
@@ -253,7 +286,11 @@ def _copy_run_format(src: TextRun, dst) -> None:
 
 def pptx_add_block(text_frame: _TextFrame, block: Block, bullet_prefix: str | None = None) -> None:
     """Add a paragraph to ``text_frame`` that faithfully renders ``block``."""
-    paragraph = text_frame.paragraphs[0] if text_frame.paragraphs and text_frame.text == "" else text_frame.add_paragraph()
+    paragraph = (
+        text_frame.paragraphs[0]
+        if text_frame.paragraphs and text_frame.text == ""
+        else text_frame.add_paragraph()
+    )
     paragraph.alignment = _pptx_block_alignment(block)
     _pptx_block_spacing(paragraph, block)
 
@@ -302,16 +339,48 @@ def pptx_add_blocks(text_frame: _TextFrame, blocks: list[Block]) -> None:
         pptx_add_block(text_frame, block, bullet_prefix=bullet_prefix)
 
 
-def pptx_add_image(slide, image: Image, left: float, top: float, width: float | None = None, height: float | None = None) -> object:
+def pptx_add_image(
+    slide,
+    image: Image,
+    left: float,
+    top: float,
+    width: float | None = None,
+    height: float | None = None,
+) -> object:
     """Add a picture to a slide, preserving source dimensions if available."""
     if width is None and image.width_emu:
         width = Emu(image.width_emu)
     if height is None and image.height_emu:
         height = Emu(image.height_emu)
-    return slide.shapes.add_picture(
+    picture = slide.shapes.add_picture(
         str(image.local_path),
         left,
         top,
         width=width,
         height=height,
     )
+    _apply_picture_edits(picture, image)
+    return picture
+
+
+def _apply_picture_edits(picture: object, image: Image) -> None:
+    """Reproduce Word's non-destructive image edits on the placed picture.
+
+    The frame holds the document size (extent); crop, rotation, and flips are
+    re-applied as picture properties, exactly mirroring how Word displays the
+    cropped-then-scaled result.
+    """
+    if image.is_cropped:
+        picture.crop_left = image.crop_left
+        picture.crop_right = image.crop_right
+        picture.crop_top = image.crop_top
+        picture.crop_bottom = image.crop_bottom
+    if image.rotation_deg:
+        picture.rotation = image.rotation_deg
+    if image.flip_h or image.flip_v:
+        xfrm = picture._element.spPr.find(qn("a:xfrm"))
+        if xfrm is not None:
+            if image.flip_h:
+                xfrm.set("flipH", "1")
+            if image.flip_v:
+                xfrm.set("flipV", "1")

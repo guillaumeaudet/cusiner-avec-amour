@@ -2,8 +2,20 @@
 
 from pathlib import Path
 
+from docx import Document
+from docx.oxml.ns import qn
+from pptx import Presentation
+
+from docbuilder.ir.images import extract_images
 from docbuilder.ir.models import Block, Image, Recipe, TextRun
-from docbuilder.render.faithful import html_block, html_blocks, html_title, pptx_add_blocks
+from docbuilder.render.faithful import (
+    _html_block_image,
+    html_block,
+    html_blocks,
+    html_title,
+    pptx_add_blocks,
+    pptx_add_image,
+)
 
 
 def test_html_block_preserves_run_formatting() -> None:
@@ -24,8 +36,20 @@ def test_html_block_preserves_run_formatting() -> None:
 
 def test_html_blocks_wraps_lists() -> None:
     blocks = [
-        Block(kind="list", role="ingredients", text="a", runs=[TextRun(text="a")], is_ordered_list=False),
-        Block(kind="list", role="ingredients", text="b", runs=[TextRun(text="b")], is_ordered_list=False),
+        Block(
+            kind="list",
+            role="ingredients",
+            text="a",
+            runs=[TextRun(text="a")],
+            is_ordered_list=False,
+        ),
+        Block(
+            kind="list",
+            role="ingredients",
+            text="b",
+            runs=[TextRun(text="b")],
+            is_ordered_list=False,
+        ),
         Block(kind="list", role="steps", text="c", runs=[TextRun(text="c")], is_ordered_list=True),
     ]
     html = html_blocks(blocks)
@@ -224,7 +248,15 @@ def test_html_title_uses_title_block_formatting() -> None:
                 kind="text",
                 role="title",
                 text="Tarte",
-                runs=[TextRun(text="Tarte", font_name="Georgia", font_size_pt=28, color="#123456", bold=True)],
+                runs=[
+                    TextRun(
+                        text="Tarte",
+                        font_name="Georgia",
+                        font_size_pt=28,
+                        color="#123456",
+                        bold=True,
+                    )
+                ],
             )
         ],
     )
@@ -242,7 +274,85 @@ def test_html_title_plain_fallback_without_title_block() -> None:
         recipe_id="t2",
         source_path=Path("/tmp/t2.docx"),
         title="Tarte aux pommes",
-        blocks=[Block(kind="text", role="body", text="Ingrédients", runs=[TextRun(text="Ingrédients")])],
+        blocks=[
+            Block(kind="text", role="body", text="Ingrédients", runs=[TextRun(text="Ingrédients")])
+        ],
     )
     html = html_title(recipe)
     assert html == '<h1 class="recipe-title">Tarte aux pommes</h1>'
+
+
+def _real_image(tmp_path: Path, fixtures_dir: Path) -> Image:
+    """Return an Image extracted from the hero fixture, with real bytes."""
+    images = extract_images(
+        Document(str(fixtures_dir / "hero_image_recipe.docx")), tmp_path / "images"
+    )
+    assert images, "expected the hero fixture to contain one image"
+    return images[0]
+
+
+def test_pptx_add_image_applies_document_edits(tmp_path: Path, fixtures_dir: Path) -> None:
+    from pptx.util import Emu
+
+    image = _real_image(tmp_path, fixtures_dir)
+    edited = image.model_copy(
+        update={
+            "crop_left": 0.25,
+            "crop_top": 0.1,
+            "rotation_deg": 90.0,
+            "flip_h": True,
+        }
+    )
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    picture = pptx_add_image(slide, edited, 0, 0, width=Emu(914400), height=Emu(914400))
+    assert picture.crop_left == 0.25
+    assert picture.crop_top == 0.1
+    assert picture.rotation == 90.0
+    xfrm = picture._element.spPr.find(qn("a:xfrm"))
+    assert xfrm is not None
+    assert xfrm.get("flipH") == "1"
+
+
+def test_pptx_add_image_untouched_without_edits(tmp_path: Path, fixtures_dir: Path) -> None:
+    from pptx.util import Emu
+
+    image = _real_image(tmp_path, fixtures_dir)
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    picture = pptx_add_image(slide, image, 0, 0, width=Emu(914400), height=Emu(914400))
+    assert picture.crop_left == 0.0
+    assert picture.rotation == 0.0
+    xfrm = picture._element.spPr.find(qn("a:xfrm"))
+    assert xfrm is not None
+    assert xfrm.get("flipH") is None
+
+
+def test_html_block_image_cropped_uses_clip_wrapper(tmp_path: Path, fixtures_dir: Path) -> None:
+    image = _real_image(tmp_path, fixtures_dir)
+    assert image.width_emu and image.height_emu
+    edited = image.model_copy(update={"crop_left": 0.25, "crop_top": 0.1})
+    html = _html_block_image(edited, image_base="../images/")
+    assert 'class="cropped-image"' in html
+    assert "overflow:hidden" in html
+    assert "width:133.3333%" in html  # 1 / (1 - 0.25) keeps aspect correct
+    assert "height:111.1111%" in html  # 1 / (1 - 0.1)
+    assert "left:-33.3333%" in html
+    assert "top:-11.1111%" in html
+
+
+def test_html_block_image_uncropped_is_plain_img(tmp_path: Path, fixtures_dir: Path) -> None:
+    image = _real_image(tmp_path, fixtures_dir)
+    html = _html_block_image(image, image_base="../images/")
+    assert "cropped-image" not in html
+    assert html.startswith("<img")
+
+
+def test_html_block_image_negative_crop_is_clamped(tmp_path: Path, fixtures_dir: Path) -> None:
+    """CSS cannot paint beyond the source edge; negative crops clamp to plain crops."""
+    image = _real_image(tmp_path, fixtures_dir)
+    edited = image.model_copy(update={"crop_left": -0.0923, "crop_right": 0.2})
+    html = _html_block_image(edited, image_base="../images/")
+    # vis_w = 1 - 0 (clamped) - 0.2 = 0.8 → source shown at 125%, offset 0.
+    assert "width:125.0000%" in html
+    assert "left:-0.0000%" in html

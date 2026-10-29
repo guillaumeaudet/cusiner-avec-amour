@@ -91,7 +91,14 @@
         "width_emu": 3657600,
         "height_emu": 3657600,
         "content_type": "image/png",
-        "alt_text": ""
+        "alt_text": "",
+        "crop_left": 0.0,
+        "crop_right": 0.0,
+        "crop_top": 0.0,
+        "crop_bottom": 0.0,
+        "rotation_deg": 0.0,
+        "flip_h": false,
+        "flip_v": false
       },
       "is_ordered_list": false,
       "style_name": null,
@@ -110,7 +117,14 @@
       "width_emu": 3657600,
       "height_emu": 3657600,
       "content_type": "image/png",
-      "alt_text": ""
+      "alt_text": "",
+      "crop_left": 0.0,
+      "crop_right": 0.0,
+      "crop_top": 0.0,
+      "crop_bottom": 0.0,
+      "rotation_deg": 0.0,
+      "flip_h": false,
+      "flip_v": false
     }
   ],
   "template_name": "simple"

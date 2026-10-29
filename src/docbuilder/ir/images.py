@@ -31,6 +31,46 @@ def _first_extent(drawing: Any) -> tuple[int | None, int | None]:
     return int(cx) if cx else None, int(cy) if cy else None
 
 
+_SRC_RECT_PATH = f".//{qn('pic:pic')}/{qn('pic:blipFill')}/{qn('a:srcRect')}"
+_XFRM_PATH = f".//{qn('pic:pic')}/{qn('pic:spPr')}/{qn('a:xfrm')}"
+
+
+def _crop_fractions(drawing: Any) -> dict[str, float]:
+    """Read ``a:srcRect`` crop fractions (0.0–1.0) from the picture fill.
+
+    Word stores crop amounts in 1/1000ths of a percent where 100000 = 100%.
+    An absent srcRect means the image is uncropped.
+    """
+    src_rect = drawing.find(_SRC_RECT_PATH)
+    if src_rect is None:
+        return {}
+    crops: dict[str, float] = {}
+    for side in ("l", "t", "r", "b"):
+        raw = src_rect.get(side)
+        if raw:
+            value = int(raw) / 100_000.0
+            crops[
+                {"l": "crop_left", "t": "crop_top", "r": "crop_right", "b": "crop_bottom"}[side]
+            ] = value
+    return crops
+
+
+def _rotation_flip(drawing: Any) -> dict[str, Any]:
+    """Read rotation (degrees) and flips from the picture transform."""
+    xfrm = drawing.find(_XFRM_PATH)
+    if xfrm is None:
+        return {}
+    fields: dict[str, Any] = {}
+    rot = xfrm.get("rot")
+    if rot:
+        fields["rotation_deg"] = int(rot) / 60_000.0
+    if xfrm.get("flipH"):
+        fields["flip_h"] = True
+    if xfrm.get("flipV"):
+        fields["flip_v"] = True
+    return fields
+
+
 def _alt_text(drawing: Any) -> str:
     """Read the non-visual description attribute from wp:docPr if present."""
     doc_pr = drawing.find(qn("wp:docPr"))
@@ -75,6 +115,7 @@ def extract_images(doc: Any, images_dir: Path) -> list[Image]:
                 seen[h] = local_path
 
             width_emu, height_emu = _first_extent(drawing)
+            fields = _crop_fractions(drawing) | _rotation_flip(drawing)
             images.append(
                 Image(
                     local_path=seen[h],
@@ -83,6 +124,7 @@ def extract_images(doc: Any, images_dir: Path) -> list[Image]:
                     height_emu=height_emu,
                     content_type=getattr(image_part, "content_type", None),
                     alt_text=_alt_text(drawing),
+                    **fields,
                 )
             )
 

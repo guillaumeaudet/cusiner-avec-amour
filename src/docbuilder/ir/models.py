@@ -23,7 +23,17 @@ class TextRun(BaseModel):
 
 
 class Image(BaseModel):
-    """An extracted image with its stored path and metadata."""
+    """An extracted image with its stored path and metadata.
+
+    Word stores user edits (crop, rotation, flip, resize) non-destructively as
+    OOXML metadata on the drawing, leaving the image bytes untouched. The crop
+    fractions, rotation, and flips below are read verbatim from that metadata
+    so renderers can reproduce the edited appearance without re-encoding the
+    image. Crop values are fractions of the source edge removed on that side
+    (sum of left+right ≤ 1.0; negative values mean the frame was extended
+    beyond the source edge, as PowerPoint renders them); rotation is clockwise
+    degrees.
+    """
 
     local_path: Path
     sha256: str
@@ -31,6 +41,18 @@ class Image(BaseModel):
     height_emu: int | None = None
     content_type: str | None = None
     alt_text: str = ""
+    crop_left: float = Field(0.0, ge=-1.0, le=1.0)
+    crop_right: float = Field(0.0, ge=-1.0, le=1.0)
+    crop_top: float = Field(0.0, ge=-1.0, le=1.0)
+    crop_bottom: float = Field(0.0, ge=-1.0, le=1.0)
+    rotation_deg: float = Field(0.0, ge=-360.0, le=360.0)
+    flip_h: bool = False
+    flip_v: bool = False
+
+    @property
+    def is_cropped(self) -> bool:
+        """True when any edge of the source has been cropped in the document."""
+        return bool(self.crop_left or self.crop_right or self.crop_top or self.crop_bottom)
 
 
 class Block(BaseModel):
