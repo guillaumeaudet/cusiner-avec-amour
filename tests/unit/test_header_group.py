@@ -1,0 +1,82 @@
+"""Unit tests for header-section grouping (title / provenance / note)."""
+
+from docbuilder.ir.models import Block
+from docbuilder.render.header_group import _HEADER_BLANK_PT, header_groups
+
+
+def test_title_origin_note_groups() -> None:
+    blocks = [
+        Block(role="title", text="Crêpe à"),
+        Block(role="title", text="l'ancienne"),
+        Block(role="heading_1", text="RECETTE DE FLORENCE"),
+        Block(role="body", text="Donne environ 20 crêpes."),
+    ]
+    (titles, provenance, notes) = header_groups(blocks)
+    assert [b.text for b in titles] == ["Crêpe à", "l'ancienne"]
+    assert [b.text for b in provenance] == ["RECETTE DE FLORENCE"]
+    assert [b.text for b in notes] == ["Donne environ 20 crêpes."]
+
+
+def test_attribution_typed_in_title_style_moves_to_provenance() -> None:
+    blocks = [
+        Block(role="title", text="Grilled Cheese"),
+        Block(role="title", text="Pizza"),
+        Block(role="title", text="RECETTE D’ÉDOUARD"),
+    ]
+    (titles, provenance) = header_groups(blocks)
+    assert [b.text for b in titles] == ["Grilled Cheese", "Pizza"]
+    assert [b.text for b in provenance] == ["RECETTE D’ÉDOUARD"]
+
+
+def test_all_caps_name_line_sticks_to_provenance() -> None:
+    blocks = [
+        Block(role="title", text="Fromage maison"),
+        Block(role="body", text="RECETTE DE MON AMIE"),
+        Block(role="body", text="BRIGITTE"),
+        Block(role="body", text="À faire si vous avez quelqu’un dans la famille."),
+    ]
+    (_titles, provenance, notes) = header_groups(blocks)
+    assert [b.text for b in provenance] == ["RECETTE DE MON AMIE", "BRIGITTE"]
+    assert [b.text for b in notes] == ["À faire si vous avez quelqu’un dans la famille."]
+
+
+def test_name_typed_in_title_style_sticks_to_provenance() -> None:
+    blocks = [
+        Block(role="title", text="Tartinade de"),
+        Block(role="title", text="goberge"),
+        Block(role="body", text="RECETTE DE MON AMIE"),
+        Block(role="title", text="MONIQUE BRETON"),
+        Block(role="body", text="Délicieux avec des Grissol."),
+    ]
+    (_titles, provenance, notes) = header_groups(blocks)
+    assert [b.text for b in provenance] == ["RECETTE DE MON AMIE", "MONIQUE BRETON"]
+    assert [b.text for b in notes] == ["Délicieux avec des Grissol."]
+
+
+def test_lowercase_sentences_break_out_of_provenance() -> None:
+    blocks = [
+        Block(role="body", text="RECETTE DE PIERRE-LUC"),
+        Block(role="body", text="Tirée d’un livre offert à Pierre-Luc."),
+    ]
+    (provenance, notes) = header_groups(blocks)
+    assert [b.text for b in provenance] == ["RECETTE DE PIERRE-LUC"]
+    assert [b.text for b in notes] == ["Tirée d’un livre offert à Pierre-Luc."]
+
+
+def test_no_provenance_falls_through_to_note() -> None:
+    blocks = [
+        Block(role="title", text="Velouté"),
+        Block(role="body", text="Simple et rapide."),
+    ]
+    (titles, notes) = header_groups(blocks)
+    assert [b.text for b in titles] == ["Velouté"]
+    assert [b.text for b in notes] == ["Simple et rapide."]
+
+
+def test_single_note_only_group() -> None:
+    blocks = [Block(role="body", text="Que du texte.")]
+    assert header_groups(blocks) == ([Block(role="body", text="Que du texte.")],)
+
+
+def test_blank_line_height_is_twelve_points() -> None:
+    assert _HEADER_BLANK_PT == 12.0

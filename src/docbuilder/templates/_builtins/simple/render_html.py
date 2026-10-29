@@ -7,14 +7,59 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from docbuilder.context import BuildContext
 from docbuilder.ir.models import Block, Recipe
-from docbuilder.ir.section_role import is_source_attribution
 from docbuilder.render.faithful import (
     _html_block_image,
+    _html_block_open,
+    _html_run,
     html_blocks,
-    html_title,
     page_relative_dir,
 )
+from docbuilder.render.header_group import _HEADER_BLANK_PT, header_groups
 from docbuilder.templates.manifest import Margins
+
+
+def _bounded_group(group: list[Block], *, top: bool, bottom: bool) -> list[Block]:
+    """Copy a group's boundary blocks with fixed 12pt/0pt spacing overrides.
+
+    The first block's ``margin-top`` is forced to the blank-line height
+    (when a previous section exists) and the last block's ``margin-bottom``
+    to 0 so the gap between sections is exactly one 12pt blank line.
+    """
+    if not group:
+        return []
+    out = list(group)
+    top_updates = {"space_before_pt": _HEADER_BLANK_PT}
+    if top:
+        if bottom and len(out) == 1:
+            top_updates["space_after_pt"] = 0.0
+        out[0] = out[0].model_copy(update=top_updates)
+    if bottom and len(out) > 1:
+        out[-1] = out[-1].model_copy(update={"space_after_pt": 0.0})
+    return out
+
+
+def _title_group_html(title_group: list[Block], recipe: Recipe) -> str:
+    """Render every title piece as its own ``<h1>``, bottom-margin zeroed.
+
+    Split titles keep one piece per <h1> (matching the slide's paragraphs);
+    the zeroed margin-bottom lets the next header section's margin-top rule
+    the gap (one 12pt blank line). Falls back to recipe.title when the
+    source has no title blocks.
+    """
+    if not title_group:
+        return f'<h1 class="recipe-title">{html.escape(recipe.title)}</h1>'
+    parts = []
+    for i, block in enumerate(title_group):
+        bounded = block.model_copy(update={"space_after_pt": 0.0})
+        open_tag, close_tag = _html_block_open(bounded)
+        open_tag = open_tag.replace(
+            "<h1", '<h1 class="recipe-title"', 1
+        ) if block.role == "title" else open_tag
+        inner = "".join(_html_run(run) for run in block.runs)
+        if not inner and block.text:
+            inner = html.escape(block.text)
+        parts.append(f"{open_tag}{inner}{close_tag}")
+    return "\n".join(parts)
 
 
 def render_html(
@@ -24,7 +69,9 @@ def render_html(
 
     All text (title, subtitle, headings, lists, notes) is rendered with its
     source .docx formatting via the faithful helpers; the template only
-    decides layout (header, columns, image placement).
+    decides layout (header, columns, image placement). The header's
+    sections (title / provenance / note) are separated by one blank line of
+    _HEADER_BLANK_PT height, like the PPTX slide.
     """
     margins = margins or Margins()
     env = Environment(
@@ -58,30 +105,18 @@ def render_html(
             first_section_index = i
             break
 
-    # Find the source subtitle (e.g. 'RECETTE DE CAROLE') before the first section.
-    subtitle_index: int | None = None
-    subtitle_block = None
-    for i, block in enumerate(recipe.blocks):
-        if block.role == "title":
-            continue
-        if first_section_index is not None and i >= first_section_index:
-            break
-        if block.kind != "image" and _is_source_subtitle_text(block.text):
-            subtitle_index = i
-            subtitle_block = block
-            break
-
-    # Intro blocks: everything before the first section, except title, hero, subtitle, and empty paragraphs.
-    intro_blocks = [
+    # Header-section groups (title / provenance / note) from the pre-section
+    # blocks, excluding the hero image and empty paragraphs.
+    pre_section_blocks = [
         block
         for i, block in enumerate(recipe.blocks)
         if i != hero_index
-        and block.role != "title"
         and block.kind != "image"
         and (first_section_index is None or i < first_section_index)
-        and i != subtitle_index
         and not _is_empty_text_block(block)
     ]
+    groups = header_groups(pre_section_blocks)
+    title_group, provenance_group, note_group = (list(groups) + [[], [], []])[:3]
 
     ingredients_blocks = [
         block for block in recipe.blocks_for("ingredients") if block.kind == "list"
@@ -95,17 +130,29 @@ def render_html(
         if block.kind != "image" and not _is_empty_text_block(block)
     ]
 
-    title_html = html_title(recipe)
+    title_html = _title_group_html(title_group, recipe)
+    if provenance_group:
+        subtitle_html = html_blocks(
+            _bounded_group(provenance_group, top=bool(title_group), bottom=True),
+            image_base=image_base,
+        )
+        subtitle_html = f'<div class="recipe-subtitle">{subtitle_html}</div>'
+    else:
+        subtitle_html = ""
 
-    subtitle_html = (
-        f'<p class="recipe-subtitle">{html_blocks([subtitle_block], image_base=image_base).strip()}</p>'
-        if subtitle_block is not None
-        else ""
-    )
+    intro_html = ""
+    if note_group:
+        intro_html = html_blocks(
+            _bounded_group(note_group, top=bool(title_group or provenance_group), bottom=False),
+            image_base=image_base,
+        )
 
     ingredients_heading_html = _section_heading_html(recipe, "ingredients", "Ingrédients")
     steps_heading_html = _section_heading_html(recipe, "steps", "Préparation")
 
+    intro_section = (
+        f'  <section class="recipe-intro">\n    {intro_html}\n  </section>\n' if intro_html else ""
+    )
     content = f"""<div class="recipe-simple">
   <header class="recipe-header">
     <div class="recipe-title-block">
@@ -114,10 +161,7 @@ def render_html(
     </div>
     {hero_html}
   </header>
-  <section class="recipe-intro">
-    {html_blocks(intro_blocks, image_base=image_base)}
-  </section>
-  {ingredients_heading_html}
+{intro_section}  {ingredients_heading_html}
   <div class="recipe-ingredients">
     {html_blocks(ingredients_blocks, image_base=image_base)}
   </div>
@@ -162,15 +206,6 @@ def _section_heading_html(recipe: Recipe, role: str, fallback_text: str) -> str:
     if heading_block is not None:
         return html_blocks([heading_block]).strip()
     return f'<h2 class="recipe-section-heading">{html.escape(fallback_text)}</h2>'
-
-
-def _is_source_subtitle_text(text: str | None) -> bool:
-    """Return True if ``text`` looks like a source subtitle.
-
-    Delegates to the corpus-wide attribution predicate ("RECETTE DE ...",
-    "RECETTE CRÉE(E) PAR ...", etc. — case- and accent-insensitive).
-    """
-    return is_source_attribution(text)
 
 
 def _is_empty_text_block(block: Block) -> bool:

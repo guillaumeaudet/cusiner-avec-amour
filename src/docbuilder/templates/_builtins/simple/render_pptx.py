@@ -1,12 +1,13 @@
 """Simple PPTX renderer matching the reference layout."""
 
 from pptx.enum.text import MSO_AUTO_SIZE, PP_ALIGN
-from pptx.util import Emu, Inches
+from pptx.util import Emu, Inches, Pt
 
 from docbuilder.context import BuildContext
 from docbuilder.ir.models import Block, Recipe
 from docbuilder.ir.section_role import infer_role
 from docbuilder.render.faithful import pptx_add_blocks, pptx_add_image
+from docbuilder.render.header_group import _HEADER_BLANK_PT, header_groups
 from docbuilder.templates.manifest import Margins
 
 # Layout constants for an 8.5" x 11" slide.
@@ -62,8 +63,10 @@ def render_pptx(
     header_h = ingredients_y - cy - 0.2
 
     # ---- Header stack (top-left): title, provenance, note, free text ----
-    # All pre-section blocks flow in source order in ONE textbox so the
-    # vertical rhythm (space before/after, line spacing) is the source's own.
+    # Pre-section blocks flow in source order in ONE textbox. The header's
+    # sections (title / provenance / note) are always separated by one blank
+    # line of _HEADER_BLANK_PT height — boundary paragraphs get their spacing
+    # overridden; inside a section the source spacing stands.
     header_blocks = [
         b
         for i, b in enumerate(recipe.blocks)
@@ -76,7 +79,18 @@ def render_pptx(
     )
     header_tf = header_box.text_frame
     header_tf.word_wrap = True
-    pptx_add_blocks(header_tf, header_blocks)
+    par_count = len(header_tf.paragraphs)
+    for g_idx, group in enumerate(header_groups(header_blocks)):
+        assert group, "header_groups only yields non-empty groups"
+        pptx_add_blocks(header_tf, group)
+        paragraphs = header_tf.paragraphs
+        if g_idx:
+            try:
+                paragraphs[par_count - 1].space_after = Pt(0)
+                paragraphs[par_count].space_before = Pt(_HEADER_BLANK_PT)
+            except (IndexError, ValueError):
+                pass
+        par_count = len(header_tf.paragraphs)
     if not header_tf.text.strip():
         header_tf.text = recipe.title
 
