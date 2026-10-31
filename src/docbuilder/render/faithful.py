@@ -173,13 +173,17 @@ def html_blocks(
     """Render ``blocks`` as faithful HTML.
 
     List items are grouped into ``<ul>`` / ``<ol>`` automatically.
-    ``ordered_start`` is the number of ordered items rendered before this
-    flow (continuation pages of a split recipe): the first ``<ol>`` group
-    of the flow gets a matching ``start`` so numbered steps continue.
+    Ordered numbering mirrors ``pptx_add_blocks``: ``ordered_start`` is
+    the number of ordered items rendered before this flow (continuation
+    pages of a split recipe); numbering continues across text blocks and
+    images that interrupt the list, and restarts after a bullet group.
     """
     parts: list[str] = []
     current_list_tag: str | None = None
-    first_ol_emitted = False
+    # Ordered items rendered in this flow so far, and whether a bullet
+    # group intervened (that restarts the numbering, as in the PPTX).
+    ordered_consumed = 0
+    bullets_intervened = False
 
     for block in blocks:
         if block.kind == "image":
@@ -199,12 +203,23 @@ def html_blocks(
             if current_list_tag != desired_tag:
                 if current_list_tag:
                     parts.append(f"</{current_list_tag}>")
-                if desired_tag == "ol" and ordered_start and not first_ol_emitted:
-                    parts.append(f'<ol start="{ordered_start + 1}">')
-                    first_ol_emitted = True
+                effective = ordered_start + ordered_consumed
+                if desired_tag == "ol":
+                    if bullets_intervened:
+                        effective = 0  # a bullet group restarts the numbering
+                    bullets_intervened = False
+                    if effective:
+                        parts.append(f'<ol start="{effective + 1}">')
+                    else:
+                        parts.append("<ol>")
+                    current_list_tag = "ol"
+                    bullets_intervened = False
                 else:
-                    parts.append(f"<{desired_tag}>")
-                current_list_tag = desired_tag
+                    parts.append("<ul>")
+                    current_list_tag = "ul"
+                    bullets_intervened = True
+            if block.is_ordered_list:
+                ordered_consumed += 1
             parts.append(html_block(block, image_base=image_base, force_style=force_style))
         else:
             if current_list_tag:

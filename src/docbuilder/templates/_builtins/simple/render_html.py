@@ -16,7 +16,7 @@ from docbuilder.render.faithful import (
     page_relative_dir,
 )
 from docbuilder.render.header_group import _HEADER_BLANK_PT, header_groups
-from docbuilder.render.simple_pages import plan_simple_pages
+from docbuilder.render.simple_pages import _is_empty_text_block, plan_simple_pages
 from docbuilder.templates.manifest import Margins
 
 
@@ -122,7 +122,18 @@ def _render_first_page(
     ingredients_blocks = [
         block for _, items in first.ingredient_groups for block in items if block.kind == "list"
     ]
-    steps_blocks = [block for block in first.steps_blocks if block.kind == "list"]
+    # Steps flow: every non-empty block except the section heading (which
+    # renders above via `_steps_heading_html`) — sub-headings inside the
+    # steps section ("En accompagnement") are source content, not noise.
+    steps_heading_block = next(
+        (b for b in first.steps_blocks if b.kind == "text" and b.text.strip()),
+        None,
+    )
+    steps_blocks = [
+        b
+        for b in first.steps_blocks
+        if b is not steps_heading_block and not _is_empty_text_block(b)
+    ]
     notes_blocks = first.notes_blocks
 
     title_html = _title_group_html(title_group, recipe)

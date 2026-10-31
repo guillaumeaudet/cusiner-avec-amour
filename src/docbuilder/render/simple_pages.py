@@ -599,14 +599,15 @@ def _source_page_turns(
 def _pull_orphan_leadins(page1_flow: list[Block], chunks: list[list[Block]]) -> None:
     """Move trailing sub-headings across a page break to their content.
 
-    A print never leaves sub-headings ("Noix caramélisées") orphaned at
+    A print never leaves sub-headings ("En accompagnement") orphaned at
     the bottom of a page: when a page ends on plain text block(s) and the
-    next page starts with list items, all the trailing text blocks (the
-    section heading and its sub-headings) travel with the items.
+    next page leads into list items — right after its own heading
+    ("Salade de vermicelles") or directly — all the trailing text blocks
+    (the section heading and its sub-headings) travel with the items.
     """
     pages = [page1_flow, *chunks] if page1_flow else chunks
     for previous, following in zip(pages, pages[1:]):
-        if not previous or not following or following[0].kind != "list":
+        if not previous or not following or not any(b.kind == "list" for b in following):
             continue
         # Trailing text blocks move as one unit: the section heading stays
         # with its sub-heading ("Préparation" + "Noix caramélisées").

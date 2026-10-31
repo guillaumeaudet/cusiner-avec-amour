@@ -350,6 +350,78 @@ def test_explicit_page_break_forces_the_original_turn() -> None:
     assert plan.continuations[0].ordered_start == 0
 
 
+def _multi_line_text(label: str, lines: int) -> str:
+    """Text whose estimator height is exactly ``lines`` body lines.
+
+    The text-flow model measures ~61.4 chars per 11pt line on a 6.5in
+    column (``simple_pages`` calibration), so ``lines * 61`` chars lands
+    inside the ``lines``-line window.
+    """
+    text = label
+    filler = "Étape de la marinade du grand livre à la maisonnée "
+    while len(text) < 61 * lines:
+        text += filler
+    return text[: 61 * lines]
+
+
+def test_page_turn_moves_trailing_subheading_to_its_content() -> None:
+    """A sub-heading squeezed onto page 1's tail moves to its content.
+
+    "Porc à la vietnamienne" shape: the "En accompagnement" sub-heading
+    just fits the estimated page-1 budget, but the original print starts
+    page 2 with it. Its content ("Salade de vermicelles" + steps) lives
+    on the continuation page, so the sub-heading travels there and page 1
+    ends on a step, exactly as Word paginated the source.
+    """
+    steps = [
+        Block(
+            role="steps",
+            kind="list",
+            text=_multi_line_text(f"Étape {i} : ", 10),
+            is_ordered_list=True,
+        )
+        for i in (1, 2)
+    ] + [
+        Block(
+            role="steps", kind="list", text=_multi_line_text("Étape 3 : ", 11), is_ordered_list=True
+        ),
+        Block(role="steps", kind="text", text="En accompagnement"),
+        Block(role="steps", kind="text", text="Salade de vermicelles"),
+        *(
+            Block(role="steps", kind="list", text=f"Étape suite {i}.", is_ordered_list=True)
+            for i in range(1, 7)
+        ),
+    ]
+    blocks = [
+        Block(role="title", kind="text", text="Porc à la vietnamienne"),
+        Block(role="ingredients", kind="text", text="Ingrédients"),
+        Block(role="ingredients", kind="list", text="Sucre"),
+        Block(role="steps", kind="text", text="Préparation"),
+        *steps,
+    ]
+    plan = plan_simple_pages(_letter_recipe(blocks), margins=Margins(), page_size=_PAGE)
+    # The source estimation admits the sub-heading to page 1 and stops the
+    # steps flow before "Salade de vermicelles" (both headings ride the
+    # boundary window); the orphan rule then relocates the sub-heading.
+    assert plan.page_count == 2
+    # Page 1 ends on a step: no bare heading left at the bottom.
+    assert plan.first.steps_blocks[0].text == "Préparation"
+    assert plan.first.steps_blocks[-1].kind == "list"
+    # The relocated sub-heading opens page 2, above its content.
+    continuation = plan.continuations[0].blocks
+    assert [b.text for b in continuation[:2]] == ["En accompagnement", "Salade de vermicelles"]
+    assert continuation[2].text == "Étape suite 1."
+    assert continuation[-1].text == "Étape suite 6."
+    # Numbering across the turn keeps counting from page 1's steps.
+    assert plan.continuations[0].ordered_start == 3
+    # Every block lands once, in order.
+    assert [b.text for b in continuation] == [
+        "En accompagnement",
+        "Salade de vermicelles",
+        *(f"Étape suite {i}." for i in range(1, 7)),
+    ]
+
+
 def test_page_break_mid_steps_splits_the_flow() -> None:
     """A break between two step blocks ends the page exactly there."""
     steps = [

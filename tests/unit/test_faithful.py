@@ -60,6 +60,51 @@ def test_html_blocks_wraps_lists() -> None:
     assert html.count("<li>") == 3
 
 
+def test_html_blocks_ordered_numbering_continues_across_text() -> None:
+    """A sub-heading between ordered steps keeps the numbering running.
+
+    Mirrors ``pptx_add_blocks``: only a bullet group restarts the count;
+    a text block between two ordered groups does not.
+    """
+    steps = [
+        Block(kind="list", role="steps", text=f"étape {i}", is_ordered_list=True) for i in (1, 2)
+    ]
+    subheading = Block(kind="text", role="steps", text="En accompagnement")
+    rest = [
+        Block(kind="list", role="steps", text=f"étape {i}", is_ordered_list=True) for i in (3, 4)
+    ]
+    html = html_blocks([*steps, subheading, *rest])
+    assert '<ol start="3">' in html
+
+
+def test_html_blocks_ordered_numbering_restarts_after_bullets() -> None:
+    """A bullet group between ordered steps restarts the numbering."""
+    ordered = [
+        Block(kind="list", role="steps", text=f"étape {i}", is_ordered_list=True) for i in (1, 2)
+    ]
+    bullets = [
+        Block(kind="list", role="ingredients", text=f"{i} tasse de sucre", is_ordered_list=False)
+        for i in (1, 2)
+    ]
+    rest = [
+        Block(kind="list", role="steps", text=f"étape {i}", is_ordered_list=True) for i in (1, 2)
+    ]
+    html = html_blocks([*ordered, *bullets, *rest])
+    # Only the first <ol> carries a start attribute here (none at all:
+    # the flow starts at 1); the post-bullet <ol> restarts at 1.
+    assert "<ol>" in html
+    assert "start=" not in html
+
+
+def test_html_blocks_ordered_start_applies_to_first_group() -> None:
+    """``ordered_start`` numbers the flow's first ordered group."""
+    steps = [
+        Block(kind="list", role="steps", text=f"étape {i}", is_ordered_list=True) for i in (1, 2)
+    ]
+    html = html_blocks(steps, ordered_start=5)
+    assert '<ol start="6">' in html
+
+
 def test_html_blocks_headings_by_role() -> None:
     blocks = [
         Block(kind="text", role="title", text="T", runs=[TextRun(text="T")]),
