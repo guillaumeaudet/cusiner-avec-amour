@@ -398,3 +398,49 @@ def test_paragraph_spacing_before_after(tmp_path: Path) -> None:
     block = next(b for b in recipe.blocks if b.text == "Marge")
     assert block.space_before_pt == 6.0
     assert block.space_after_pt == 12.0
+
+
+def test_page_break_run_of_empty_paragraph_flags_next_block(tmp_path: Path) -> None:
+    """A break-only paragraph (Ctrl+Enter) starts the next paragraph on a page."""
+    from docx.enum.text import WD_BREAK
+
+    doc = Document()
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("sel")
+    doc.add_paragraph()  # break-only paragraph, as Word inserts via Ctrl+Enter
+    doc.paragraphs[2].add_run().add_break(WD_BREAK.PAGE)
+    doc.add_paragraph("Préparation")
+
+    recipe = _parse(tmp_path, doc)
+    by_text = {b.text: b for b in recipe.blocks if b.text}
+    assert by_text["Ingrédients"].page_break_before is False
+    assert by_text["sel"].page_break_before is False
+    assert by_text["Préparation"].page_break_before is True
+
+
+def test_page_break_run_at_end_of_paragraph_flags_next(tmp_path: Path) -> None:
+    """A break run after a paragraph's own text turns the page after it."""
+    from docx.enum.text import WD_BREAK
+
+    doc = Document()
+    doc.add_paragraph("Suite de la liste")
+    doc.paragraphs[0].add_run().add_break(WD_BREAK.PAGE)
+    doc.add_paragraph("Notes")
+
+    recipe = _parse(tmp_path, doc)
+    by_text = {b.text: b for b in recipe.blocks if b.text}
+    assert by_text["Suite de la liste"].page_break_before is False
+    assert by_text["Notes"].page_break_before is True
+
+
+def test_page_break_before_property_flags_its_own_block(tmp_path: Path) -> None:
+    """The "page break before" paragraph property marks that paragraph."""
+    doc = Document()
+    doc.add_paragraph("Étapes")
+    doc.add_paragraph("Cuire.")
+    doc.paragraphs[1].paragraph_format.page_break_before = True
+
+    recipe = _parse(tmp_path, doc)
+    by_text = {b.text: b for b in recipe.blocks if b.text}
+    assert by_text["Étapes"].page_break_before is False
+    assert by_text["Cuire."].page_break_before is True

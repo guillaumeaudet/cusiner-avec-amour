@@ -71,6 +71,11 @@ class Block(BaseModel):
     space_after_pt: float | None = None
     line_spacing: float | None = None
     line_spacing_exact_pt: float | None = None
+    # The source paragraph starts a new page: either a w:pageBreakBefore
+    # paragraph property, or it follows a paragraph carrying a hard
+    # page-break run (Ctrl+Enter). The split planner turns the page here
+    # when reproducing the source's own pagination.
+    page_break_before: bool = False
 
 
 class SourcePage(BaseModel, frozen=True):

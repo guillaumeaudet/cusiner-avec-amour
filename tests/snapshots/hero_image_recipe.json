@@ -37,7 +37,8 @@
       "space_before_pt": null,
       "space_after_pt": 10.0,
       "line_spacing": 1.15,
-      "line_spacing_exact_pt": null
+      "line_spacing_exact_pt": null,
+      "page_break_before": false
     },
     {
       "kind": "text",
@@ -62,7 +63,8 @@
       "space_before_pt": null,
       "space_after_pt": 10.0,
       "line_spacing": 1.15,
-      "line_spacing_exact_pt": null
+      "line_spacing_exact_pt": null,
+      "page_break_before": false
     },
     {
       "kind": "text",
@@ -87,7 +89,8 @@
       "space_before_pt": null,
       "space_after_pt": 10.0,
       "line_spacing": 1.15,
-      "line_spacing_exact_pt": null
+      "line_spacing_exact_pt": null,
+      "page_break_before": false
     },
     {
       "kind": "image",
@@ -116,7 +119,8 @@
       "space_before_pt": null,
       "space_after_pt": null,
       "line_spacing": null,
-      "line_spacing_exact_pt": null
+      "line_spacing_exact_pt": null,
+      "page_break_before": false
     }
   ],
   "images": [

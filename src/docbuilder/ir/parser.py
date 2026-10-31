@@ -443,6 +443,22 @@ def _list_kind(paragraph: Paragraph) -> tuple[bool, bool]:
     return False, False
 
 
+def _page_break_before(paragraph: Paragraph) -> bool:
+    """Explicit "page break before" paragraph property."""
+    try:
+        return bool(paragraph.paragraph_format.page_break_before)
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def _has_page_break_run(paragraph: Paragraph) -> bool:
+    """A hard page-break run inside the paragraph (Word's Ctrl+Enter)."""
+    try:
+        return bool(paragraph._element.xpath('./w:r/w:br[@w:type="page"]'))
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
 def _blocks_from_tables(doc: Any) -> list[Block]:
     """Degrade every table cell to a plain text body block (D-14)."""
     blocks: list[Block] = []
@@ -476,6 +492,10 @@ def parse_recipe(stub: RecipeStub, images_dir: Path) -> Recipe:
     blocks: list[Block] = []
     active_role: Role = "body"
     SECTION_ROLES: set[Role] = {"title", "heading_1", "heading_2", "ingredients", "steps", "notes"}
+    # A hard page-break run ends the page after its paragraph; the next
+    # visible block starts the new one. Kept pending across invisible
+    # (whitespace) paragraphs so a break-only line still turns the page.
+    pending_break = False
 
     for paragraph in doc.paragraphs:
         text = paragraph.text
@@ -517,7 +537,14 @@ def parse_recipe(stub: RecipeStub, images_dir: Path) -> Recipe:
             # Plain paragraphs under a section heading also inherit the role.
             block.role = active_role
 
+        # Page breaks: the paragraph's own property, or one carried over
+        # from an earlier break-only paragraph.
+        if _page_break_before(paragraph) or (pending_break and block.text.strip()):
+            block.page_break_before = True
+            pending_break = False
         blocks.append(block)
+        if _has_page_break_run(paragraph):
+            pending_break = True
 
     # Title resolution. Whitespace-only lines and source attributions
     # ("RECETTE DE CAROLE") never become the title. Preference order:

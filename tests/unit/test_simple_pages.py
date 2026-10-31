@@ -301,3 +301,72 @@ def test_empty_body_stays_single_page() -> None:
     blocks = [Block(role="title", kind="text", text="Tarte")]
     plan = plan_simple_pages(_recipe(blocks, page_hint=2), margins=Margins(), page_size=_PAGE)
     assert plan.page_count == 1
+
+
+def _letter_recipe(blocks: list[Block]) -> Recipe:
+    """A marked recipe whose source page is Letter with 1in margins."""
+    from docbuilder.ir.models import SourcePage
+
+    return _recipe(blocks, page_hint=2).model_copy(
+        update={
+            "source_page": SourcePage(
+                page_w_in=8.5,
+                page_h_in=11.0,
+                top_in=1.0,
+                bottom_in=1.0,
+                left_in=1.0,
+                right_in=1.0,
+            )
+        }
+    )
+
+
+def test_explicit_page_break_forces_the_original_turn() -> None:
+    """A Word page break after the ingredients puts all steps on page 2.
+
+    This is the "Sauce spaghetti Enfant" shape: ingredients in the source's
+    two-column section, then an explicit break before "Préparation"."""
+    items = [Block(role="ingredients", kind="list", text=f"item {i}") for i in range(1, 28)]
+    blocks = [
+        Block(role="title", kind="text", text="Sauce spaghetti"),
+        Block(role="ingredients", kind="text", text="Ingrédients"),
+        *items,
+        Block(role="steps", kind="text", text="Préparation", page_break_before=True),
+        *[
+            Block(role="steps", kind="list", text=f"Étape {i}.", is_ordered_list=True)
+            for i in range(1, 7)
+        ],
+    ]
+    plan = plan_simple_pages(_letter_recipe(blocks), margins=Margins(), page_size=_PAGE)
+    assert plan.page_count == 2
+    # Page 1: title + the whole ingredient group; no steps section there.
+    assert plan.first.ingredient_groups
+    assert [b.text for b in plan.first.ingredient_groups[0][1]] == [b.text for b in items]
+    assert plan.first.steps_blocks == []
+    # Page 2: the steps heading and every step.
+    cont = plan.continuations[0].blocks
+    assert cont[0].text == "Préparation"
+    assert [b.text for b in cont[1:]] == [f"Étape {i}." for i in range(1, 7)]
+    assert plan.continuations[0].ordered_start == 0
+
+
+def test_page_break_mid_steps_splits_the_flow() -> None:
+    """A break between two step blocks ends the page exactly there."""
+    steps = [
+        Block(role="steps", kind="list", text=f"Étape {i}.", is_ordered_list=True)
+        for i in range(1, 7)
+    ]
+    steps[2].page_break_before = True
+    blocks = [
+        Block(role="steps", kind="text", text="Préparation"),
+        *steps,
+    ]
+    plan = plan_simple_pages(_letter_recipe(blocks), margins=Margins(), page_size=_PAGE)
+    # Every step lands exactly once, in order.
+    planned = [b for page in _page_blocks(plan) for b in page if b.kind == "list"]
+    assert [b.text for b in planned] == [b.text for b in steps]
+    # Page 1: heading + the steps before the break; the break pushes the
+    # remaining steps to a fresh continuation page (numbering continues).
+    assert [b.text for b in plan.first.steps_blocks] == ["Préparation", "Étape 1.", "Étape 2."]
+    assert [b.text for b in plan.continuations[0].blocks] == [f"Étape {i}." for i in range(3, 7)]
+    assert plan.continuations[0].ordered_start == 2

@@ -4,8 +4,11 @@ A recipe whose title carries an "(N pages)" marker is split across that
 many slides: page 1 keeps the reference layout (header stack, hero image,
 two-column ingredient groups, steps); continuation pages flow the remaining
 blocks full width under a "Title (suite)" header — the same pattern the TOC
-uses for its own continuation pages. Unmarked recipes always keep the
-single-page shrink-to-fit layout, whatever their estimated length.
+uses for its own continuation pages. The plan turns the page wherever the
+source itself does: an explicit Word page break ("page break before" or a
+hard break run) always ends the page where the original put it. Unmarked
+recipes always keep the single-page shrink-to-fit layout, whatever their
+estimated length.
 
 The plan is deterministic (a pure function of the recipe blocks and the
 page geometry) so it can drive three consumers that must agree on where
@@ -324,18 +327,22 @@ def _natural_chunks(
     y = _HEADER_ZONE_IN
     for heading, items in groups:
         h = _group_height_in(heading, items, content_w)
-        if y + h <= content_h:
-            page1_groups.append((heading, items))
-            y += h
-        else:
+        if y + h > content_h or _group_breaks(heading, items):
             break
+        page1_groups.append((heading, items))
+        y += h
     remaining_groups = groups[len(page1_groups) :]
 
     # Page-1 steps flow. Steps belong on page 1 only when every ingredient
     # group fits there too (otherwise they start on a fresh page below the
-    # spilled-over groups, which would double-occupy the slack).
+    # spilled-over groups, which would double-occupy the slack), and when
+    # the source did not open the steps section with an explicit break.
     page1_flow: list[Block] = []
-    if steps_flow and not remaining_groups:
+    if (
+        steps_flow
+        and not remaining_groups
+        and not (steps_heading is not None and _has_break(steps_heading))
+    ):
         if page1_groups:
             steps_top = y + _STEPS_HEAD_GAP_IN
         elif not groups:
@@ -348,6 +355,8 @@ def _natural_chunks(
         room1 = max(0.0, min(room1, _STEPS_MAX_H_IN))
         used = 0.0
         for block in steps_flow:
+            if _has_break(block):
+                break  # The source turns the page before this block.
             h = block_height_in(block, content_w)
             if used + h <= room1:
                 page1_flow.append(block)
@@ -358,13 +367,19 @@ def _natural_chunks(
 
     # Continuation pages: trailing ingredient groups first (they precede
     # the steps in content order), then the leftover steps flow — each on
-    # whole fresh pages of full-width flow.
+    # whole fresh pages of full-width flow. An explicit page break ends
+    # the page and starts a fresh chunk.
     chunks: list[list[Block]] = []
     cont_capacity = content_h - _SUITE_HEADER_IN
     for heading, items in remaining_groups:
         group_chunk: list[Block] = ([heading] if heading is not None else []) + list(items)
         h = flow_height_in(group_chunk, content_w)
-        if chunks and sum(block_height_in(b, content_w) for b in chunks[-1]) + h <= cont_capacity:
+        if (
+            chunks
+            and chunks[-1]
+            and not _group_breaks(heading, items)
+            and sum(block_height_in(b, content_w) for b in chunks[-1]) + h <= cont_capacity
+        ):
             chunks[-1].extend(group_chunk)
         else:
             chunks.append(group_chunk)
@@ -374,6 +389,8 @@ def _natural_chunks(
         used = 0.0
         while leftover_flow:
             block = leftover_flow[0]
+            if chunk and _has_break(block):
+                break  # The source turns the page before this block.
             h = block_height_in(block, content_w)
             if used + h <= cont_capacity:
                 chunk.append(leftover_flow.pop(0))
@@ -421,14 +438,28 @@ def _hero_height_in(image_block: Block | None) -> float:
 
 
 def _source_group_height_in(heading: Block | None, items: list[Block], est_w: float) -> float:
-    """Height of one ingredient group in the original single-column flow.
+    """Height of one ingredient group in the original source flow.
 
-    The source documents list ingredients one item per paragraph down the
-    page (the two-column look is the template's); the original page turn
-    therefore turns between groups sized as a single column.
+    The original print set ingredient lists in a two-column Word section
+    (the family recipes do), so the source carries the group at the
+    balanced two-column height the slide renders.
     """
-    flow = ([heading] if heading is not None else []) + list(items)
-    return flow_height_in(flow, est_w) + _ING_GROUP_GAP_IN
+    return _group_height_in(heading, items, est_w)
+
+
+def _has_break(block: Block) -> bool:
+    """True when the source starts this block on a fresh page."""
+    return bool(block.page_break_before)
+
+
+def _group_breaks(heading: Block | None, items: list[Block]) -> bool:
+    """True when the source starts this ingredient group on a fresh page.
+
+    The break lives on the group's first visible block: its heading when
+    present, else its first item.
+    """
+    first = heading if heading is not None else (items[0] if items else None)
+    return first is not None and _has_break(first)
 
 
 def _source_page_turns(
@@ -444,13 +475,16 @@ def _source_page_turns(
 ) -> tuple[list[tuple[Block | None, list[Block]]], list[Block], list[list[Block]]]:
     """Reproduce the source document's own pagination for a marked recipe.
 
-    The original print flowed single-column text (title + provenance +
-    intro, then ingredient groups, then steps) and broke where the flow
-    reached the page's usable height. Page 1 keeps whatever the original
-    print carried — starting with whole ingredient groups (a group that
-    began page 2 in the source moves there whole, heading included); the
-    steps section starts on page 1 only when no group was moved, since a
-    moved section drags everything after it along in the original.
+    The original print flowed its sections on the source page (title +
+    provenance + intro one column, ingredient lists in the source's
+    two-column section, steps full width) and broke where the flow reached
+    the page's usable height — and wherever the author inserted an explicit
+    Word page break, which turns the page exactly where Word put it. Page 1
+    keeps whatever the original print carried — starting with whole
+    ingredient groups (a group that began page 2 in the source moves there
+    whole, heading included); the steps section starts on page 1 only when
+    no group was moved, since a moved section drags everything after it
+    along in the original.
 
     Continuation slides still pack to their own body box, so a very tall
     fresh page may itself flow onto another "(suite)" slide.
@@ -459,17 +493,37 @@ def _source_page_turns(
     # it (whichever anchors the deeper of the two).
     y = max(flow_height_in(header_blocks, est_w), _hero_height_in(image_block))
 
+    # The source's own signal that the steps section starts a fresh page:
+    # every ingredient blocks before it sat on page 1 in the original.
+    steps_section_breaks = (steps_heading is not None and _has_break(steps_heading)) or bool(
+        steps_flow and _has_break(steps_flow[0])
+    )
+
     page1_groups: list[tuple[Block | None, list[Block]]] = []
-    for heading, items in groups:
+    for g_idx, (heading, items) in enumerate(groups):
         h = _source_group_height_in(heading, items, est_w)
-        if y + h > est_h:
+        if _group_breaks(heading, items):
+            break  # The source starts this group on a new page.
+        overflow = y + h > est_h
+        if overflow:
+            if g_idx + 1 == len(groups) and steps_section_breaks:
+                # Last group, and the source turns the page right before
+                # the steps: Word proved this group sat on page 1 (its
+                # two-column estimate just overshoots Word's layout),
+                # so it stays there whole.
+                page1_groups.append((heading, items))
+                y += h
             break
         page1_groups.append((heading, items))
         y += h
     moved_groups = groups[len(page1_groups) :]
 
     page1_flow: list[Block] = []
-    if not moved_groups and steps_flow:
+    if (
+        not moved_groups
+        and steps_flow
+        and not (steps_heading is not None and _has_break(steps_heading))
+    ):
         # Page-1 steps: bounded by the original page's remaining space,
         # and by what the slide can show below its fixed header zone. No
         # 5in cap here — split plans render the steps box as tall as the
@@ -478,6 +532,8 @@ def _source_page_turns(
         budget1 = max(0.0, budget1 - _STEPS_HEADING_ROW_IN - _STEPS_HEAD_GAP_IN)
         used = 0.0
         for block in steps_flow:
+            if _has_break(block):
+                break  # The source turns the page before this block.
             h = block_height_in(block, est_w)
             if used + h <= budget1:
                 page1_flow.append(block)
@@ -488,7 +544,7 @@ def _source_page_turns(
 
     # Continuation content in original order: moved groups, then steps,
     # cut into pages of at most ``capacity`` (whole groups never split
-    # across an original page turn).
+    # across an original page turn; an explicit page break ends the page).
     capacity = min(est_h, slide_h - _SUITE_HEADER_IN)
     segments: list[tuple[bool, list[Block]]] = []
     for heading, items in moved_groups:
@@ -501,7 +557,8 @@ def _source_page_turns(
     current_height = 0.0
     for _atomic, blocks in segments:
         h = flow_height_in(blocks, est_w)
-        if current and current_height + h > capacity:
+        starts_break = _has_break(blocks[0])
+        if current and (current_height + h > capacity or starts_break):
             chunks.append(current)
             current, current_height = [], 0.0
         current.extend(blocks)
@@ -575,6 +632,8 @@ def _forced_chunks(
     keeps the heading); with no splittable steps, trailing ingredient
     groups move to fresh pages instead. Returns None when the recipe's
     content cannot honor the hint (too few blocks to fill the pages).
+    Explicit page breaks are not honored here: this is a packing fallback
+    for when the estimate undercounts, not a reproduction of the print.
     """
     if steps_flow and len(steps_flow) >= hint:
         size = math.ceil(len(steps_flow) / hint)
