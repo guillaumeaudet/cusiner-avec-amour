@@ -74,15 +74,21 @@ def _add_toc_pages(
 def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) -> None:
     """Write the .pptx book into the staging directory.
 
-    Front-matter pages (title page, dedication, preface) come first, each
-    followed by a blank verso. Then the TOC pages: in index mode the TOC is
-    the original INDEX .docx look with deck page numbers added (no links);
-    in folder mode it is the generated chrome listing. After that, section
-    dividers and recipe slides; every divider is followed by a fully blank
-    slide so its back side prints blank. End-matter pages (acknowledgements
-    ...) are appended after the last section, each followed by a blank
-    verso. Slides get a bottom-center page number (blanks stay unnumbered
-    but keep their place in the count).
+    The deck opens on a fully blank page: the physical cover is produced
+    outside this tool, and the blank page 1 keeps the first sheet's back
+    side free so the first front-matter/TOC page lands on a right-hand
+    page of the bound book. The blank counts in the page numbering but
+    stays unnumbered, like every verso blank.
+
+    Front-matter pages (dedication, preface) come next, each followed by a
+    blank verso. Then the TOC pages: in index mode the TOC is the original
+    INDEX .docx look with deck page numbers added (no links); in folder
+    mode it is the generated chrome listing. After that, section dividers
+    and recipe slides; every divider is followed by a fully blank slide so
+    its back side prints blank. End-matter pages (acknowledgements ...) are
+    appended after the last section, each followed by a blank verso. Slides
+    get a bottom-center page number (blanks stay unnumbered but keep their
+    place in the count).
     """
     prs = Presentation()
     page_w_in = ctx.config.output.page_width_in
@@ -91,6 +97,13 @@ def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
     prs.slide_height = Inches(page_h_in)
 
     blank_slide_ids: set[int] = set()
+
+    # Book-opening blank: page 1 is left fully blank. The printed cover is
+    # produced outside this tool; when it sits in front of the deck, this
+    # blank becomes the cover's verso and content starts on a right-hand
+    # page. It counts in the numbering but carries no footer.
+    prs.slides.add_slide(prs.slide_layouts[6])
+    blank_slide_ids.add(prs.slides[-1].slide_id)
 
     # Front matter: one page per configured .docx, then a blank verso so the
     # back side prints blank (the blank keeps its page number in the count).
@@ -209,7 +222,9 @@ def _add_index_toc_pages(
     lines, _ = read_index_flow(ctx.config.source.index)
     left, top, right, bottom = read_source_margins(ctx.config.source.index)
 
-    n_front = 2 * len(_usable_paths(ctx.config.source.front_matter))
+    # Leading book-opening blank + two pages (page + blank verso) per
+    # front-matter file.
+    n_front = 1 + 2 * len(_usable_paths(ctx.config.source.front_matter))
     usable_pt = (page_h_in - top - bottom) * 72
     pages = plan_index_pages(lines, usable_pt)
 

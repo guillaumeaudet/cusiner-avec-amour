@@ -16,7 +16,7 @@ def test_toc_integrity(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    toc_slide = prs.slides[0]
+    toc_slide = prs.slides[1]  # slide 0 is the book-opening blank
     toc_tf = toc_slide.shapes[0].text_frame
 
     # Build map of target slide titles.
@@ -58,7 +58,7 @@ def test_toc_page_numbers_match_slide_positions(tmp_path: Path) -> None:
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
     slides = list(prs.slides)
-    toc_slide = slides[0]
+    toc_slide = slides[1]  # slide 0 is the book-opening blank
     toc_tf = toc_slide.shapes[0].text_frame
 
     for paragraph in toc_tf.paragraphs:
@@ -117,17 +117,19 @@ def test_blank_page_follows_every_section_divider(tmp_path: Path) -> None:
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
     slides = list(prs.slides)
-    # The blank pages exist only as section-divider back sides: exactly one
-    # after each divider, nowhere else.
+    blanks = [i for i, s in enumerate(slides) if len(s.shapes) == 0]
+    # The blank pages are the book-opening blank (slide 0, nothing follows
+    # it) plus exactly one verso after each divider.
     section_names = {
         p.runs[0].text.strip()
-        for p in slides[0].shapes[0].text_frame.paragraphs
+        for p in slides[1].shapes[0].text_frame.paragraphs
         if p.level == 0
         and p.runs
         and p.runs[0].text.strip()
         and not p.runs[0].text.strip().startswith("Table des matières")
     }
-    blanks = [i for i, s in enumerate(slides) if len(s.shapes) == 0]
+    assert blanks[0] == 0
+    blanks = [i for i in blanks if i > 0]
     assert len(blanks) == len(section_names)
     for i in blanks:
         assert i > 0

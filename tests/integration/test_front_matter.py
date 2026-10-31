@@ -79,12 +79,20 @@ def test_front_matter_pages_precede_toc(tmp_path: Path) -> None:
         for s in slides
     ]
 
-    # Page 1 "PAGE TITRE", page 2 blank, page 3 "PRÉFACE", page 4 blank,
-    # page 5 TOC, then 2 sections + blank versos + 4 recipes = 13 slides.
-    expected_deck = 4 + 9
+    # Page 1 blank (book opening), page 2 "PAGE TITRE", page 3 blank,
+    # page 4 "PRÉFACE", page 5 blank, page 6 TOC, then 2 sections + blank
+    # versos + 4 recipes = 14 slides.
+    expected_deck = 5 + 9
     assert len(slides) == expected_deck
-    assert titles[:5] == ["PAGE TITRE", "", "PRÉFACE", "", "Table des matières"]
-    assert titles[5:] == [
+    assert titles[:6] == [
+        "",
+        "PAGE TITRE",
+        "",
+        "PRÉFACE",
+        "",
+        "Table des matières",
+    ]
+    assert titles[6:] == [
         "Plats principaux",
         "",
         "Poulet rôti",
@@ -106,19 +114,19 @@ def test_front_matter_shifts_page_numbers(tmp_path: Path) -> None:
     prs = _build(tmp_path, config)
     slides = list(prs.slides)
 
-    # TOC numbers follow the shifted deck: dividers on pages 6 and 10.
-    toc = slides[4].shapes[0].text_frame
+    # TOC numbers follow the shifted deck: dividers on pages 7 and 11.
+    toc = slides[5].shapes[0].text_frame
     numbers = {
         p.runs[0].text: p.runs[-1].text.split("\t")[1]
         for p in toc.paragraphs
         if len(p.runs) > 1 and "\t" in p.runs[-1].text
     }
-    assert numbers["Plats principaux"] == "6"
-    assert numbers["Poulet rôti"] == "8"
-    assert numbers["Boeuf"] == "9"
-    assert numbers["Desserts"] == "10"
-    assert numbers["Mousse"] == "12"
-    assert numbers["Tarte"] == "13"
+    assert numbers["Plats principaux"] == "7"
+    assert numbers["Poulet rôti"] == "9"
+    assert numbers["Boeuf"] == "10"
+    assert numbers["Desserts"] == "11"
+    assert numbers["Mousse"] == "13"
+    assert numbers["Tarte"] == "14"
 
     # Every non-blank slide's footer matches its deck position.
     for page, slide in enumerate(slides, start=1):
@@ -139,8 +147,10 @@ def test_front_matter_missing_file_is_skipped(tmp_path: Path) -> None:
     )
     prs = _build(tmp_path, config)
     slides = list(prs.slides)
-    # The missing doc is skipped without failing the build: PAGE TITRE (1),
-    # blank (2) + the standard content deck (9) = 11 slides.
-    assert len(slides) == 11
-    assert slides[0].shapes[0].text_frame.text.strip() == "PAGE TITRE"
-    assert not slides[1].shapes
+    # The missing doc is skipped without failing the build: opening blank
+    # (1) + PAGE TITRE (2) + blank (3) + the standard content deck (9)
+    # = 12 slides.
+    assert len(slides) == 12
+    assert not slides[0].shapes
+    assert slides[1].shapes[0].text_frame.text.strip() == "PAGE TITRE"
+    assert not slides[2].shapes

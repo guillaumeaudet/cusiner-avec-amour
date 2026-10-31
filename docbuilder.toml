@@ -6,8 +6,10 @@ root = "data/Recettes"
 # INDEX .docx drives sections + recipe order; recipes not listed are skipped.
 index = "data/Recettes/Extra/INDEX RECETTES 1.docx"
 # Front-matter pages, in book order; each followed by a blank verso.
+# NOTE: the cover (page titre) is NOT rendered: it is produced manually
+# outside the tool. The build always opens on a blank page 1 so the first
+# content page lands on a right-hand page of the bound book.
 front_matter = [
-  "data/Recettes/Extra/PageTitre.docx",
   "data/Recettes/Extra/À la douce mémoire de Florence et Marguerite….docx",
   "data/Recettes/Extra/PRÉFACE.docx",
 ]

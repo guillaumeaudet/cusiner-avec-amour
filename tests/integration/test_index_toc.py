@@ -92,7 +92,7 @@ def test_toc_keeps_source_style_and_numbers(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    toc_slide = prs.slides[0]
+    toc_slide = prs.slides[1]  # slide 0 is the book-opening blank
 
     # Title and heading styles survive (32pt / 16pt lines).
     specs = _toc_run_specs(toc_slide)
@@ -122,7 +122,7 @@ def test_toc_keeps_source_style_and_numbers(tmp_path: Path) -> None:
     assert entry_runs == [
         (entry_indent + _ENTRY_BULLET, "Georgia", 12.0, "38761D"),
         ("POULET RÔTI", "Georgia", 12.0, "000000"),
-        ("\t4", "Georgia", 12.0, "000000"),
+        ("\t5", "Georgia", 12.0, "000000"),
     ]
 
     # Unmatched entries render but get no page number.
@@ -139,7 +139,7 @@ def test_toc_keeps_source_style_and_numbers(tmp_path: Path) -> None:
     assert hyperlink_ops == []
 
     # The number points at the slide whose footer shows that same number.
-    assert prs.slides[3].shapes[-1].text_frame.text.strip() == "4"
+    assert prs.slides[4].shapes[-1].text_frame.text.strip() == "5"
 
 
 def test_toc_numbers_match_footer_pages(tmp_path: Path) -> None:
@@ -158,18 +158,18 @@ def test_toc_numbers_match_footer_pages(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    # TOC + PLATS divider + blank + Poulet + DOUCEURS divider + blank
-    # + Mousse = 7 slides.
-    assert len(prs.slides) == 7
+    # Opening blank + TOC + PLATS divider + blank + Poulet + DOUCEURS
+    # divider + blank + Mousse = 8 slides.
+    assert len(prs.slides) == 8
     numbers = [
         (
             "".join(r.text for r in p.runs[:-1]).strip(),
             int(p.runs[-1].text.split("\t")[1]),
         )
-        for p in prs.slides[0].shapes[0].text_frame.paragraphs
+        for p in prs.slides[1].shapes[0].text_frame.paragraphs
         if len(p.runs) >= 2 and "\t" in p.runs[-1].text
     ]
-    assert numbers == [(f"{_ENTRY_BULLET}POULET RÔTI", 4), (f"{_ENTRY_BULLET}MOUSSE", 7)]
+    assert numbers == [(f"{_ENTRY_BULLET}POULET RÔTI", 5), (f"{_ENTRY_BULLET}MOUSSE", 8)]
     for _, page in numbers:
         footer = prs.slides[page - 1].shapes[-1].text_frame.text.strip()
         assert footer == str(page)
