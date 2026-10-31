@@ -30,9 +30,7 @@ def render_pptx(
     slide_layout = presentation.slide_layouts[6]
     slide = presentation.slides.add_slide(slide_layout)
 
-    title_box = slide.shapes.add_textbox(
-        Inches(cx), Inches(cy), Inches(cw), Inches(0.6)
-    )
+    title_box = slide.shapes.add_textbox(Inches(cx), Inches(cy), Inches(cw), Inches(0.6))
     title_tf = title_box.text_frame
     title_tf.word_wrap = True
     pptx_add_blocks(title_tf, [b for b in recipe.blocks if b.role == "title" and b.text.strip()])

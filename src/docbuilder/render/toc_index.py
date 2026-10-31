@@ -116,9 +116,7 @@ def render_index_toc_pages(
 
     for page_lines in pages:
         slide = prs.slides.add_slide(prs.slide_layouts[6])
-        box = slide.shapes.add_textbox(
-            Inches(left), Inches(top), Inches(width), Inches(height)
-        )
+        box = slide.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(height))
         tf = box.text_frame
         tf.word_wrap = False
         for idx, line in enumerate(page_lines):
@@ -143,9 +141,7 @@ def _normalize_entry_runs(
     """
     raw = "".join(spec.text for spec in runs)
     match = _ENTRY_NUMBER_RE.match(raw)
-    number_start, number_end = (
-        (match.start(2), match.end(2)) if match is not None else (0, 0)
-    )
+    number_start, number_end = (match.start(2), match.end(2)) if match is not None else (0, 0)
     # Leading whitespace plus the number are removed (they may span several
     # runs); the uniform indent is inserted before the first kept character.
     spans = [(0, len(raw) - len(raw.lstrip(" ")))]
@@ -168,10 +164,10 @@ def _normalize_entry_runs(
             overlap_lo = max(fragment_start, lo)
             overlap_hi = min(end, hi)
             if overlap_lo < overlap_hi:
-                kept += spec.text[fragment_start - start: overlap_lo - start]
+                kept += spec.text[fragment_start - start : overlap_lo - start]
                 fragment_start = overlap_hi
         if fragment_start < end:
-            kept += spec.text[fragment_start - start:]
+            kept += spec.text[fragment_start - start :]
         if kept and not indent_placed:
             out.append(replace(spec, text=" " * _ENTRY_INDENT_SPACES + kept))
             indent_placed = True
@@ -202,7 +198,7 @@ def _uniform_section_indent(
         pos = end
         if end <= leading:
             continue  # entirely whitespace: drop
-        text = spec.text[max(0, leading - start):]
+        text = spec.text[max(0, leading - start) :]
         if text and not indent_placed:
             text = " " * _SECTION_INDENT_SPACES + text
             indent_placed = True
@@ -227,9 +223,7 @@ def _bulletize_entry_runs(
     color = next((spec.color for spec in runs if spec.color is not None), None)
     head = runs[0].text
     split = len(head) - len(head.lstrip(" "))
-    bullet = replace(
-        runs[0], text=" " * split + _ENTRY_BULLET, color=color
-    )
+    bullet = replace(runs[0], text=" " * split + _ENTRY_BULLET, color=color)
 
     out: list[IndexRun] = []
     for spec in runs:
@@ -269,9 +263,7 @@ def _pour_runs(paragraph: Any, line: IndexFlowLine) -> None:
             font.color.rgb = RGBColor.from_string(spec.color)  # type: ignore[no-untyped-call]
 
 
-def _append_number(
-    paragraph: Any, line: IndexFlowLine, number: int, tab_pos_emu: int
-) -> None:
+def _append_number(paragraph: Any, line: IndexFlowLine, number: int, tab_pos_emu: int) -> None:
     """Right-tab plus the deck page number, set in the entry's font/weight
     but black, matching the recoloured item text."""
     from pptx.dml.color import RGBColor
@@ -282,9 +274,7 @@ def _append_number(
     run.text = f"\t{number}"
     font = run.font
     font.size = Pt(line_height_pt(line) / _LEADING)
-    styled = next(
-        (spec for spec in reversed(line.runs) if spec.text.strip()), None
-    )
+    styled = next((spec for spec in reversed(line.runs) if spec.text.strip()), None)
     if styled is not None:
         if styled.font is not None:
             font.name = styled.font

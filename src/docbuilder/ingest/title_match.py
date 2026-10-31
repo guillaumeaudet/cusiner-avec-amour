@@ -11,8 +11,7 @@ import unicodedata
 
 # French connector words with no matching value (from either side).
 _STOPWORDS = frozenset(
-    {"a", "au", "aux", "de", "des", "d", "du", "en", "et", "la", "le", "les",
-     "l", "ou", "se"}
+    {"a", "au", "aux", "de", "des", "d", "du", "en", "et", "la", "le", "les", "l", "ou", "se"}
 )
 
 # A pair whose score is below this threshold is not considered a match.

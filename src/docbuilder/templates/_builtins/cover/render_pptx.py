@@ -28,9 +28,7 @@ def render_pptx(
 
     slide_layout = presentation.slide_layouts[6]
     slide = presentation.slides.add_slide(slide_layout)
-    box = slide.shapes.add_textbox(
-        Inches(cx), Inches(cy + ch * 0.4), Inches(cw), Inches(ch * 0.2)
-    )
+    box = slide.shapes.add_textbox(Inches(cx), Inches(cy + ch * 0.4), Inches(cw), Inches(ch * 0.2))
     tf = box.text_frame
     tf.text = section_name
     p = tf.paragraphs[0]

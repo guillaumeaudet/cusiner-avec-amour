@@ -25,9 +25,7 @@ def render_html(
     image_base = page_relative_dir(out_dir, ctx.paths.images)
 
     parts: list[str] = [html_title(recipe)]
-    first_image_index = next(
-        (i for i, b in enumerate(recipe.blocks) if b.kind == "image"), None
-    )
+    first_image_index = next((i for i, b in enumerate(recipe.blocks) if b.kind == "image"), None)
     if first_image_index is not None:
         first_image = recipe.blocks[first_image_index].image
         if first_image:
@@ -38,11 +36,11 @@ def render_html(
             )
 
     body_blocks = [
-        b
-        for i, b in enumerate(recipe.blocks)
-        if i != first_image_index and b.role != "title"
+        b for i, b in enumerate(recipe.blocks) if i != first_image_index and b.role != "title"
     ]
-    parts.append(f'<div class="recipe-body">{html_blocks(body_blocks, image_base=image_base)}</div>')
+    parts.append(
+        f'<div class="recipe-body">{html_blocks(body_blocks, image_base=image_base)}</div>'
+    )
 
     page_html = template.render(
         title=recipe.title,

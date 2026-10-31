@@ -23,8 +23,7 @@ _PROVENANCE_PREFIX = "recette"
 
 def _is_provenance(text: str) -> bool:
     return is_source_attribution(text) or (
-        fold_accent(text.strip()).startswith(_PROVENANCE_PREFIX)
-        and len(text.strip()) < 40
+        fold_accent(text.strip()).startswith(_PROVENANCE_PREFIX) and len(text.strip()) < 40
     )
 
 
@@ -57,13 +56,10 @@ def header_groups(blocks: list[Block]) -> tuple[list[Block], ...]:
             phase = "provenance" if text.strip() and _is_provenance(text) else "note"
 
         if phase == "provenance":
-            continuation = (
-                text.strip()
-                and (
-                    (_is_provenance(text) if block.kind == "text" else False)
-                    or (block.kind == "text" and block.role == "title")
-                    or (text == text.upper() and len(text) <= 40)
-                )
+            continuation = text.strip() and (
+                (_is_provenance(text) if block.kind == "text" else False)
+                or (block.kind == "text" and block.role == "title")
+                or (text == text.upper() and len(text) <= 40)
             )
             if continuation:
                 provenance.append(block)

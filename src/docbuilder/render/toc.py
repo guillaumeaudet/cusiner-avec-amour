@@ -48,9 +48,7 @@ def _toc_line_height_pt(level: int) -> float:
     return _TOC_RECIPE_PT * _TOC_LEADING + _TOC_RECIPE_GAP_PT
 
 
-def plan_toc_pages(
-    lines: list[TocLine], slide_height_in: float
-) -> list[list[TocLine]]:
+def plan_toc_pages(lines: list[TocLine], slide_height_in: float) -> list[list[TocLine]]:
     """Pack flat TOC ``lines`` (level 0 = section, 1 = recipe) onto pages.
 
     A section block (the section line plus all of its recipe lines) is kept
@@ -82,11 +80,7 @@ def plan_toc_pages(
             while j < len(lines) and lines[j][0] == 1:
                 block += _toc_line_height_pt(1)
                 j += 1
-            if (
-                current
-                and used + block > usable_pt
-                and title_pt + block <= usable_pt
-            ):
+            if current and used + block > usable_pt and title_pt + block <= usable_pt:
                 flush()
         height = _toc_line_height_pt(level)
         if current and used + height > usable_pt:
