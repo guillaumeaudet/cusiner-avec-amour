@@ -170,9 +170,10 @@ def test_toc_paginates_and_keeps_source_flow(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    # 2 TOC pages + 2 × (divider + blank verso + 40 recipes) = 87 slides
-    # (book-opening blank included).
-    assert len(prs.slides) == 87
+    # 2 TOC pages + a padding blank (keeping the FIRST divider on a
+    # right-hand page) + 2 × (divider + blank verso + 40 recipes) = 88
+    # slides (book-opening blank included).
+    assert len(prs.slides) == 88
 
     # TOC pages lead the deck (after the opening blank); collect every
     # numbered entry line.
@@ -196,21 +197,24 @@ def test_toc_paginates_and_keeps_source_flow(tmp_path: Path) -> None:
     assert toc_slide_count == 2
     assert len(numbers) == 80  # 40 BOEUF + 40 MOUSSE, each exactly once
 
-    # Page numbers resolve to real slides (blank page 1, PLATS divider =
-    # page 4, its blank verso is unnumbered page 5, BOEUF K00..39 = pages
-    # 6..45, DESSERTS divider = page 46, MOUSSE K00..39 = pages 48..87).
+    # Page numbers resolve to real slides (blank page 1, TOC pages 2-3,
+    # padded blank page 4, PLATS divider = page 5, its blank verso is
+    # unnumbered page 6, BOEUF K00..39 = pages 7..46, DESSERTS divider =
+    # page 47 — 46 slides so far, so no pad is needed and the divider
+    # stays on a right page — its blank verso is unnumbered page 48,
+    # MOUSSE K00..39 = pages 49..88).
     # Row labels are the bare names behind a "• " bullet — source numbering
     # is dropped.
     bullet = _ENTRY_BULLET
-    assert numbers[bullet + "BOEUF K00"] == 6
-    assert numbers[bullet + "BOEUF K39"] == 45
-    assert numbers[bullet + "MOUSSE K00"] == 48
-    assert numbers[bullet + "MOUSSE K39"] == 87
+    assert numbers[bullet + "BOEUF K00"] == 7
+    assert numbers[bullet + "BOEUF K39"] == 46
+    assert numbers[bullet + "MOUSSE K00"] == 49
+    assert numbers[bullet + "MOUSSE K39"] == 88
 
     # Content follows the TOC pages in index order; each divider is followed
     # by its blank verso.
     firsts = _first_text_per_slide(prs)
-    assert firsts[3:6] == [
+    assert firsts[4:7] == [
         "PLATS",
         "",  # blank verso
         "BOEUF K00",

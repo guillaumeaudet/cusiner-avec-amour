@@ -6,7 +6,7 @@ from pptx import Presentation
 from typer.testing import CliRunner
 
 from docbuilder.cli import app
-from tests.integration import make_config_file, make_corpus
+from tests.integration import _write_docx, make_config_file, make_corpus
 
 
 def test_toc_integrity(tmp_path: Path) -> None:
@@ -107,6 +107,28 @@ def test_every_slide_has_page_number_footer(tmp_path: Path) -> None:
         assert footer.top > 9.5 * 914400
         run = footer.text_frame.paragraphs[0].runs[0]
         assert run.font.size.pt == 10
+
+
+def test_section_dividers_open_on_right_pages(tmp_path: Path) -> None:
+    """Sections open on a right-hand (odd) page, padded with a blank if needed.
+
+    The default corpus has two recipes per section, so its second divider
+    already lands on a right page without padding. A third recipe in the
+    first section ends on a right page too, forcing a padding blank in
+    front of the second divider.
+    """
+    recettes = make_corpus(tmp_path)
+    plats = recettes / "Plats principaux"
+    _write_docx(plats / "e.docx", "Rôti de porc", ["Sel"], ["Cuire"])
+    config = make_config_file(tmp_path)
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
+    for page, slide in enumerate(prs.slides, start=1):
+        shapes = [s for s in slide.shapes if s.has_text_frame]
+        if shapes and shapes[0].text_frame.text.strip() in ("Plats principaux", "Desserts"):
+            assert page % 2 == 1, f"Divider on page {page} would be a left-hand page"
 
 
 def test_blank_page_follows_every_section_divider(tmp_path: Path) -> None:

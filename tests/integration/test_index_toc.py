@@ -158,9 +158,10 @@ def test_toc_numbers_match_footer_pages(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    # Opening blank + TOC + PLATS divider + blank + Poulet + DOUCEURS
-    # divider + blank + Mousse = 8 slides.
-    assert len(prs.slides) == 8
+    # Opening blank + TOC + PLATS divider + blank + Poulet + padding blank
+    # (Poulet ended on a right page, so DOUCEURS would start on a left
+    # one) + DOUCEURS divider + blank + Mousse = 9 slides.
+    assert len(prs.slides) == 9
     numbers = [
         (
             "".join(r.text for r in p.runs[:-1]).strip(),
@@ -169,7 +170,7 @@ def test_toc_numbers_match_footer_pages(tmp_path: Path) -> None:
         for p in prs.slides[1].shapes[0].text_frame.paragraphs
         if len(p.runs) >= 2 and "\t" in p.runs[-1].text
     ]
-    assert numbers == [(f"{_ENTRY_BULLET}POULET RÔTI", 5), (f"{_ENTRY_BULLET}MOUSSE", 8)]
+    assert numbers == [(f"{_ENTRY_BULLET}POULET RÔTI", 5), (f"{_ENTRY_BULLET}MOUSSE", 9)]
     for _, page in numbers:
         footer = prs.slides[page - 1].shapes[-1].text_frame.text.strip()
         assert footer == str(page)
