@@ -4,6 +4,7 @@ from pathlib import Path
 
 from pptx import Presentation
 from pptx.dml.color import RGBColor
+from pptx.oxml.ns import qn
 from typer.testing import CliRunner
 
 from docbuilder.cli import app
@@ -74,6 +75,33 @@ def test_build_pptx(tmp_path: Path) -> None:
     assert linked >= 4
 
 
+def test_build_pptx_toc_wraps_clear_of_the_number(tmp_path: Path) -> None:
+    """Generated-mode TOC frames wrap long titles inside the text area, and
+    the page-number tab stop sits inside that wrap width — a long title can
+    never run through its page number."""
+    make_corpus(tmp_path)
+    config = make_config_file(tmp_path)
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
+    shape = prs.slides[1].shapes[0]
+    assert shape.text_frame.word_wrap is True
+
+    # Tab stops are measured from the text area (box minus default 0.1"
+    # insets): each one must land inside the wrap width.
+    text_area_w = shape.width - 2 * 91440
+    found = 0
+    for paragraph in shape.text_frame.paragraphs:
+        pPr = paragraph._p.find(qn("a:pPr"))
+        if pPr is None:
+            continue
+        for tab in pPr.findall(qn("a:tabLst") + "/" + qn("a:tab")):
+            found += 1
+            assert 0 < int(tab.get("pos")) <= text_area_w
+    assert found > 0  # the TOC numbers every line
+
+
 def test_build_pptx_source_title_formatting_wins(tmp_path: Path) -> None:
     """Source run formatting wins; config [styles.title] never touches recipe titles."""
     recettes = make_corpus(tmp_path)
@@ -108,7 +136,7 @@ def test_build_pptx_config_bold_does_not_apply(tmp_path: Path) -> None:
     config = _make_config_with_styles(
         tmp_path,
         "image-top",
-        '[template_overrides.image-top.title]\nbold = true',
+        "[template_overrides.image-top.title]\nbold = true",
     )
     result = CliRunner().invoke(app, ["build", "--config", str(config)])
     assert result.exit_code == 0, result.output
@@ -140,7 +168,7 @@ def test_build_pptx_uses_template_margins(tmp_path: Path) -> None:
         "def render_pptx(recipe: Recipe, ctx: BuildContext, presentation, margins: Margins | None = None) -> None:\n"
         "    slide = presentation.slides.add_slide(presentation.slide_layouts[6])\n"
         "    box = slide.shapes.add_textbox(Inches(margins.left), Inches(margins.top), Inches(5), Inches(1))\n"
-        '    box.text_frame.text = recipe.title\n',
+        "    box.text_frame.text = recipe.title\n",
         encoding="utf-8",
     )
     (custom_dir / "render_html.py").write_text(
@@ -157,10 +185,10 @@ def test_build_pptx_uses_template_margins(tmp_path: Path) -> None:
     config.write_text(
         f"""
 [source]
-root = "{tmp_path / 'Recettes'}"
+root = "{tmp_path / "Recettes"}"
 
 [output]
-dir = "{tmp_path / '.build/book'}"
+dir = "{tmp_path / ".build/book"}"
 
 [templates]
 default = "offset"

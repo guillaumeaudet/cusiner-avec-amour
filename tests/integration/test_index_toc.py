@@ -16,7 +16,12 @@ from pptx.oxml.ns import qn
 from typer.testing import CliRunner
 
 from docbuilder.cli import app
-from docbuilder.render.toc_index import _ENTRY_BULLET, _ENTRY_INDENT_SPACES
+from docbuilder.render.toc_index import (
+    _ENTRY_BULLET,
+    _ENTRY_HANG_IN,
+    _ENTRY_MARL_IN,
+    _NUMBER_CLEAR_IN,
+)
 from tests.integration import _write_docx, write_index_docx
 
 
@@ -103,8 +108,8 @@ def test_toc_keeps_source_style_and_numbers(tmp_path: Path) -> None:
 
     # The source's entry colour becomes the bullet colour; the item text and
     # its appended page number are set black. The "1." row numbering and the
-    # hand-typed indent are gone; the bullet keeps Georgia 12pt bold.
-    entry_indent = " " * _ENTRY_INDENT_SPACES
+    # hand-typed indent are gone; the bullet keeps Georgia 12pt bold and
+    # ends with the tab that snaps the text to the entry margin.
     entry_para = next(
         p
         for p in toc_slide.shapes[0].text_frame.paragraphs
@@ -120,9 +125,25 @@ def test_toc_keeps_source_style_and_numbers(tmp_path: Path) -> None:
         for r in entry_para.runs
     ]
     assert entry_runs == [
-        (entry_indent + _ENTRY_BULLET, "Georgia", 12.0, "38761D"),
+        (_ENTRY_BULLET + "\t", "Georgia", 12.0, "38761D"),
         ("POULET RÔTI", "Georgia", 12.0, "000000"),
         ("\t5", "Georgia", 12.0, "000000"),
+    ]
+
+    # Real hanging indent: wrapped lines align at the entry text margin, the
+    # bullet hangs left of it, and a left tab snaps the text to the margin;
+    # marR reserves the number column's clear zone on the right.
+    pPr = entry_para._p.find(qn("a:pPr"))
+    assert pPr.get("marL") == str(int(_ENTRY_MARL_IN * 914400))
+    assert pPr.get("indent") == str(-int(_ENTRY_HANG_IN * 914400))
+    assert pPr.get("marR") == str(int(_NUMBER_CLEAR_IN * 914400))
+    tabs = pPr.find(qn("a:tabLst"))
+    # The right tab sits just inside the text area (box minus the default
+    # 0.1" insets, minus the 0.05" tab inset).
+    tab_r = toc_slide.shapes[0].width - int(0.25 * 914400)
+    assert [(int(t.get("pos")), t.get("algn")) for t in tabs.findall(qn("a:tab"))] == [
+        (int(_ENTRY_MARL_IN * 914400), "l"),
+        (tab_r, "r"),
     ]
 
     # Unmatched entries render but get no page number.
@@ -170,7 +191,50 @@ def test_toc_numbers_match_footer_pages(tmp_path: Path) -> None:
         for p in prs.slides[1].shapes[0].text_frame.paragraphs
         if len(p.runs) >= 2 and "\t" in p.runs[-1].text
     ]
-    assert numbers == [(f"{_ENTRY_BULLET}POULET RÔTI", 5), (f"{_ENTRY_BULLET}MOUSSE", 9)]
+    assert numbers == [
+        (f"{_ENTRY_BULLET}\tPOULET RÔTI", 5),
+        (f"{_ENTRY_BULLET}\tMOUSSE", 9),
+    ]
     for _, page in numbers:
         footer = prs.slides[page - 1].shapes[-1].text_frame.text.strip()
         assert footer == str(page)
+
+
+def test_long_toc_entry_wraps_clear_of_the_number(tmp_path: Path) -> None:
+    """An entry long enough to reach the page-number tab must wrap inside the
+    text area, and the tab stop must sit inside that wrap width — the two
+    together keep any title from running through its page number."""
+    recettes = tmp_path / "Recettes"
+    recettes.mkdir()
+    long_title = "BAVETTES BRAISÉES À LA BIÈRE ET AUX OIGNONS À LA MIJOTEUSE"
+    _write_docx(recettes / f"{long_title}.docx", long_title, ["Sel"], ["Cuire"])
+    index = tmp_path / "INDEX RECETTES.docx"
+    write_index_docx(index, [(None, [long_title])])
+    config = _index_config(tmp_path, index)
+
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
+    shape = prs.slides[1].shapes[0]
+    assert shape.text_frame.word_wrap is True
+
+    # Tab stops are measured from the text area (box minus default 0.1"
+    # insets): each one must land inside the wrap width. The one matched
+    # entry carries two: its left snap tab and the number's right tab.
+    text_area_w = shape.width - 2 * 91440
+    found = 0
+    for paragraph in shape.text_frame.paragraphs:
+        pPr = paragraph._p.find(qn("a:pPr"))
+        if pPr is None:
+            continue
+        for tab in pPr.findall(qn("a:tabLst") + "/" + qn("a:tab")):
+            found += 1
+            assert 0 < int(tab.get("pos")) <= text_area_w
+    assert found == 2
+
+    # The entry still gets its page number, on the wrapped line.
+    entry = next(
+        p for p in shape.text_frame.paragraphs if any(long_title[:8] in r.text for r in p.runs)
+    )
+    assert "\t" in entry.runs[-1].text

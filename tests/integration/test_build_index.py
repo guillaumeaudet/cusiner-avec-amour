@@ -6,7 +6,7 @@ from pptx import Presentation
 from typer.testing import CliRunner
 
 from docbuilder.cli import app
-from docbuilder.render.toc_index import _ENTRY_BULLET, _ENTRY_INDENT_SPACES
+from docbuilder.render.toc_index import _ENTRY_BULLET
 from tests.integration import _write_docx, make_config_file, make_corpus, write_index_docx
 
 
@@ -87,13 +87,13 @@ def test_build_with_index_drives_order_and_sections(tmp_path: Path) -> None:
         "Boeuf",
         "Poulet rôti",
     ]
-    # Entry rows are levelled to _ENTRY_INDENT_SPACES deeper than the section
-    # level, drop the source's "N." numbering, and carry a bullet prefix;
-    # sections stay unnumbered, like the source document; blanks count but
-    # stay unnumbered. ("•" is bullet text: source colour becomes the
-    # bullet's colour and the item text goes black — coloured verified in
-    # test_index_toc.py.)
-    entry_indent = " " * _ENTRY_INDENT_SPACES
+    # Entry rows drop the source's "N." numbering and hand-typed indent for
+    # the paragraph's real hanging indent; a bullet prefix (source colour
+    # becomes the bullet colour) and a tab snapping the text to the entry
+    # margin remain; sections stay unnumbered, like the source document;
+    # blanks count but stay unnumbered. ("•" is bullet text: source colour
+    # becomes the bullet's colour and the item text goes black — coloured
+    # verified in test_index_toc.py.)
     bullet = _ENTRY_BULLET
     toc_lines = [
         ("".join(r.text for r in p.runs[:-1]), p.runs[-1].text)
@@ -101,10 +101,10 @@ def test_build_with_index_drives_order_and_sections(tmp_path: Path) -> None:
         if p.runs and "\t" in p.runs[-1].text
     ]
     assert toc_lines == [
-        (entry_indent + bullet + "MOUSSE", "\t5"),
-        (entry_indent + bullet + "TARTE", "\t6"),
-        (entry_indent + bullet + "BOEUF", "\t9"),
-        (entry_indent + bullet + "POULET RÔTI", "\t10"),
+        (bullet + "\tMOUSSE", "\t5"),
+        (bullet + "\tTARTE", "\t6"),
+        (bullet + "\tBOEUF", "\t9"),
+        (bullet + "\tPOULET RÔTI", "\t10"),
     ]
 
 
@@ -203,13 +203,13 @@ def test_toc_paginates_and_keeps_source_flow(tmp_path: Path) -> None:
     # page 47 — 46 slides so far, so no pad is needed and the divider
     # stays on a right page — its blank verso is unnumbered page 48,
     # MOUSSE K00..39 = pages 49..88).
-    # Row labels are the bare names behind a "• " bullet — source numbering
-    # is dropped.
+    # Row labels are the bare names behind the "•" bullet + snap tab —
+    # source numbering is dropped.
     bullet = _ENTRY_BULLET
-    assert numbers[bullet + "BOEUF K00"] == 7
-    assert numbers[bullet + "BOEUF K39"] == 46
-    assert numbers[bullet + "MOUSSE K00"] == 49
-    assert numbers[bullet + "MOUSSE K39"] == 88
+    assert numbers[bullet + "\tBOEUF K00"] == 7
+    assert numbers[bullet + "\tBOEUF K39"] == 46
+    assert numbers[bullet + "\tMOUSSE K00"] == 49
+    assert numbers[bullet + "\tMOUSSE K39"] == 88
 
     # Content follows the TOC pages in index order; each divider is followed
     # by its blank verso.

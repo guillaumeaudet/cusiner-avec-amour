@@ -14,8 +14,12 @@ from docbuilder.ingest.index_walker import read_index_flow
 from docbuilder.ir.models import Recipe
 from docbuilder.render.front_matter import _usable_paths, render_front_matter_doc
 from docbuilder.render.toc import (
+    _TOC_BOX_LEFT_IN,
+    _TOC_BOX_TOP_IN,
+    _TOC_BOX_WIDTH_IN,
     _TOC_RECIPE_PT,
     _TOC_SECTION_PT,
+    _TOC_TAB_POS_IN,
     _TOC_TITLE_PT,
     add_page_numbers,
     build_toc_tree,
@@ -26,6 +30,7 @@ from docbuilder.render.toc_index import (
     plan_index_pages,
     read_source_margins,
     render_index_toc_pages,
+    toc_wrap_width_in,
 )
 from docbuilder.templates.loader import Template
 
@@ -50,12 +55,15 @@ def _add_toc_pages(
     for page_idx, page_lines in enumerate(pages):
         slide = prs.slides.add_slide(prs.slide_layouts[6])
         box = slide.shapes.add_textbox(
-            Inches(0.5),
-            Inches(0.5),
-            Inches(5),
+            Inches(_TOC_BOX_LEFT_IN),
+            Inches(_TOC_BOX_TOP_IN),
+            Inches(_TOC_BOX_WIDTH_IN),
             Inches(page_height_in - 1.0),
         )
         tf = box.text_frame
+        # Long entries wrap inside the box instead of running through the
+        # page number at the right tab stop.
+        tf.word_wrap = True
         title = "Table des matières" if page_idx == 0 else "Table des matières (suite)"
         tf.text = title
         title_run = tf.paragraphs[0].runs[0]
@@ -171,7 +179,7 @@ def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
     if not index_mode:
         # Page numbers in the TOC need the final slide order, so this runs
         # last. Index mode precomputed its numbers instead (no links).
-        finish_toc_slide(prs, toc_lines, tab_pos_emu=Inches(4.95))
+        finish_toc_slide(prs, toc_lines, tab_pos_emu=Inches(_TOC_TAB_POS_IN))
     add_page_numbers(prs, skip_slide_ids=blank_slide_ids)
     prs.save(str(ctx.paths.staging / "book.pptx"))
 
@@ -219,7 +227,7 @@ def _add_generated_toc_pages(
             recipe = recipe_by_id[recipe_id]
             # A recipe with an empty source title still needs a TOC line.
             lines.append((1, recipe.title.strip() or recipe.recipe_id))
-    pages = plan_toc_pages(lines, page_h_in)
+    pages = plan_toc_pages(lines, page_h_in, ctx.config.output.page_width_in)
 
     # TOC pages first: one slide per planned page.
     return _add_toc_pages(prs, pages, page_h_in)
@@ -272,7 +280,8 @@ def _add_index_toc_pages(
     # front-matter file.
     n_front = 1 + 2 * len(_usable_paths(ctx.config.source.front_matter))
     usable_pt = (page_h_in - top - bottom) * 72
-    pages = plan_index_pages(lines, usable_pt)
+    box_w_in = ctx.config.output.page_width_in - left - right
+    pages = plan_index_pages(lines, usable_pt, wrap_width_in=toc_wrap_width_in(box_w_in))
 
     # Recipe slide numbers: front pages + TOC pages, then per section the
     # parity pad (mirroring the padding rule in write_pptx_book — a divider
@@ -293,6 +302,6 @@ def _add_index_toc_pages(
     render_index_toc_pages(
         prs,
         pages,
-        (left, top, ctx.config.output.page_width_in - left - right, page_h_in - top - bottom),
+        (left, top, box_w_in, page_h_in - top - bottom),
         numbers,
     )

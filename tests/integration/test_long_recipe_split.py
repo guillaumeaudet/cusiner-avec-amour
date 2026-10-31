@@ -185,7 +185,17 @@ default = "simple"
                 joined = "".join(runs)
                 for label in ("CIPAILLE", "MOUSSE"):
                     if label in joined:
-                        number = next((t.rsplit("\t", 1)[1] for t in runs if "\t" in t), None)
+                        # The page number is the digits after the tab of the
+                        # number run (the bullet run's tab snaps to the text
+                        # margin and carries no number).
+                        number = next(
+                            (
+                                t.rsplit("\t", 1)[1]
+                                for t in reversed(runs)
+                                if "\t" in t and t.rsplit("\t", 1)[1].isdigit()
+                            ),
+                            None,
+                        )
                         if number is not None:
                             index_runs[label] = int(number)
 

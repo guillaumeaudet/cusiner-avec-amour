@@ -1,5 +1,6 @@
 """TOC construction, page-number chrome, and PPTX internal link wiring."""
 
+import math
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -34,6 +35,28 @@ _TOC_LEADING = 1.2
 # footer (which starts at slide_height - 0.6").
 _TOC_TOP_IN = 0.5
 _TOC_BOTTOM_IN = 0.7
+# Generated-TOC textbox geometry (the box is built in render/pptx.py
+# `_add_toc_pages` — the planner must agree). The textbox keeps PowerPoint's
+# default 0.1" internal insets: wrapping happens at the text area (box minus
+# one inset per side) and a:tab positions are measured from its left edge.
+_TOC_BOX_LEFT_IN = 0.5
+_TOC_BOX_TOP_IN = 0.5
+_TOC_BOX_WIDTH_IN = 5.0
+_TEXT_INSET_IN = 0.1
+_TAB_INSET_IN = 0.05  # page-number tab sits just inside the text area's edge
+_TOC_TAB_POS_IN = _TOC_BOX_WIDTH_IN - 2 * _TEXT_INSET_IN - _TAB_INSET_IN
+# A p.level=1 recipe paragraph picks up otherStyle's 0.5" level-2 indent,
+# narrowing the width its text wraps at.
+_TOC_RECIPE_MARL_IN = 0.5
+# Width the appended page number can occupy (tab inset + up to 3 digits at
+# 10pt): a final line ending inside this zone wraps the number to its own
+# line instead of colliding with the text.
+_NUMBER_ZONE_IN = 0.3
+# Rendered-width calibration: average glyph ≈ 0.62em, space ≈ 0.3em — coarse
+# by design. Mixed-case titles run narrower, so estimates err wide:
+# over-reserving vertical space, never under-reserving it.
+_AVG_CHAR_EM = 0.62
+_SPACE_EM = 0.3
 
 TocLine = tuple[int, str]  # (level, text): level 0 = section, 1 = recipe
 
@@ -48,7 +71,32 @@ def _toc_line_height_pt(level: int) -> float:
     return _TOC_RECIPE_PT * _TOC_LEADING + _TOC_RECIPE_GAP_PT
 
 
-def plan_toc_pages(lines: list[TocLine], slide_height_in: float) -> list[list[TocLine]]:
+def _toc_rendered_lines(level: int, text: str, slide_width_in: float) -> int:
+    """Physical lines a TOC entry renders at the slide's width.
+
+    The textbox wraps at its text area (box minus default insets); recipe
+    lines wrap 0.5" earlier (the level-1 indent). A final line ending inside
+    the number zone pushes the appended page number onto its own line —
+    counted here so the vertical budget sees it.
+    """
+    wrap_in = slide_width_in - 2 * _TEXT_INSET_IN
+    if level == 1:
+        wrap_in -= _TOC_RECIPE_MARL_IN
+    size_pt = _TOC_SECTION_PT if level == 0 else _TOC_RECIPE_PT
+    units = text.count(" ") * _SPACE_EM + (len(text) - text.count(" ")) * _AVG_CHAR_EM
+    width_in = units * size_pt / 72.0
+    rendered = max(1, math.ceil(width_in / wrap_in - 1e-9))
+    last = width_in - (rendered - 1) * wrap_in
+    if last > wrap_in - _NUMBER_ZONE_IN:
+        rendered += 1
+    return rendered
+
+
+def plan_toc_pages(
+    lines: list[TocLine],
+    slide_height_in: float,
+    slide_width_in: float | None = None,
+) -> list[list[TocLine]]:
     """Pack flat TOC ``lines`` (level 0 = section, 1 = recipe) onto pages.
 
     A section block (the section line plus all of its recipe lines) is kept
@@ -56,13 +104,21 @@ def plan_toc_pages(lines: list[TocLine], slide_height_in: float) -> list[list[To
     page break is inserted before it. Only a block taller than a full page is
     split across pages. Every page reserves room for a title (page 0 shows
     "Table des matières", continuations show "(suite)"). An empty ``lines``
-    yields a single page carrying the title only.
+    yields a single page carrying the title only. ``slide_width_in`` makes
+    long entries' wrapping count toward the height budget; without it every
+    entry is budgeted as a single rendered line.
     """
     usable_pt = (slide_height_in - _TOC_TOP_IN - _TOC_BOTTOM_IN) * 72
     title_pt = _toc_title_height_pt()
     pages: list[list[TocLine]] = []
     current: list[TocLine] = []
     used = title_pt
+
+    def line_height(level: int, text: str) -> float:
+        height = _toc_line_height_pt(level)
+        if slide_width_in is not None:
+            height *= _toc_rendered_lines(level, text, slide_width_in)
+        return height
 
     def flush() -> None:
         nonlocal current, used
@@ -75,14 +131,14 @@ def plan_toc_pages(lines: list[TocLine], slide_height_in: float) -> list[list[To
     while idx < len(lines):
         level, text = lines[idx]
         if level == 0:
-            block = _toc_line_height_pt(0)
+            block = line_height(0, text)
             j = idx + 1
             while j < len(lines) and lines[j][0] == 1:
-                block += _toc_line_height_pt(1)
+                block += line_height(1, lines[j][1])
                 j += 1
             if current and used + block > usable_pt and title_pt + block <= usable_pt:
                 flush()
-        height = _toc_line_height_pt(level)
+        height = line_height(level, text)
         if current and used + height > usable_pt:
             flush()
         current.append((level, text))
