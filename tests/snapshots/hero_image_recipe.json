@@ -4,6 +4,15 @@
   "title": "Soupe à l'oignon",
   "section_name": "Soupes",
   "is_legacy": false,
+  "page_hint": null,
+  "source_page": {
+    "page_w_in": 8.5,
+    "page_h_in": 11.0,
+    "top_in": 1.0,
+    "bottom_in": 1.0,
+    "left_in": 1.25,
+    "right_in": 1.25
+  },
   "blocks": [
     {
       "kind": "text",

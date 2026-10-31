@@ -2,14 +2,13 @@
 
 from pathlib import Path
 
-import pytest
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.util import Pt
 
 from docbuilder.config import Config, SourceConfig, StyleToken
 from docbuilder.context import build_context
-from docbuilder.render.style import FALLBACK_TOKENS, StyleSet
+from docbuilder.render.style import StyleSet
 
 
 def _default_config() -> Config:

@@ -168,13 +168,18 @@ def html_blocks(
     image_class: str = "",
     image_base: str = "../images/",
     force_style: bool = False,
+    ordered_start: int = 0,
 ) -> str:
     """Render ``blocks`` as faithful HTML.
 
     List items are grouped into ``<ul>`` / ``<ol>`` automatically.
+    ``ordered_start`` is the number of ordered items rendered before this
+    flow (continuation pages of a split recipe): the first ``<ol>`` group
+    of the flow gets a matching ``start`` so numbered steps continue.
     """
     parts: list[str] = []
     current_list_tag: str | None = None
+    first_ol_emitted = False
 
     for block in blocks:
         if block.kind == "image":
@@ -194,7 +199,11 @@ def html_blocks(
             if current_list_tag != desired_tag:
                 if current_list_tag:
                     parts.append(f"</{current_list_tag}>")
-                parts.append(f"<{desired_tag}>")
+                if desired_tag == "ol" and ordered_start and not first_ol_emitted:
+                    parts.append(f'<ol start="{ordered_start + 1}">')
+                    first_ol_emitted = True
+                else:
+                    parts.append(f"<{desired_tag}>")
                 current_list_tag = desired_tag
             parts.append(html_block(block, image_base=image_base, force_style=force_style))
         else:
@@ -317,19 +326,24 @@ def pptx_add_block(text_frame: _TextFrame, block: Block, bullet_prefix: str | No
         paragraph.level = 0
 
 
-def pptx_add_blocks(text_frame: _TextFrame, blocks: list[Block]) -> None:
+def pptx_add_blocks(text_frame: _TextFrame, blocks: list[Block], ordered_start: int = 0) -> None:
     """Add all blocks to a text frame, preserving formatting.
 
     List items receive a bullet or number prefix because python-pptx does not
-    expose bullet-style controls in its public API.
+    expose bullet-style controls in its public API. ``ordered_start`` is the
+    number of ordered items rendered before this flow (continuation pages of
+    a split recipe), so numbered steps continue across pages.
     """
-    ordered_counter = 0
+    ordered_counter = ordered_start
     prev_ordered: bool | None = None
     for block in blocks:
         bullet_prefix: str | None = None
         if block.kind == "list":
             current_ordered = block.is_ordered_list
-            if current_ordered != prev_ordered:
+            # Reset the numbering only on a bullet↔number transition
+            # between items of this flow — not at the first list item,
+            # where ``ordered_start`` must survive page splits.
+            if prev_ordered is not None and current_ordered != prev_ordered:
                 ordered_counter = 0
                 prev_ordered = current_ordered
             ordered_counter += 1

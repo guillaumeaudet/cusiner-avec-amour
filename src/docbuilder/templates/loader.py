@@ -4,7 +4,7 @@ import importlib.util
 import inspect
 import logging
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from pydantic import BaseModel, ValidationError
 
@@ -25,11 +25,18 @@ class TemplateLoadError(Exception):
 
 
 class Template(BaseModel, frozen=True):
-    """Loaded template with manifest and render callables."""
+    """Loaded template with manifest and render callables.
+
+    ``page_counter`` is an optional ``count_pptx_pages(recipe, ctx[, margins])``
+    callable: templates that can render a recipe on multiple slides export
+    it so the book writer can precompute deck page numbers (index-mode TOC).
+    Templates without it always count as one slide.
+    """
 
     manifest: TemplateManifest
     html_render: Callable[..., object]
     pptx_render: Callable[..., object]
+    page_counter: Callable[..., Any] | None = None
     path: Path
 
 
@@ -89,10 +96,22 @@ def _load_template_dir(directory: Path) -> Template:
             kwargs["margins"] = margins
         return pptx_module.render_pptx(*args, **kwargs)
 
+    page_counter: Callable[..., object] | None = None
+    if hasattr(pptx_module, "count_pptx_pages"):
+        _count_params = inspect.signature(pptx_module.count_pptx_pages).parameters
+
+        def _page_counter(*args: object, **kwargs: object) -> object:
+            if "margins" in _count_params:
+                kwargs["margins"] = margins
+            return pptx_module.count_pptx_pages(*args, **kwargs)
+
+        page_counter = _page_counter
+
     return Template(
         manifest=manifest,
         html_render=_html_render,
         pptx_render=_pptx_render,
+        page_counter=page_counter,
         path=directory,
     )
 

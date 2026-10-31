@@ -133,9 +133,7 @@ def test_parse_attribution_and_run_on_titles(tmp_path: Path) -> None:
     pa = tmp_path / "attribution.docx"
     doc.save(str(pa))
     recipe = parse_recipe(
-        RecipeStub(
-            recipe_id="attribution", source_path=pa, section_name="", is_legacy=False
-        ),
+        RecipeStub(recipe_id="attribution", source_path=pa, section_name="", is_legacy=False),
         tmp,
     )
     assert recipe.title == "Popsicle au Jello"
@@ -246,6 +244,89 @@ def _parse(tmp_path: Path, doc: Document, name: str = "sample"):
         is_legacy=False,
     )
     return parse_recipe(stub, tmp_path / "images")
+
+
+def test_title_page_marker_parsed_and_stripped(tmp_path: Path) -> None:
+    """A trailing "(2 pages)" title marker becomes a hint, never display text."""
+    doc = Document()
+    doc.add_paragraph("Cipaille aux bleuets (2 pages)")
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("Bleuets", style="List Bullet")
+
+    recipe = _parse(tmp_path, doc, name="marker")
+    assert recipe.title == "Cipaille aux bleuets"
+    assert recipe.page_hint == 2
+    title_block = recipe.blocks[0]
+    assert title_block.role == "title"
+    assert "(2 pages)" not in title_block.text
+    assert all("(2 pages)" not in run.text for run in title_block.runs)
+
+
+def test_title_page_marker_french_nbsp_and_plural(tmp_path: Path) -> None:
+    """3 pages / NBSP variants parse the same way."""
+    doc = Document()
+    doc.add_paragraph("Soupe aux pois\u00a0(3 pages)")
+    recipe = _parse(tmp_path, doc, name="nbps")
+    assert recipe.title == "Soupe aux pois"
+    assert recipe.page_hint == 3
+
+
+def test_title_without_marker_has_no_page_hint(tmp_path: Path) -> None:
+    doc = Document()
+    doc.add_paragraph("Popsicle au Jello")
+    doc.add_paragraph("(le meilleur) souvenir")
+
+    recipe = _parse(tmp_path, doc, name="plain")
+    assert recipe.title == "Popsicle au Jello"
+    assert recipe.page_hint is None
+
+
+def test_marker_only_title_keeps_display_text(tmp_path: Path) -> None:
+    """ "(2 pages)" with nothing before it keeps its text and drops the hint."""
+    doc = Document()
+    doc.add_paragraph("(2 pages)")
+
+    recipe = _parse(tmp_path, doc, name="only_marker")
+    assert recipe.title == "(2 pages)"
+    assert recipe.page_hint is None
+
+
+def test_page_hint_from_filename(tmp_path: Path) -> None:
+    """The corpus carries the marker in the file name, not in the title text."""
+    doc = Document()
+    doc.add_paragraph("Pain blanc maison")
+    doc.add_paragraph("RECETTE DE RÉJEANNE")
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("Farine", style="List Bullet")
+
+    recipe = _parse(tmp_path, doc, name="Pain blanc maison (2 pages)")
+    assert recipe.title == "Pain blanc maison"
+    assert recipe.page_hint == 2
+    assert all("(2 pages)" not in b.text for b in recipe.blocks)
+
+
+def test_filename_without_marker_has_no_page_hint(tmp_path: Path) -> None:
+    doc = Document()
+    doc.add_paragraph("Popsicle au Jello")
+
+    recipe = _parse(tmp_path, doc, name="Popsicle au Jello")
+    assert recipe.title == "Popsicle au Jello"
+    assert recipe.page_hint is None
+
+
+def test_source_page_geometry_parsed(tmp_path: Path) -> None:
+    """The body section's page size + margins land on the Recipe IR."""
+    doc = Document()
+    doc.add_paragraph("Popsicle au Jello")
+    section = doc.sections[0]
+    section.top_margin = DocxPt(72)  # 1in
+    recipe = _parse(tmp_path, doc)
+    src = recipe.source_page
+    assert src is not None
+    assert src.page_w_in == 8.5
+    assert src.page_h_in == 11.0
+    assert src.top_in == 1.0
+    assert src.usable_height_in == 9.0
 
 
 def test_effective_formatting_from_paragraph_style(tmp_path: Path) -> None:

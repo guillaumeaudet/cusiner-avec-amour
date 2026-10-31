@@ -1,22 +1,67 @@
 """Parse a .docx file into the DocBuilder Recipe IR."""
 
 import logging
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from docx import Document
+from docx.document import Document as _Document
 from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 from lxml import etree  # type: ignore[import-untyped]
 
 from docbuilder.ingest.book_tree import RecipeStub
 from docbuilder.ir.images import extract_images
-from docbuilder.ir.models import Alignment, Block, Image, Recipe, TextRun
+from docbuilder.ir.models import Alignment, Block, Image, Recipe, SourcePage, TextRun
 from docbuilder.ir.section_role import Role, infer_role, is_source_attribution
 
 _SECTION_LIMIT: set[Role] = {"ingredients", "steps", "notes", "heading_1", "heading_2"}
 _TITLE_EXPLICIT_PT = 28.0  # Word's Title-style default size
+
+# A trailing "(2 pages)"-style page-count marker in the title. It is layout
+# metadata, not display text: parsed into ``Recipe.page_hint`` and stripped
+# from the title everywhere (same noise the INDEX matcher already ignores).
+_PAGE_HINT_RE = re.compile(r"\((\d+)\s*pages?\)\s*$", re.IGNORECASE)
+
+
+def _strip_page_hint(text: str) -> tuple[str, int | None]:
+    """Split a trailing "(N pages)" marker off ``text``.
+
+    Returns ``(remainder, page_count)``; ``page_count`` is None when no
+    trailing marker exists. The remainder keeps everything before the
+    marker, with trailing separators trimmed.
+    """
+    match = _PAGE_HINT_RE.search(text)
+    if match is None:
+        return text, None
+    remainder = text[: match.start()].rstrip(" \u00a0\t-–—:,·")
+    return remainder, int(match.group(1))
+
+
+def _strip_page_hint_from_block(block: Block) -> Block:
+    """Remove the trailing page marker from a title block's runs and text.
+
+    The marker occupies the tail of the concatenated run texts; runs are
+    truncated back to the kept prefix so the slide/HTML header no longer
+    displays it. Blocks without the marker are returned untouched.
+    """
+    combined = "".join(run.text for run in block.runs) if block.runs else block.text
+    stripped, hint = _strip_page_hint(combined)
+    if hint is None or stripped == combined:
+        return block
+    if not block.runs:
+        return block.model_copy(update={"text": stripped})
+    new_runs: list[TextRun] = []
+    remaining = len(stripped)
+    for run in block.runs:
+        if remaining <= 0:
+            break
+        new_runs.append(run.model_copy(update={"text": run.text[:remaining]}))
+        remaining -= len(run.text)
+    return block.model_copy(update={"text": stripped, "runs": new_runs})
+
 
 logger = logging.getLogger("docbuilder")
 
@@ -337,6 +382,48 @@ def _runs(paragraph: Paragraph, resolver: _FormatResolver) -> list[TextRun]:
     return runs
 
 
+def _source_page_geometry(doc: _Document) -> SourcePage | None:
+    """Page size + margins of the section with the largest flow area.
+
+    Marked "(N pages)" recipes were laid out by Word on this page, so the
+    split planner uses it to reproduce the original page turns. Sections
+    with unreadable page geometry (sources occasionally carry malformed
+    margin values) are skipped; returns None when none is usable.
+    """
+
+    def _inches(length: object) -> float:
+        """python-docx Length (EMU int subclass) → inches, bypassing the
+        XML value re-parsing that chokes on malformed sources."""
+        emu = int(length) if length is not None else 0  # type: ignore[call-overload]
+        return emu / 914400.0
+
+    best: tuple[float, SourcePage] | None = None
+    for section in doc.sections:
+        try:
+            width = _inches(section.page_width)
+            height = _inches(section.page_height)
+            if width <= 1.0 or height <= 1.0:
+                continue
+            top = _inches(section.top_margin)
+            bottom = _inches(section.bottom_margin)
+            left = _inches(section.left_margin)
+            right = _inches(section.right_margin)
+        except (AttributeError, TypeError, ValueError):
+            continue
+        candidate = SourcePage(
+            page_w_in=width,
+            page_h_in=height,
+            top_in=top,
+            bottom_in=bottom,
+            left_in=left,
+            right_in=right,
+        )
+        area = candidate.usable_width_in * candidate.usable_height_in
+        if best is None or area > best[0]:
+            best = (area, candidate)
+    return best[1] if best is not None else None
+
+
 def _list_kind(paragraph: Paragraph) -> tuple[bool, bool]:
     """Best-effort list detection: (is_list, is_ordered)."""
     pPr = paragraph._element.pPr
@@ -454,18 +541,17 @@ def parse_recipe(stub: RecipeStub, images_dir: Path) -> Recipe:
     # Explicit per-run sizes (python-docx); inherited style sizes excluded so
     # uniformly formatted documents never trigger the size-based passes.
     def _explicit_size(idx: int) -> float:
-        sizes = [
-            run.font.size.pt
-            for run in doc.paragraphs[idx].runs
-            if run.font.size is not None
-        ]
+        sizes = [run.font.size.pt for run in doc.paragraphs[idx].runs if run.font.size is not None]
         return max(sizes) if sizes else 0.0
 
     title = ""
     title_index: int | None = None
     big_pt = max(
-        (_explicit_size(i) for i, block in enumerate(blocks[:zone_end])
-         if block.kind == "text" and block.text.strip()),
+        (
+            _explicit_size(i)
+            for i, block in enumerate(blocks[:zone_end])
+            if block.kind == "text" and block.text.strip()
+        ),
         default=0.0,
     )
     if big_pt >= _TITLE_EXPLICIT_PT:
@@ -508,6 +594,7 @@ def parse_recipe(stub: RecipeStub, images_dir: Path) -> Recipe:
                 title_index = i
                 break
 
+    piece_indices: list[int] = [title_index] if title_index is not None else []
     if title_index is not None and _explicit_size(title_index) > 0:
         piece_size = _explicit_size(title_index)
         pieces = [title]
@@ -520,11 +607,35 @@ def parse_recipe(stub: RecipeStub, images_dir: Path) -> Recipe:
             if _explicit_size(j) != piece_size:
                 break
             pieces.append(block.text.strip())
+            piece_indices.append(j)
         title = " ".join(pieces)
+
+    # A "(2 pages)" marker in the title is layout metadata: it becomes the
+    # recipe's page count and is stripped from the displayed title (and its
+    # source blocks) so no renderer shows it. A marker-only title
+    # ("(2 pages)" with nothing before it) keeps its original display text
+    # and the marker is ignored.
+    stripped_title, page_hint = _strip_page_hint(title)
+    if page_hint is not None and stripped_title.strip():
+        title = stripped_title
+        for idx in piece_indices:
+            blocks[idx] = _strip_page_hint_from_block(blocks[idx])
+    else:
+        # Marker-only title, or no marker in the text at all. Most corpora
+        # carry the marker in the source file name instead ("Pain blanc
+        # maison (2 pages).docx") — the display title never contains it.
+        # Fall back to the stem; nothing needs stripping there.
+        page_hint = None
+        _, page_hint = _strip_page_hint(stub.source_path.stem.rstrip())
 
     # Promote the title block to the "title" role so templates can identify it.
     if title_index is not None:
         blocks[title_index].role = "title"
+
+    # Source page geometry (for split estimation): the body section whose
+    # flow area is the largest. Word re-flowed the marked recipes on this
+    # page, so it defines the original page-turn position.
+    source_page = _source_page_geometry(doc)
 
     # Extract images and append image blocks at the end.
     images: list[Image] = extract_images(doc, images_dir)
@@ -547,6 +658,8 @@ def parse_recipe(stub: RecipeStub, images_dir: Path) -> Recipe:
         title=title,
         section_name=stub.section_name,
         is_legacy=stub.is_legacy,
+        page_hint=page_hint,
+        source_page=source_page,
         blocks=blocks,
         images=images,
     )

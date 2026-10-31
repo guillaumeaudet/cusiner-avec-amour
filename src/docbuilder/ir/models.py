@@ -73,6 +73,31 @@ class Block(BaseModel):
     line_spacing_exact_pt: float | None = None
 
 
+class SourcePage(BaseModel, frozen=True):
+    """Page geometry of the source .docx, from its body section layout.
+
+    Marked "(N pages)" recipes were laid out by Word on this page; the
+    split planner uses it to estimate where the original print turned the
+    page (what fell on original page 1 vs page 2), instead of guessing
+    from the slide box.
+    """
+
+    page_w_in: float
+    page_h_in: float
+    top_in: float
+    bottom_in: float
+    left_in: float
+    right_in: float
+
+    @property
+    def usable_width_in(self) -> float:
+        return max(1.0, self.page_w_in - self.left_in - self.right_in)
+
+    @property
+    def usable_height_in(self) -> float:
+        return max(1.0, self.page_h_in - self.top_in - self.bottom_in)
+
+
 class Recipe(BaseModel):
     """Fully parsed recipe ready for rendering."""
 
@@ -81,6 +106,13 @@ class Recipe(BaseModel):
     title: str
     section_name: str = ""
     is_legacy: bool = False
+    # Page-count marker parsed from the source title or file name, e.g.
+    # "(2 pages)". The marker is stripped from the displayed title; it
+    # opts the recipe into multi-page splitting.
+    page_hint: int | None = None
+    # The source .docx's own page layout (page size + margins), when the
+    # body sections expose one.
+    source_page: SourcePage | None = None
     blocks: list[Block] = Field(default_factory=list)
     images: list[Image] = Field(default_factory=list)
     template_name: str = "simple"

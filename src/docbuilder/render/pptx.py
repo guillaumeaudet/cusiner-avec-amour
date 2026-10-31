@@ -1,5 +1,6 @@
 """Render the .pptx book."""
 
+import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -120,7 +121,7 @@ def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
     pending: Any = iter(())  # legacy mode pairs TOC paragraphs with slides
 
     if index_mode:
-        _add_index_toc_pages(ctx, tree, prs, page_h_in)
+        _add_index_toc_pages(ctx, tree, prs, page_h_in, _recipe_slide_counts(ctx, recipes))
     else:
         paragraphs = _add_generated_toc_pages(ctx, toc_entries, recipes, prs, page_h_in)
         pending = iter(paragraphs)
@@ -149,9 +150,13 @@ def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
             template = ctx.templates.get(recipe.template_name)
             if template is None:
                 template = ctx.templates[ctx.config.templates.default]
+            # A recipe may render across several slides (overflow split);
+            # the TOC points at its first slide.
+            first_slide_index = len(prs.slides)
             template.pptx_render(recipe, ctx, prs)
+            first_slide = prs.slides[first_slide_index]
             if not index_mode:
-                toc_lines.append((next(pending), prs.slides[-1]))
+                toc_lines.append((next(pending), first_slide))
 
     # End matter: same page + blank-verso treatment, after the last section.
     # It sits beyond every TOC reference, so the precomputed numbers hold.
@@ -220,13 +225,44 @@ def _add_generated_toc_pages(
     return _add_toc_pages(prs, pages, page_h_in)
 
 
+def _recipe_slide_counts(ctx: BuildContext, recipes: list[Recipe]) -> dict[str, int]:
+    """How many slides each recipe renders to, per its template.
+
+    Templates that don't expose ``count_pptx_pages`` count as one slide.
+    """
+    counts: dict[str, int] = {}
+    default_name = ctx.config.templates.default
+    for recipe in recipes:
+        template = ctx.templates.get(recipe.template_name)
+        if template is None:
+            template = ctx.templates[default_name]
+        count = 1
+        if template.page_counter is not None:
+            try:
+                count = max(1, int(template.page_counter(recipe, ctx)))
+            except Exception:
+                logger = logging.getLogger("docbuilder")
+                logger.warning(
+                    "page count failed for recipe %s; assuming 1 slide", recipe.recipe_id
+                )
+                count = 1
+        counts[recipe.recipe_id] = count
+    return counts
+
+
 def _add_index_toc_pages(
-    ctx: BuildContext, tree: BookTree, prs: "_Presentation", page_h_in: float
+    ctx: BuildContext,
+    tree: BookTree,
+    prs: "_Presentation",
+    page_h_in: float,
+    slide_counts: dict[str, int],
 ) -> None:
     """Index-mode TOC: re-render the INDEX .docx look with page numbers.
 
     The flow, its page packing and the deck positions are all deterministic,
     so numbers are computed up front — no hyperlinks are added.
+    ``slide_counts`` maps recipe_id to its slide count so multi-slide
+    recipes shift the numbers that follow them.
     """
     assert ctx.config.source.index is not None
     lines, _ = read_index_flow(ctx.config.source.index)
@@ -240,8 +276,8 @@ def _add_index_toc_pages(
 
     # Recipe slide numbers: front pages + TOC pages, then per section the
     # parity pad (mirroring the padding rule in write_pptx_book — a divider
-    # must open on a right-hand page) + divider + blank verso + one slide
-    # per recipe.
+    # must open on a right-hand page) + divider + blank verso + one page per
+    # recipe slide.
     numbers: dict[tuple[int, int], int] = {}
     cursor = n_front + len(pages)
     for s_idx, section in enumerate(tree.sections):
@@ -251,8 +287,12 @@ def _add_index_toc_pages(
         for e_idx, stub in enumerate(section.entry_stubs):
             if stub is None:
                 continue
-            cursor += 1
-            numbers[(s_idx, e_idx)] = cursor
+            n = slide_counts.get(stub.recipe_id, 1)
+            cursor += n
+            numbers[(s_idx, e_idx)] = cursor - n + 1
     render_index_toc_pages(
-        prs, pages, (left, top, ctx.config.output.page_width_in - left - right, page_h_in - top - bottom), numbers
+        prs,
+        pages,
+        (left, top, ctx.config.output.page_width_in - left - right, page_h_in - top - bottom),
+        numbers,
     )

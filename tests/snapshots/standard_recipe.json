@@ -4,6 +4,15 @@
   "title": "Tarte aux pommes",
   "section_name": "Plats principaux",
   "is_legacy": false,
+  "page_hint": null,
+  "source_page": {
+    "page_w_in": 8.5,
+    "page_h_in": 11.0,
+    "top_in": 1.0,
+    "bottom_in": 1.0,
+    "left_in": 1.25,
+    "right_in": 1.25
+  },
   "blocks": [
     {
       "kind": "text",

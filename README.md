@@ -36,6 +36,19 @@ bold/italic/underline, alignment, spacing) is reproduced 1:1 from the source
 `.docx` files in both the PPTX and the HTML preview; templates only control
 layout.
 
+## Long recipes
+
+By default (``[templates] split = "auto"``), only recipes whose title or
+source file name carries a page marker — e.g. `Carbonnade flamande (2
+pages).docx` — are split: the marker is absent from the book everywhere; page
+1 keeps the template layout and the following pages are "(suite)" flows that
+continue numbered steps. When the source document exposes its own page
+geometry, the split mirrors the original print's pagination — a whole
+ingredient group or preparation section that started page 2 in the source
+starts page 2 in the book. Every other recipe stays on a single page (text
+shrinks to fit when opened in PowerPoint). Use ``[templates] split = "off"``
+to ignore the markers too.
+
 ## Fail-the-whole-build policy
 
 If any recipe fails to parse or render, the entire build stops and the previous
@@ -54,7 +67,8 @@ failure.
 └── pages/
     └── <section-slug>/
         ├── index.html
-        └── <recipe_id>.html
+        ├── <recipe_id>.html
+        └── <recipe_id>-page<N>.html   ← one per "(suite)" continuation
 ```
 
 ## Adding recipes

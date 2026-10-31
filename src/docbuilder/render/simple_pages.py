@@ -1,0 +1,667 @@
+"""Page planning for ``simple``-layout recipes marked "(N pages)".
+
+A recipe whose title carries an "(N pages)" marker is split across that
+many slides: page 1 keeps the reference layout (header stack, hero image,
+two-column ingredient groups, steps); continuation pages flow the remaining
+blocks full width under a "Title (suite)" header — the same pattern the TOC
+uses for its own continuation pages. Unmarked recipes always keep the
+single-page shrink-to-fit layout, whatever their estimated length.
+
+The plan is deterministic (a pure function of the recipe blocks and the
+page geometry) so it can drive three consumers that must agree on where
+the breaks land: the PPTX slides, the HTML preview pages, and the
+index-mode page-number precomputation.
+
+Heights come from a characters-per-line / line-leading text-flow model (as
+for TOC pagination), never from a real layout pass. ``TEXT_TO_FIT_SHAPE``
+on every rendered text frame remains the safety net when an estimate is
+slightly off.
+
+Estimation calibration mirrors the simple template's own column geometry:
+34 chars in a ~3.6in column (~9.44 chars/inch at 11pt); larger source font
+sizes proportionally reduce the characters per line.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+from docbuilder.ir.models import Block, Recipe, TextRun
+from docbuilder.ir.section_role import infer_role
+from docbuilder.templates.manifest import Margins
+
+_HEIGHT_BASE_PT = 11.0  # body text size the constants below are calibrated for
+_CHARS_PER_INCH = 9.44
+# Word's single-space leading ≈ 1.15–1.2× the font size (the source docs
+# render at this); blocks with explicit spacing override it below.
+_LINE_LEADING = 1.2
+
+# Fixed vertical plan (inches, relative to the content box top) of the
+# simple layout on page 1 — must match ``simple/render_pptx.py``.
+_HEADER_ZONE_IN = 3.1  # title + provenance + hero image region
+_ING_HEADING_ROW_IN = 0.45
+_ING_GROUP_GAP_IN = 0.2
+_ING_COL_PAD_IN = 0.15
+_ING_COL_GAP_IN = 0.3
+_STEPS_HEADING_ROW_IN = 0.35
+_STEPS_HEAD_GAP_IN = 0.05
+_STEPS_MAX_H_IN = 5.0  # renderer clamps its page-1 steps box to this height
+# Legacy geometry when no ingredient group exists: steps start below the
+# reserved (empty) ingredient region (ingredients_y + 0.35 + 2.0 + 0.25).
+_LEGACY_ING_RESERVE_IN = 2.6
+# Continuation pages: "Title (suite)" header height, then the flow.
+_SUITE_HEADER_IN = 0.55
+
+
+def _is_empty_text_block(block: Block) -> bool:
+    """Return True for text blocks that contain no visible content."""
+    if block.kind != "text":
+        return False
+    if block.text.strip():
+        return False
+    return not any(run.text.strip() for run in block.runs)
+
+
+def _font_size_pt(block: Block) -> float:
+    sizes = [run.font_size_pt for run in block.runs if run.font_size_pt]
+    return max(sizes) if sizes else _HEIGHT_BASE_PT
+
+
+def _line_height_in(block: Block) -> float:
+    """One rendered text line's height for ``block``.
+
+    Honors the paragraph's own spacing when the source set it (an exact
+    point size, or a multiple such as 1.5); otherwise Word-single ~1.2×.
+    """
+    size = _font_size_pt(block)
+    if block.line_spacing_exact_pt:
+        return block.line_spacing_exact_pt / 72.0
+    multiple = block.line_spacing if block.line_spacing else _LINE_LEADING
+    return size * multiple / 72.0
+
+
+def block_height_in(block: Block, width_in: float) -> float:
+    """Estimated rendered height (inches) of one block at ``width_in``."""
+    if block.kind == "image" or _is_empty_text_block(block):
+        return 0.0
+    chars_per_line = width_in * _CHARS_PER_INCH * (_HEIGHT_BASE_PT / _font_size_pt(block))
+    lines = max(1, math.ceil(len(block.text.strip()) / max(chars_per_line, 1.0)))
+    height = lines * _line_height_in(block)
+    height += ((block.space_before_pt or 0.0) + (block.space_after_pt or 0.0)) / 72.0
+    return height
+
+
+def flow_height_in(blocks: list[Block], width_in: float) -> float:
+    """Estimated total height (inches) of a block flow at ``width_in``."""
+    return sum(block_height_in(block, width_in) for block in blocks)
+
+
+def _group_height_in(heading: Block | None, items: list[Block], content_w: float) -> float:
+    """Estimated height of one ingredient group on page 1.
+
+    Mirrors the renderer: heading row, then the taller of two bullet
+    columns, then a gap before the next group.
+    """
+    if items:
+        col_width = (content_w - _ING_COL_GAP_IN) / 2
+        mid = (len(items) + 1) // 2
+        columns_h = (
+            max(
+                flow_height_in(items[:mid], col_width),
+                flow_height_in(items[mid:], col_width),
+            )
+            + _ING_COL_PAD_IN
+        )
+    else:
+        columns_h = 0.0
+    return _ING_HEADING_ROW_IN + columns_h + _ING_GROUP_GAP_IN
+
+
+def ingredient_groups_for_recipe(
+    recipe: Recipe,
+) -> list[tuple[Block | None, list[Block]]]:
+    """Split ``ingredients`` blocks into (heading, items) groups.
+
+    A text block that itself reads as a section heading ("Ingrédients …",
+    "Préparation …") starts a new group; items appearing before any heading
+    belong to the first group with ``heading=None``. Continuation fragments
+    Word stores as plain paragraphs after a list item (e.g. "…finement" then
+    "ciselés") are fused back into that item so they stay in the same column
+    and paragraph as the source.
+    """
+    groups: list[tuple[Block | None, list[Block]]] = []
+    heading: Block | None = None
+    items: list[Block] = []
+    for block in recipe.blocks_for("ingredients"):
+        if _is_empty_text_block(block):
+            continue
+        if block.kind == "text" and infer_role(block.text, None, None) != "body":
+            if heading is not None or items:
+                groups.append((heading, items))
+            heading, items = block, []
+            continue
+        if block.kind == "list":
+            items.append(block)
+        elif items and items[-1].kind == "list":
+            # Continuation fragment: fuse into the preceding list item.
+            prev = items[-1]
+            runs: list[TextRun] = list(prev.runs)
+            if (
+                runs
+                and block.runs
+                and not runs[-1].text.endswith((" ", "\u00a0"))
+                and not block.runs[0].text.startswith((" ", "\u00a0"))
+            ):
+                runs[-1] = runs[-1].model_copy(update={"text": runs[-1].text + " "})
+            runs.extend(block.runs)
+            items[-1] = prev.model_copy(
+                update={
+                    "text": (prev.text + " " + block.text).strip(),
+                    "runs": runs,
+                }
+            )
+        else:
+            items.append(block)
+    if heading is not None or items:
+        groups.append((heading, items))
+    return groups
+
+
+@dataclass(frozen=True)
+class FirstPagePlan:
+    """Blocks rendered on page 1 with the full reference layout.
+
+    ``steps_blocks`` carries the steps-role blocks assigned to page 1: the
+    source steps heading (when the steps section starts here) plus the flow
+    prefix that fits — the same structure the renderer extracts from
+    ``Recipe.blocks`` for a single-page recipe. Empty when the steps
+    section begins on a continuation page.
+    """
+
+    header_blocks: list[Block]
+    image_block: Block | None
+    ingredient_groups: list[tuple[Block | None, list[Block]]]
+    steps_blocks: list[Block]
+    notes_blocks: list[Block]
+
+
+@dataclass(frozen=True)
+class ContinuationPagePlan:
+    """A full-width "(suite)" flow page."""
+
+    blocks: list[Block]
+    # Number of ordered-list steps rendered on earlier pages of the same
+    # recipe, so numbered steps continue (not restart) on this page.
+    ordered_start: int = 0
+    # 1-based continuation index (2..N overall page: first continuation is
+    # page 2 of the recipe).
+    page_index: int = 1
+
+
+@dataclass(frozen=True)
+class SimplePagePlan:
+    first: FirstPagePlan
+    continuations: list[ContinuationPagePlan]
+
+    @property
+    def page_count(self) -> int:
+        return 1 + len(self.continuations)
+
+
+def _ordered_count(blocks: list[Block]) -> int:
+    """Number of ordered-list blocks in a page's steps flow."""
+    return sum(1 for b in blocks if b.kind == "list" and b.is_ordered_list)
+
+
+def _segment_recipe(
+    recipe: Recipe,
+) -> tuple[
+    list[Block],
+    Block | None,
+    list[tuple[Block | None, list[Block]]],
+    list[Block],
+    list[Block],
+]:
+    """Split the recipe into (header, hero image, groups, steps, notes).
+
+    Mirrors how the reference layout segments ``Recipe.blocks``: header =
+    pre-section text blocks (empty text and images excluded), hero = first
+    image block, groups = ingredient blocks fused into (heading, items),
+    steps = non-empty steps-role blocks in source order (the heading, when
+    present, is simply their first text block), notes = non-empty
+    non-image notes-role blocks.
+    """
+    blocks = recipe.blocks
+    section_start = next(
+        (i for i, b in enumerate(blocks) if b.role in {"ingredients", "steps", "notes"}),
+        None,
+    )
+    header_blocks = [
+        b
+        for i, b in enumerate(blocks)
+        if b.kind != "image"
+        and (section_start is None or i < section_start)
+        and not _is_empty_text_block(b)
+    ]
+    image_block = next((b for b in blocks if b.kind == "image"), None)
+
+    groups = ingredient_groups_for_recipe(recipe)
+    steps_blocks = [b for b in recipe.blocks_for("steps") if not _is_empty_text_block(b)]
+    notes_blocks = [
+        b for b in recipe.blocks_for("notes") if b.kind != "image" and not _is_empty_text_block(b)
+    ]
+    return header_blocks, image_block, groups, steps_blocks, notes_blocks
+
+
+def _single_page_plan(
+    header_blocks: list[Block],
+    image_block: Block | None,
+    groups: list[tuple[Block | None, list[Block]]],
+    steps_blocks: list[Block],
+    notes_blocks: list[Block],
+) -> SimplePagePlan:
+    """One full page carrying everything (today's shrink-to-fit geometry)."""
+    return SimplePagePlan(
+        first=FirstPagePlan(
+            header_blocks=header_blocks,
+            image_block=image_block,
+            ingredient_groups=groups,
+            steps_blocks=list(steps_blocks),
+            notes_blocks=list(notes_blocks),
+        ),
+        continuations=[],
+    )
+
+
+def _assemble(
+    header_blocks: list[Block],
+    image_block: Block | None,
+    page1_groups: list[tuple[Block | None, list[Block]]],
+    page1_steps: list[Block],
+    chunks: list[list[Block]],
+    notes_blocks: list[Block],
+) -> SimplePagePlan:
+    """Build the final plan: page 1 plus one continuation per chunk.
+
+    Notes always ride on the last continuation page's flow (they are the
+    tail of a recipe); ordered-step numbering continues across pages.
+    """
+    ordered = _ordered_count(page1_steps)
+    plans: list[ContinuationPagePlan] = []
+    for i, chunk in enumerate(chunks):
+        blocks = list(chunk)
+        if i == len(chunks) - 1:
+            blocks = blocks + list(notes_blocks)
+        plans.append(ContinuationPagePlan(blocks=blocks, ordered_start=ordered, page_index=i + 1))
+        ordered += _ordered_count(chunk)
+    first = FirstPagePlan(
+        header_blocks=header_blocks,
+        image_block=image_block,
+        ingredient_groups=page1_groups,
+        steps_blocks=page1_steps,
+        notes_blocks=[],
+    )
+    return SimplePagePlan(first=first, continuations=plans)
+
+
+def _natural_chunks(
+    groups: list[tuple[Block | None, list[Block]]],
+    steps_heading: Block | None,
+    steps_flow: list[Block],
+    notes_blocks: list[Block],
+    content_w: float,
+    content_h: float,
+) -> tuple[list[tuple[Block | None, list[Block]]], list[Block], list[list[Block]]]:
+    """Pack groups and steps onto page 1, overflowing onto fresh pages.
+
+    Returns ``(page1_groups, page1_steps_flow, continuation_chunks)``.
+    Ingredient groups never split across a page break; steps split at
+    block boundaries. Notes come home with the caller (last page).
+    """
+    # Ingredient groups on page 1.
+    page1_groups: list[tuple[Block | None, list[Block]]] = []
+    y = _HEADER_ZONE_IN
+    for heading, items in groups:
+        h = _group_height_in(heading, items, content_w)
+        if y + h <= content_h:
+            page1_groups.append((heading, items))
+            y += h
+        else:
+            break
+    remaining_groups = groups[len(page1_groups) :]
+
+    # Page-1 steps flow. Steps belong on page 1 only when every ingredient
+    # group fits there too (otherwise they start on a fresh page below the
+    # spilled-over groups, which would double-occupy the slack).
+    page1_flow: list[Block] = []
+    if steps_flow and not remaining_groups:
+        if page1_groups:
+            steps_top = y + _STEPS_HEAD_GAP_IN
+        elif not groups:
+            # Legacy geometry: steps start below the reserved (empty)
+            # ingredient region.
+            steps_top = _HEADER_ZONE_IN + _LEGACY_ING_RESERVE_IN
+        else:
+            steps_top = _HEADER_ZONE_IN
+        room1 = content_h - steps_top - _STEPS_HEADING_ROW_IN
+        room1 = max(0.0, min(room1, _STEPS_MAX_H_IN))
+        used = 0.0
+        for block in steps_flow:
+            h = block_height_in(block, content_w)
+            if used + h <= room1:
+                page1_flow.append(block)
+                used += h
+            else:
+                break
+    leftover_flow = steps_flow[len(page1_flow) :]
+
+    # Continuation pages: trailing ingredient groups first (they precede
+    # the steps in content order), then the leftover steps flow — each on
+    # whole fresh pages of full-width flow.
+    chunks: list[list[Block]] = []
+    cont_capacity = content_h - _SUITE_HEADER_IN
+    for heading, items in remaining_groups:
+        group_chunk: list[Block] = ([heading] if heading is not None else []) + list(items)
+        h = flow_height_in(group_chunk, content_w)
+        if chunks and sum(block_height_in(b, content_w) for b in chunks[-1]) + h <= cont_capacity:
+            chunks[-1].extend(group_chunk)
+        else:
+            chunks.append(group_chunk)
+
+    while leftover_flow:
+        chunk: list[Block] = []
+        used = 0.0
+        while leftover_flow:
+            block = leftover_flow[0]
+            h = block_height_in(block, content_w)
+            if used + h <= cont_capacity:
+                chunk.append(leftover_flow.pop(0))
+                used += h
+            else:
+                break
+        if not chunk:  # single block taller than a page: let it overflow
+            chunk.append(leftover_flow.pop(0))
+        chunks.append(chunk)
+
+    _pull_orphan_leadins(page1_flow, chunks)
+
+    page1_steps: list[Block] = []
+    if steps_flow and page1_flow:
+        page1_steps = ([steps_heading] if steps_heading is not None else []) + page1_flow
+    elif steps_heading is not None:
+        # Steps begin on a continuation page: the heading travels with them
+        # (page 1 shows no steps section at all).
+        if chunks:
+            chunks[0].insert(0, steps_heading)
+        else:
+            # Nothing fits on a continuation page: keep the heading on
+            # page 1 as the single-page geometry would.
+            page1_steps = [steps_heading]
+
+    return page1_groups, page1_steps, chunks
+
+
+def _hero_height_in(image_block: Block | None) -> float:
+    """Vertical space the hero image anchors on the source page flow.
+
+    Mirrors the renderer's hero cap (3.5in × 3.0in, never upscaled) so the
+    header-zone estimate of the original page turn agrees with what the
+    slide renders.
+    """
+    if image_block is None or image_block.image is None:
+        return 0.0
+    image = image_block.image
+    if not image.width_emu or not image.height_emu:
+        return 0.0
+    w = image.width_emu / 914400.0
+    h = image.height_emu / 914400.0
+    scale = min(3.5 / w, 3.0 / h, 1.0)
+    return h * scale
+
+
+def _source_group_height_in(heading: Block | None, items: list[Block], est_w: float) -> float:
+    """Height of one ingredient group in the original single-column flow.
+
+    The source documents list ingredients one item per paragraph down the
+    page (the two-column look is the template's); the original page turn
+    therefore turns between groups sized as a single column.
+    """
+    flow = ([heading] if heading is not None else []) + list(items)
+    return flow_height_in(flow, est_w) + _ING_GROUP_GAP_IN
+
+
+def _source_page_turns(
+    header_blocks: list[Block],
+    image_block: Block | None,
+    groups: list[tuple[Block | None, list[Block]]],
+    steps_heading: Block | None,
+    steps_flow: list[Block],
+    est_w: float,
+    est_h: float,
+    slide_w: float,
+    slide_h: float,
+) -> tuple[list[tuple[Block | None, list[Block]]], list[Block], list[list[Block]]]:
+    """Reproduce the source document's own pagination for a marked recipe.
+
+    The original print flowed single-column text (title + provenance +
+    intro, then ingredient groups, then steps) and broke where the flow
+    reached the page's usable height. Page 1 keeps whatever the original
+    print carried — starting with whole ingredient groups (a group that
+    began page 2 in the source moves there whole, heading included); the
+    steps section starts on page 1 only when no group was moved, since a
+    moved section drags everything after it along in the original.
+
+    Continuation slides still pack to their own body box, so a very tall
+    fresh page may itself flow onto another "(suite)" slide.
+    """
+    # Header zone: the pre-section text stack, and the hero image beside
+    # it (whichever anchors the deeper of the two).
+    y = max(flow_height_in(header_blocks, est_w), _hero_height_in(image_block))
+
+    page1_groups: list[tuple[Block | None, list[Block]]] = []
+    for heading, items in groups:
+        h = _source_group_height_in(heading, items, est_w)
+        if y + h > est_h:
+            break
+        page1_groups.append((heading, items))
+        y += h
+    moved_groups = groups[len(page1_groups) :]
+
+    page1_flow: list[Block] = []
+    if not moved_groups and steps_flow:
+        # Page-1 steps: bounded by the original page's remaining space,
+        # and by what the slide can show below its fixed header zone. No
+        # 5in cap here — split plans render the steps box as tall as the
+        # slide allows (faithful to the original flow).
+        budget1 = min(est_h - y, slide_h - _HEADER_ZONE_IN)
+        budget1 = max(0.0, budget1 - _STEPS_HEADING_ROW_IN - _STEPS_HEAD_GAP_IN)
+        used = 0.0
+        for block in steps_flow:
+            h = block_height_in(block, est_w)
+            if used + h <= budget1:
+                page1_flow.append(block)
+                used += h
+            else:
+                break
+    leftover_flow = steps_flow[len(page1_flow) :]
+
+    # Continuation content in original order: moved groups, then steps,
+    # cut into pages of at most ``capacity`` (whole groups never split
+    # across an original page turn).
+    capacity = min(est_h, slide_h - _SUITE_HEADER_IN)
+    segments: list[tuple[bool, list[Block]]] = []
+    for heading, items in moved_groups:
+        segments.append((True, ([heading] if heading is not None else []) + list(items)))
+    for block in leftover_flow:
+        segments.append((False, [block]))
+
+    chunks: list[list[Block]] = []
+    current: list[Block] = []
+    current_height = 0.0
+    for _atomic, blocks in segments:
+        h = flow_height_in(blocks, est_w)
+        if current and current_height + h > capacity:
+            chunks.append(current)
+            current, current_height = [], 0.0
+        current.extend(blocks)
+        current_height += h
+    if current:
+        chunks.append(current)
+
+    _pull_orphan_leadins(page1_flow, chunks)
+
+    page1_steps: list[Block] = []
+    if steps_flow and page1_flow:
+        page1_steps = ([steps_heading] if steps_heading is not None else []) + page1_flow
+    elif steps_heading is not None and leftover_flow:
+        # Steps begin on a continuation page: the heading travels with
+        # them — inserted right before the first step-flow block on the
+        # continuation pages (including sub-headings pulled over the
+        # break), i.e. after any moved ingredient groups.
+        flow_ids = {id(b) for b in steps_flow}
+        for chunk in chunks:
+            for i, block in enumerate(chunk):
+                if id(block) in flow_ids:
+                    chunk.insert(i, steps_heading)
+                    break
+            else:
+                continue
+            break
+    elif steps_heading is not None:
+        # Heading-only steps section (no splittable steps): it follows the
+        # moved content, or stays on page 1 as the single-page layout.
+        if chunks:
+            chunks[-1].append(steps_heading)
+        else:
+            page1_steps = [steps_heading]
+
+    return page1_groups, page1_steps, chunks
+
+
+def _pull_orphan_leadins(page1_flow: list[Block], chunks: list[list[Block]]) -> None:
+    """Move trailing sub-headings across a page break to their content.
+
+    A print never leaves sub-headings ("Noix caramélisées") orphaned at
+    the bottom of a page: when a page ends on plain text block(s) and the
+    next page starts with list items, all the trailing text blocks (the
+    section heading and its sub-headings) travel with the items.
+    """
+    pages = [page1_flow, *chunks] if page1_flow else chunks
+    for previous, following in zip(pages, pages[1:]):
+        if not previous or not following or following[0].kind != "list":
+            continue
+        # Trailing text blocks move as one unit: the section heading stays
+        # with its sub-heading ("Préparation" + "Noix caramélisées").
+        tail_start = len(previous)
+        while tail_start > 0 and previous[tail_start - 1].kind == "text":
+            tail_start -= 1
+        if tail_start < len(previous):
+            moved = previous[tail_start:]
+            del previous[tail_start:]
+            following[:0] = moved
+
+
+def _forced_chunks(
+    hint: int,
+    groups: list[tuple[Block | None, list[Block]]],
+    steps_heading: Block | None,
+    steps_flow: list[Block],
+) -> tuple[list[tuple[Block | None, list[Block]]], list[Block], list[list[Block]]] | None:
+    """Force at least ``hint`` pages when the estimator disagrees.
+
+    Uses that same page-1 geometry but packs from realistic content flow:
+    the steps flow is distributed evenly over the hint's pages (page 1
+    keeps the heading); with no splittable steps, trailing ingredient
+    groups move to fresh pages instead. Returns None when the recipe's
+    content cannot honor the hint (too few blocks to fill the pages).
+    """
+    if steps_flow and len(steps_flow) >= hint:
+        size = math.ceil(len(steps_flow) / hint)
+        step_chunks = [steps_flow[i * size : (i + 1) * size] for i in range(hint)]
+        step_chunks = [c for c in step_chunks if c]
+        if len(step_chunks) < 2:
+            return None
+        page1_steps: list[Block] = (
+            [steps_heading] if steps_heading is not None else []
+        ) + step_chunks[0]
+        return groups, page1_steps, step_chunks[1:]
+
+    if len(groups) >= hint and not steps_flow:
+        size = math.ceil(len(groups) / hint)
+        group_chunks = [groups[i * size : (i + 1) * size] for i in range(hint)]
+        group_chunks = [c for c in group_chunks if c]
+        if len(group_chunks) < 2:
+            return None
+        chunks: list[list[Block]] = []
+        for chunk_groups in group_chunks[1:]:
+            flow: list[Block] = []
+            for heading, items in chunk_groups:
+                flow += ([heading] if heading is not None else []) + list(items)
+            chunks.append(flow)
+        return group_chunks[0], [], chunks
+
+    return None
+
+
+def plan_simple_pages(
+    recipe: Recipe,
+    *,
+    margins: Margins,
+    page_size: tuple[float, float],
+    split: str = "auto",
+) -> SimplePagePlan:
+    """Plan the slides/pages for ``recipe`` under the simple layout.
+
+    Recipes stay on a single full page (the historic shrink-to-fit
+    behavior) unless their title carries an "(N pages)" marker — the
+    parsed ``recipe.page_hint``. A marked recipe splits at steps blocks /
+    whole ingredient groups onto at least N pages; when the height
+    estimate already packs the recipe onto more pages than the marker
+    asks for, the estimate wins (the hint never reduces the page count).
+    ``split="off"`` ignores the marker entirely.
+    """
+    (_, _, content_w, content_h) = margins.content_box(page_size[0], page_size[1])
+    header_blocks, image_block, groups, steps_blocks, notes_blocks = _segment_recipe(recipe)
+    steps_heading = next((b for b in steps_blocks if b.kind == "text"), None)
+    steps_flow = [b for b in steps_blocks if b is not steps_heading]
+
+    if split != "auto":
+        return _single_page_plan(header_blocks, image_block, groups, steps_blocks, notes_blocks)
+
+    # Only an explicit "(N pages)" marker triggers a split; everything else
+    # keeps the single-page shrink-to-fit layout, however long it is.
+    hint = recipe.page_hint
+    if hint is None or hint <= 1:
+        return _single_page_plan(header_blocks, image_block, groups, steps_blocks, notes_blocks)
+
+    source = recipe.source_page
+    if source is not None:
+        # The recipe was laid out by Word on this page: estimate page turns
+        # at the source's own flow geometry (what fell on original page 1
+        # vs page 2), not the slide box.
+        page1_groups, page1_steps, chunks = _source_page_turns(
+            header_blocks,
+            image_block,
+            groups,
+            steps_heading,
+            steps_flow,
+            est_w=source.usable_width_in,
+            est_h=source.usable_height_in,
+            slide_w=content_w,
+            slide_h=content_h,
+        )
+    else:
+        page1_groups, page1_steps, chunks = _natural_chunks(
+            groups, steps_heading, steps_flow, notes_blocks, content_w, content_h
+        )
+
+    if 1 + len(chunks) < hint:
+        forced = _forced_chunks(hint, groups, steps_heading, steps_flow)
+        if forced is not None:
+            page1_groups, page1_steps, chunks = forced
+
+    if not chunks:
+        return _single_page_plan(header_blocks, image_block, groups, steps_blocks, notes_blocks)
+
+    return _assemble(header_blocks, image_block, page1_groups, page1_steps, chunks, notes_blocks)

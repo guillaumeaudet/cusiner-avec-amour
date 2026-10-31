@@ -57,6 +57,10 @@ class TemplatesConfig(BaseModel):
     folders: dict[str, str] = {}
     recipes: dict[str, str] = {}
     user_dir: Path | None = None
+    # Recipe overflow policy: "auto" splits recipes whose content exceeds one
+    # page onto "(suite)" continuation slides/pages; "off" keeps one recipe
+    # on one page (text shrinks to fit at open time in PowerPoint).
+    split: Literal["auto", "off"] = "auto"
 
     @field_validator("folders", "recipes", mode="before")
     @classmethod
@@ -106,9 +110,7 @@ class Config(BaseModel):
     templates: TemplatesConfig = TemplatesConfig()
     toc: TocConfig = TocConfig()
     styles: StyleConfig = StyleConfig()
-    template_overrides: dict[str, dict[StyleRole, StyleToken]] = Field(
-        default_factory=dict
-    )
+    template_overrides: dict[str, dict[StyleRole, StyleToken]] = Field(default_factory=dict)
 
 
 def load_docbuilder_toml(path: Path) -> Config:

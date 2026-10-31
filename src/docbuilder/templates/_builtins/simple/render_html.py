@@ -7,6 +7,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from docbuilder.context import BuildContext
 from docbuilder.ir.models import Block, Recipe
+from docbuilder.render.continuation import html_continuation_page
 from docbuilder.render.faithful import (
     _html_block_image,
     _html_block_open,
@@ -15,6 +16,7 @@ from docbuilder.render.faithful import (
     page_relative_dir,
 )
 from docbuilder.render.header_group import _HEADER_BLANK_PT, header_groups
+from docbuilder.render.simple_pages import plan_simple_pages
 from docbuilder.templates.manifest import Margins
 
 
@@ -52,9 +54,11 @@ def _title_group_html(title_group: list[Block], recipe: Recipe) -> str:
     for i, block in enumerate(title_group):
         bounded = block.model_copy(update={"space_after_pt": 0.0})
         open_tag, close_tag = _html_block_open(bounded)
-        open_tag = open_tag.replace(
-            "<h1", '<h1 class="recipe-title"', 1
-        ) if block.role == "title" else open_tag
+        open_tag = (
+            open_tag.replace("<h1", '<h1 class="recipe-title"', 1)
+            if block.role == "title"
+            else open_tag
+        )
         inner = "".join(_html_run(run) for run in block.runs)
         if not inner and block.text:
             inner = html.escape(block.text)
@@ -65,70 +69,61 @@ def _title_group_html(title_group: list[Block], recipe: Recipe) -> str:
 def render_html(
     recipe: Recipe, ctx: BuildContext, out_dir: Path, margins: Margins | None = None
 ) -> None:
-    """Render a single recipe page in the default/simple reference layout.
+    """Render a recipe's preview pages in the default/simple reference layout.
 
-    All text (title, subtitle, headings, lists, notes) is rendered with its
-    source .docx formatting via the faithful helpers; the template only
-    decides layout (header, columns, image placement). The header's
-    sections (title / provenance / note) are separated by one blank line of
-    _HEADER_BLANK_PT height, like the PPTX slide.
+    Page 1 uses the reference layout; when the recipe splits across pages
+    (``docbuilder.render.simple_pages``), each continuation page is written
+    to ``{recipe_id}-page{N}.html`` as a full-width "(suite)" flow. All text
+    is rendered with its source .docx formatting via the faithful helpers;
+    the template only decides layout (header, columns, image placement).
     """
     margins = margins or Margins()
     env = Environment(
         loader=FileSystemLoader("src/docbuilder/render/chrome"),
         autoescape=select_autoescape(["html", "xml"]),
     )
+
+    page_size = (ctx.config.output.page_width_in, ctx.config.output.page_height_in)
+    plan = plan_simple_pages(
+        recipe, margins=margins, page_size=page_size, split=ctx.config.templates.split
+    )
+
+    for continuation in plan.continuations:
+        html_continuation_page(recipe, continuation, out_dir, ctx, env, margins)
+
+    _render_first_page(recipe, ctx, out_dir, env, margins, plan.first)
+
+
+def _render_first_page(
+    recipe: Recipe,
+    ctx: BuildContext,
+    out_dir: Path,
+    env: Environment,
+    margins: Margins,
+    first,
+) -> None:
+    """Write the recipe's main preview page (page 1 of the plan)."""
     template = env.get_template("_layout.html.j2")
 
     base_path = page_relative_dir(out_dir, ctx.paths.staging)
     image_base = page_relative_dir(out_dir, ctx.paths.images)
 
-    # Find the first image block to use as the hero image.
-    hero_index: int | None = None
-    hero_image = None
-    for i, block in enumerate(recipe.blocks):
-        if block.kind == "image" and block.image:
-            hero_index = i
-            hero_image = block.image
-            break
-
+    # Hero image (planner keeps the first image block on page 1).
+    hero_image = first.image_block.image if first.image_block is not None else None
     hero_html = ""
     if hero_image:
-        hero_html = _html_block_image(
-            hero_image, css_class="hero-image", image_base=image_base
-        )
-
-    # Locate the first ingredient/step/notes section so intro blocks stop there.
-    first_section_index: int | None = None
-    for i, block in enumerate(recipe.blocks):
-        if block.role in {"ingredients", "steps", "notes"}:
-            first_section_index = i
-            break
+        hero_html = _html_block_image(hero_image, css_class="hero-image", image_base=image_base)
 
     # Header-section groups (title / provenance / note) from the pre-section
     # blocks, excluding the hero image and empty paragraphs.
-    pre_section_blocks = [
-        block
-        for i, block in enumerate(recipe.blocks)
-        if i != hero_index
-        and block.kind != "image"
-        and (first_section_index is None or i < first_section_index)
-        and not _is_empty_text_block(block)
-    ]
-    groups = header_groups(pre_section_blocks)
+    groups = header_groups(list(first.header_blocks))
     title_group, provenance_group, note_group = (list(groups) + [[], [], []])[:3]
 
     ingredients_blocks = [
-        block for block in recipe.blocks_for("ingredients") if block.kind == "list"
+        block for _, items in first.ingredient_groups for block in items if block.kind == "list"
     ]
-    steps_blocks = [
-        block for block in recipe.blocks_for("steps") if block.kind == "list"
-    ]
-    notes_blocks = [
-        block
-        for block in recipe.blocks_for("notes")
-        if block.kind != "image" and not _is_empty_text_block(block)
-    ]
+    steps_blocks = [block for block in first.steps_blocks if block.kind == "list"]
+    notes_blocks = first.notes_blocks
 
     title_html = _title_group_html(title_group, recipe)
     if provenance_group:
@@ -147,8 +142,8 @@ def render_html(
             image_base=image_base,
         )
 
-    ingredients_heading_html = _section_heading_html(recipe, "ingredients", "Ingrédients")
-    steps_heading_html = _section_heading_html(recipe, "steps", "Préparation")
+    ingredients_heading_html = _section_heading_html(first.ingredient_groups, "Ingrédients")
+    steps_heading_html = _steps_heading_html(first.steps_blocks, "Préparation")
 
     intro_section = (
         f'  <section class="recipe-intro">\n    {intro_html}\n  </section>\n' if intro_html else ""
@@ -188,30 +183,28 @@ def render_html(
     (out_dir / f"{recipe.recipe_id}.html").write_text(page_html, encoding="utf-8")
 
 
-def _section_heading_html(recipe: Recipe, role: str, fallback_text: str) -> str:
-    """Render the source heading block for a section, or a plain fallback.
+def _section_heading_html(
+    ingredient_groups: list[tuple[Block | None, list[Block]]], fallback_text: str
+) -> str:
+    """Render the source heading block for the ingredients section, or a
+    plain fallback.
 
     The source's own heading paragraph is rendered with its formatting. When
     the source has no heading for the section, a plain fallback label is
     rendered (no template typography).
     """
+    for heading, _items in ingredient_groups:
+        if heading is not None:
+            return html_blocks([heading]).strip()
+    return f'<h2 class="recipe-section-heading">{html.escape(fallback_text)}</h2>'
+
+
+def _steps_heading_html(steps_blocks: list[Block], fallback_text: str) -> str:
+    """Render the source heading block for the steps section, or a fallback."""
     heading_block = next(
-        (
-            b
-            for b in recipe.blocks_for(role)  # type: ignore[arg-type]
-            if b.kind == "text" and b.text.strip()
-        ),
+        (b for b in steps_blocks if b.kind == "text" and b.text.strip()),
         None,
     )
     if heading_block is not None:
         return html_blocks([heading_block]).strip()
     return f'<h2 class="recipe-section-heading">{html.escape(fallback_text)}</h2>'
-
-
-def _is_empty_text_block(block: Block) -> bool:
-    """Return True for text blocks that contain no visible content."""
-    if block.kind != "text":
-        return False
-    if block.text.strip():
-        return False
-    return not any(run.text.strip() for run in block.runs)
