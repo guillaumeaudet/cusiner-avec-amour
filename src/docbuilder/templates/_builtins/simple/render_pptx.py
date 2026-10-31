@@ -16,6 +16,7 @@ _SLIDE_H = 11.0
 _LEFT_COL_W = 3.3
 _IMAGE_MAX_W = 3.5
 _IMAGE_MAX_H = 3.0
+_HEADER_IMAGE_GAP = 0.2
 
 
 def _content_box(margins):
@@ -55,12 +56,27 @@ def render_pptx(
     slide_layout = presentation.slide_layouts[6]
     slide = presentation.slides.add_slide(slide_layout)
 
-    # Where the ingredients section starts (first ingredients/steps/notes block).
-    section_start = _first_ingredient_index(recipe.blocks)
-
     # Fixed vertical plan for an 8.5" x 11" page.
     ingredients_y = cy + 3.1
     header_h = ingredients_y - cy - 0.2
+
+    # ---- Hero image (top-right) and header column width ----
+    # The image is scaled to fit the max box first, then anchored at the
+    # RIGHT edge of the content box, matching the original document. Images
+    # narrower than the max width used to keep the max-width left anchor,
+    # leaving dead space on the right and crowding the title column.
+    first_image = next((b.image for b in recipe.blocks if b.kind == "image"), None)
+    image_left = cx + cw - _IMAGE_MAX_W
+    width_emu = height_emu = 0
+    if first_image:
+        width_emu, height_emu = _scaled_image_shape(
+            first_image, Inches(_IMAGE_MAX_W), Inches(_IMAGE_MAX_H)
+        )
+        image_left = cx + cw - (width_emu / 914400.0)
+    header_w = image_left - cx - _HEADER_IMAGE_GAP
+
+    # Where the ingredients section starts (first ingredients/steps/notes block).
+    section_start = _first_ingredient_index(recipe.blocks)
 
     # ---- Header stack (top-left): title, provenance, note, free text ----
     # Pre-section blocks flow in source order in ONE textbox. The header's
@@ -75,7 +91,7 @@ def render_pptx(
         and not _is_empty_text_block(b)
     ]
     header_box = slide.shapes.add_textbox(
-        Inches(cx), Inches(cy), Inches(_LEFT_COL_W), Inches(header_h)
+        Inches(cx), Inches(cy), Inches(header_w), Inches(header_h)
     )
     header_tf = header_box.text_frame
     header_tf.word_wrap = True
@@ -95,16 +111,11 @@ def render_pptx(
         header_tf.text = recipe.title
 
     # ---- Hero image (top-right) ----
-    first_image = next((b.image for b in recipe.blocks if b.kind == "image"), None)
-    right_col_x = cx + cw - _IMAGE_MAX_W
     if first_image:
-        width_emu, height_emu = _scaled_image_shape(
-            first_image, Inches(_IMAGE_MAX_W), Inches(_IMAGE_MAX_H)
-        )
         pptx_add_image(
             slide,
             first_image,
-            Inches(right_col_x),
+            Inches(image_left),
             Inches(cy),
             width=width_emu,
             height=height_emu,
