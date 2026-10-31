@@ -12,9 +12,10 @@ from docbuilder.context import BuildContext
 from docbuilder.ir.models import Block, Recipe
 from docbuilder.render.continuation import pptx_continuation_slide
 from docbuilder.render.faithful import pptx_add_blocks, pptx_add_image
-from docbuilder.render.header_group import _HEADER_BLANK_PT, header_groups
+from docbuilder.render.header_group import _HEADER_BLANK_PT, header_sections
 from docbuilder.render.simple_pages import (  # noqa: F401 — re-exports kept for tests
     _is_empty_text_block,
+    flow_height_in,
     ingredient_groups_for_recipe as _ingredient_groups,
     plan_simple_pages,
 )
@@ -27,6 +28,12 @@ _LEFT_COL_W = 3.3
 _IMAGE_MAX_W = 3.5
 _IMAGE_MAX_H = 3.0
 _HEADER_IMAGE_GAP = 0.2
+
+# Full-width note band (per-recipe "note_full_width" special case): extra
+# height padding for the band's box, and the gap anchoring it right below
+# the header content (and before the ingredients section that follows it).
+_NOTE_BAND_PAD_IN = 0.1
+_NOTE_BAND_GAP_IN = 0.15
 
 _PAGE_SIZE = (_SLIDE_W, _SLIDE_H)
 
@@ -64,7 +71,14 @@ def render_pptx(
         split=ctx.config.templates.split,
     )
 
-    _render_first_slide(presentation, recipe, plan.first, margins, roomy=bool(plan.continuations))
+    _render_first_slide(
+        presentation,
+        recipe,
+        plan.first,
+        margins,
+        roomy=bool(plan.continuations),
+        note_full_width=ctx.config.templates.note_full_width.get(recipe.recipe_id, False),
+    )
     for continuation in plan.continuations:
         pptx_continuation_slide(recipe, continuation, presentation, margins, _PAGE_SIZE)
 
@@ -91,12 +105,17 @@ def _render_first_slide(
     first,
     margins: Margins,
     roomy: bool = False,
+    note_full_width: bool = False,
 ) -> None:
     """Add the page-1 slide with the reference simple recipe layout.
 
     ``roomy`` is set when the recipe splits across pages: page 1 then
     follows the original print (no reserved empty ingredient region, no
     5in steps-box cap) instead of the single-page shrink-to-fit geometry.
+    ``note_full_width`` (per-recipe config) renders the header's free-text
+    note (anecdote) as a full-width band anchored directly below the
+    header content (title column / hero image), with the ingredients
+    section following it, instead of inside the narrow header column.
     """
     cx, cy, cw, ch = _content_box(margins)
 
@@ -127,16 +146,25 @@ def _render_first_slide(
     # Pre-section blocks flow in source order in ONE textbox. The header's
     # sections (title / provenance / note) are always separated by one blank
     # line of _HEADER_BLANK_PT height — boundary paragraphs get their spacing
-    # overridden; inside a section the source spacing stands.
+    # overridden; inside a section the source spacing stands. The note
+    # section leaves the column when ``note_full_width`` is set: it renders
+    # as its own full-width band below the header zone instead.
     header_blocks = first.header_blocks
+    titles, provenance, notes = header_sections(header_blocks)
+    if note_full_width and notes:
+        column_groups = [g for g in (titles, provenance) if g]
+        note_blocks: list[Block] = list(notes)
+    else:
+        column_groups = [g for g in (titles, provenance, notes) if g]
+        note_blocks = []
     header_box = slide.shapes.add_textbox(
         Inches(cx), Inches(cy), Inches(header_w), Inches(header_h)
     )
     header_tf = header_box.text_frame
     header_tf.word_wrap = True
     par_count = len(header_tf.paragraphs)
-    for g_idx, group in enumerate(header_groups(header_blocks)):
-        assert group, "header_groups only yields non-empty groups"
+    for g_idx, group in enumerate(column_groups):
+        assert group, "header column groups are non-empty"
         pptx_add_blocks(header_tf, group)
         paragraphs = header_tf.paragraphs
         if g_idx:
@@ -159,6 +187,26 @@ def _render_first_slide(
             width=width_emu,
             height=height_emu,
         )
+
+    # ---- Full-width note band (per-recipe special case) ----
+    # Anchored directly below the header content — the title column or the
+    # hero image, whichever ends lower — so the note sits where the
+    # anecdote appears in other recipes (near the top), not at the fixed
+    # header-zone bottom. The ingredients section follows the band.
+    if note_blocks:
+        column_h = flow_height_in([b for group in column_groups for b in group], header_w)
+        if len(column_groups) > 1:
+            # The renderer inserts one blank line between header sections.
+            column_h += (len(column_groups) - 1) * _HEADER_BLANK_PT / 72.0
+        image_bottom = (cy + height_emu / 914400.0) if first_image else cy
+        note_y = max(cy + column_h, image_bottom) + _NOTE_BAND_GAP_IN
+        note_h = flow_height_in(note_blocks, cw) + _NOTE_BAND_PAD_IN
+        note_box = slide.shapes.add_textbox(Inches(cx), Inches(note_y), Inches(cw), Inches(note_h))
+        note_tf = note_box.text_frame
+        note_tf.word_wrap = True
+        note_tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+        pptx_add_blocks(note_tf, note_blocks)
+        ingredients_y = note_y + note_h + _NOTE_BAND_GAP_IN
 
     # ---- Ingredients: groups of (heading, items) ----
     # A source with several ingredient lists (e.g. "Ingrédients de la salade"

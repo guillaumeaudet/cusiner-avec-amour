@@ -122,3 +122,22 @@ color = "#3A7CA5"
     config = load_docbuilder_toml(path)
     # Extra key is ignored (pydantic default), so the config still loads.
     assert config.source.root == Path("data/Recettes")
+
+
+def test_note_full_width_table_parses(tmp_path: Path) -> None:
+    """[templates.note_full_width] maps recipe ids to a boolean flag."""
+    config_text = """
+[source]
+root = "data/Recettes"
+
+[templates.note_full_width]
+"Burger au poulet sur le BBQ" = true
+"Autre recette" = false
+"""
+    path = tmp_path / "note_config.toml"
+    path.write_text(config_text, encoding="utf-8")
+    config = load_docbuilder_toml(path)
+    assert config.templates.note_full_width == {
+        "Burger au poulet sur le BBQ": True,
+        "Autre recette": False,
+    }

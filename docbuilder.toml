@@ -30,6 +30,14 @@ default = "simple"
 [templates.recipes]
 # Example: "tarte-ancienne" = "simple"
 
+# Full-width note special case: the recipe's free-text header note (the
+# anecdote under the provenance line) renders across the whole page width,
+# in a band directly below the title/hero-image header content, instead of
+# inside the narrow left header column (simple template, PPTX slides; the
+# HTML preview already flows it full width).
+[templates.note_full_width]
+"Burger au poulet sur le BBQ" = true
+
 # Typography tokens — chrome only.
 # These values match the built-in fallback defaults. They are applied ONLY to
 # generated content with no source formatting to reproduce (section-divider

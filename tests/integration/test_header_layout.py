@@ -9,7 +9,7 @@ from pathlib import Path
 from docx import Document
 from docx.shared import Pt as DocxPt
 from pptx import Presentation
-from pptx.util import Pt
+from pptx.util import Inches, Pt
 from typer.testing import CliRunner
 
 from docbuilder.cli import app
@@ -58,7 +58,7 @@ def test_pptx_header_sections_separated_by_12pt_blank_line(tmp_path: Path) -> No
 root = "{recettes}"
 
 [output]
-dir = "{tmp_path / '.build/book'}"
+dir = "{tmp_path / ".build/book"}"
 
 [templates]
 default = "simple"
@@ -100,7 +100,7 @@ def test_html_header_sections_separated_by_12pt_blank_line(tmp_path: Path) -> No
 root = "{recettes}"
 
 [output]
-dir = "{tmp_path / '.build/book'}"
+dir = "{tmp_path / ".build/book"}"
 
 [templates]
 default = "simple"
@@ -115,9 +115,7 @@ order = ["Recettes"]
     assert result.exit_code == 0, result.output
 
     page = next(
-        p
-        for p in (tmp_path / ".build/book/pages").rglob("*.html")
-        if p.name != "index.html"
+        p for p in (tmp_path / ".build/book/pages").rglob("*.html") if p.name != "index.html"
     )
     text = page.read_text(encoding="utf-8")
     # Provenance sits in the subtitle div; the blank line is its margin-top,
@@ -127,6 +125,68 @@ order = ["Recettes"]
     assert "margin-bottom: 0.0pt" in text
     intro = text.split('class="recipe-intro"')[1]
     assert "margin-top: 12.0pt" in intro
+
+
+def test_note_full_width_renders_note_across_the_page(tmp_path: Path) -> None:
+    """With note_full_width, the note leaves the header column for a
+    full-width band between the header zone and the ingredients."""
+    doc = Document()
+    doc.add_paragraph("Burger test", style="Title")
+    doc.add_paragraph("RECETTE DE QUELQU’UN")
+    doc.add_paragraph(
+        "Lors de notre voyage en camping, nous sommes allés dîner avec la "
+        "petite cousine de Denis. Elle nous avait fait ces délicieux burgers."
+    )
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("Poulet", style="List Bullet")
+    doc.add_paragraph("Pains", style="List Bullet")
+    doc.add_paragraph("Préparation")
+    doc.add_paragraph("Cuire.", style="List Number")
+    doc_path = tmp_path / "Recettes" / "Recettes" / "Burger test.docx"
+    doc_path.parent.mkdir(parents=True)
+    doc.save(str(doc_path))
+
+    recettes = tmp_path / "Recettes"
+    config = tmp_path / "docbuilder.toml"
+    config.write_text(
+        f"""
+[source]
+root = "{recettes}"
+
+[output]
+dir = "{tmp_path / ".build/book"}"
+
+[templates]
+default = "simple"
+
+[templates.note_full_width]
+"Burger test" = true
+
+[toc]
+order = ["Recettes"]
+""",
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
+    slide = _recipe_slide(prs, "Burger")
+    header_texts = "\n".join(p.text for p in _header_paragraphs(slide))
+    assert "voyage en camping" not in header_texts
+
+    content_w = Inches(8.5 - 0.75 - 0.75)
+    note_shapes = [
+        s for s in slide.shapes if s.has_text_frame and "voyage en camping" in s.text_frame.text
+    ]
+    assert len(note_shapes) == 1
+    note_shape = note_shapes[0]
+    # The band spans the whole content width, anchored right below the
+    # header content (here: no image, so the title + provenance column) —
+    # well above the fixed header-zone bottom (0.75 + 3.1) it used to sit at.
+    assert note_shape.width == content_w
+    assert note_shape.top < Inches(0.75 + 3.1)
 
 
 def test_split_title_keeps_blank_line_before_subtitle(tmp_path: Path) -> None:
@@ -150,7 +210,7 @@ def test_split_title_keeps_blank_line_before_subtitle(tmp_path: Path) -> None:
 root = "{recettes}"
 
 [output]
-dir = "{tmp_path / '.build/book'}"
+dir = "{tmp_path / ".build/book"}"
 
 [templates]
 default = "simple"

@@ -61,8 +61,13 @@ class TemplatesConfig(BaseModel):
     # page onto "(suite)" continuation slides/pages; "off" keeps one recipe
     # on one page (text shrinks to fit at open time in PowerPoint).
     split: Literal["auto", "off"] = "auto"
+    # Recipes whose free-text header note (anecdote) renders as a full-width
+    # band directly below the header content (title column / hero image)
+    # instead of inside the narrow header column beside the image (simple
+    # layout, PPTX). The HTML preview always flows the note full width.
+    note_full_width: dict[str, bool] = {}
 
-    @field_validator("folders", "recipes", mode="before")
+    @field_validator("folders", "recipes", "note_full_width", mode="before")
     @classmethod
     def _normalize_keys(cls, value: object) -> object:
         if not isinstance(value, dict):

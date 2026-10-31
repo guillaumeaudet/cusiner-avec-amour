@@ -1,7 +1,7 @@
 """Unit tests for header-section grouping (title / provenance / note)."""
 
 from docbuilder.ir.models import Block
-from docbuilder.render.header_group import _HEADER_BLANK_PT, header_groups
+from docbuilder.render.header_group import _HEADER_BLANK_PT, header_groups, header_sections
 
 
 def test_title_origin_note_groups() -> None:
@@ -76,6 +76,18 @@ def test_no_provenance_falls_through_to_note() -> None:
 def test_single_note_only_group() -> None:
     blocks = [Block(role="body", text="Que du texte.")]
     assert header_groups(blocks) == ([Block(role="body", text="Que du texte.")],)
+
+
+def test_header_sections_keeps_empty_sections_in_place() -> None:
+    """header_sections exposes each section explicitly (possibly empty)."""
+    blocks = [
+        Block(role="title", text="Velouté"),
+        Block(role="body", text="Simple et rapide."),
+    ]
+    titles, provenance, notes = header_sections(blocks)
+    assert [b.text for b in titles] == ["Velouté"]
+    assert provenance == []
+    assert [b.text for b in notes] == ["Simple et rapide."]
 
 
 def test_blank_line_height_is_twelve_points() -> None:
