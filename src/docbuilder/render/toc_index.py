@@ -10,7 +10,10 @@ hang their bullet left of a common text margin, and the text snaps to that
 margin with a left tab — so a wrapped line aligns under the entry text
 instead of at the slide edge. The "N." row numbering is dropped and each
 entry line that matched a recipe gains its deck page number (also black)
-after a right-aligned tab stop. Text wraps short of a reserved right zone,
+after a right-aligned tab stop. Every entry row renders bold whatever its
+source runs' weight: the source's entries are bold, and rows that lost
+their bold in a stray edit are normalized so the whole column reads even.
+Text wraps short of a reserved right zone,
 so even the longest entry leaves the page number clear. No hyperlinks,
 matching the printed-book usage. Unmatched entries keep their line but no
 page number.
@@ -297,19 +300,22 @@ def _bulletize_entry_runs(
     The bullet run ends with a tab: a left tab stop at the entry text margin
     snaps the text to exactly where wrapped lines align, whatever the
     bullet's rendered width. The line's colour is the first explicit colour
-    found; the bullet inherits the first content run's font and weight, the
-    item text (and the page number appended later) goes black.
+    found; the bullet inherits the first content run's font, and every row
+    renders bold — the source's entries are bold, and rows that lost their
+    bold in a stray edit are normalized (even a run that says bold=False),
+    so the column reads even. The item text (and the page number appended
+    later) goes black.
     """
     if not runs:
         return runs
     color = next((spec.color for spec in runs if spec.color is not None), None)
-    bullet = replace(runs[0], text=_ENTRY_BULLET + "\t", color=color)
+    bullet = replace(runs[0], text=_ENTRY_BULLET + "\t", color=color, bold=True)
 
     out: list[IndexRun] = []
     for i, spec in enumerate(runs):
         text = spec.text.lstrip(" ") if i == 0 else spec.text
         if text:
-            out.append(replace(spec, text=text, color=_ENTRY_BLACK))
+            out.append(replace(spec, text=text, color=_ENTRY_BLACK, bold=True))
     return (bullet, *out)
 
 
@@ -344,9 +350,24 @@ def _pour_runs(paragraph: Any, line: IndexFlowLine) -> None:
             font.color.rgb = RGBColor.from_string(spec.color)  # type: ignore[no-untyped-call]
 
 
+def _line_text_size_pt(line: IndexFlowLine, /) -> float:
+    """Size the page number renders at: the line's visible-text size.
+
+    Mirrors ``read_index_flow``'s classification: the largest explicit size
+    among runs with visible text, else the paragraph-mark size. Blank runs —
+    layout relics such as the source's hand-typed indent stored as an all-space
+    run at another size — carry no item text and must not size the number,
+    or one number towers over an otherwise even column.
+    """
+    sizes = [r.size_pt for r in line.runs if r.size_pt is not None and r.text.strip()]
+    return max(sizes) if sizes else line.mark_size_pt
+
+
 def _append_number(paragraph: Any, line: IndexFlowLine, number: int, tab_pos_emu: int) -> None:
-    """Right-tab plus the deck page number, set in the entry's font/weight
-    but black, matching the recoloured item text."""
+    """Right-tab plus the deck page number, bold and black like every entry
+    row, matching the recoloured item text. The size is the entry's
+    visible-text size (``_line_text_size_pt``), not the line's tallest run:
+    blank spacing runs must not inflate the number."""
     from pptx.dml.color import RGBColor
     from pptx.util import Pt
 
@@ -354,13 +375,12 @@ def _append_number(paragraph: Any, line: IndexFlowLine, number: int, tab_pos_emu
     run = paragraph.add_run()
     run.text = f"\t{number}"
     font = run.font
-    font.size = Pt(line_height_pt(line) / _LEADING)
+    font.size = Pt(_line_text_size_pt(line))
+    font.bold = True
     styled = next((spec for spec in reversed(line.runs) if spec.text.strip()), None)
     if styled is not None:
         if styled.font is not None:
             font.name = styled.font
-        if styled.bold is not None:
-            font.bold = styled.bold
         if styled.italic is not None:
             font.italic = styled.italic
         font.color.rgb = RGBColor.from_string(_ENTRY_BLACK)  # type: ignore[no-untyped-call]

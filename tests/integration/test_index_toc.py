@@ -6,6 +6,7 @@ deck page number appended to matched entry lines (right tab, entry-styled,
 no hyperlinks).
 """
 
+import re
 from pathlib import Path
 
 from docx import Document
@@ -238,3 +239,125 @@ def test_long_toc_entry_wraps_clear_of_the_number(tmp_path: Path) -> None:
         p for p in shape.text_frame.paragraphs if any(long_title[:8] in r.text for r in p.runs)
     )
     assert "\t" in entry.runs[-1].text
+
+
+def test_toc_number_size_ignores_blank_spacing_runs(tmp_path: Path) -> None:
+    """The page number sizes to its entry's visible text.
+
+    The source's hand-typed indent can survive as an all-space run at another
+    size (16pt) before the 12pt item text; that layout relic must not size
+    the number, or one number towers over an otherwise even column.
+    """
+    recettes = tmp_path / "Recettes"
+    recettes.mkdir()
+    _write_docx(recettes / "Poulet roti.docx", "Poulet rôti", ["Sel"], ["Cuire"])
+    _write_docx(recettes / "Mousse.docx", "Mousse", ["Chocolat"], ["Battre"])
+    doc = Document()
+    heading = doc.add_paragraph("PLATS")
+    heading.runs[0].font.size = DocxPt(16)
+    entry1 = doc.add_paragraph()
+    spacer = entry1.add_run("                    ")  # hand-typed indent, 16pt
+    spacer.font.size = DocxPt(16)
+    run = entry1.add_run("1. POULET RÔTI")
+    run.font.size = DocxPt(12)
+    run.font.bold = True
+    run.font.name = "Georgia"
+    entry2 = doc.add_paragraph("2. MOUSSE")
+    entry2.runs[0].font.size = DocxPt(12)
+    entry2.runs[0].font.bold = True
+    entry2.runs[0].font.name = "Georgia"
+    index = tmp_path / "INDEX RECETTES.docx"
+    doc.save(str(index))
+    config = _index_config(tmp_path, index)
+
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
+    toc_slide = prs.slides[1]  # slide 0 is the book-opening blank
+
+    numbered = [
+        p
+        for p in toc_slide.shapes[0].text_frame.paragraphs
+        if p.runs and re.fullmatch(r"\t\d+", p.runs[-1].text)
+    ]
+    assert len(numbered) == 2
+    # Both numbers share the item text's size — the 16pt blank spacer run is
+    # a layout relic, not item text, so it must not inflate the number.
+    assert [
+        (p.runs[-1].font.name, p.runs[-1].font.size.pt if p.runs[-1].font.size else None)
+        for p in numbered
+    ] == [("Georgia", 12.0), ("Georgia", 12.0)]
+
+    # The spacer run never renders: the relic entry's runs are bullet, text
+    # and number only (all 12pt).
+    relic = next(
+        p
+        for p in toc_slide.shapes[0].text_frame.paragraphs
+        if p.runs and any(r.text.strip() == "POULET RÔTI" for r in p.runs)
+    )
+    assert [(r.text, r.font.size.pt if r.font.size else None) for r in relic.runs] == [
+        (_ENTRY_BULLET + "\t", 12.0),
+        ("POULET RÔTI", 12.0),
+        (relic.runs[-1].text, 12.0),
+    ]
+
+
+def test_toc_rows_render_bold(tmp_path: Path) -> None:
+    """Every entry row renders bold: bullet, item text and page number.
+
+    The source's entries are bold; rows that lost their bold formatting in a
+    stray edit (run bold unset, or even explicitly off) are normalized so
+    the whole column reads even. Section headings keep the source's own
+    weight.
+    """
+    recettes = tmp_path / "Recettes"
+    recettes.mkdir()
+    _write_docx(recettes / "Poulet roti.docx", "Poulet rôti", ["Sel"], ["Cuire"])
+    _write_docx(recettes / "Mousse.docx", "Mousse", ["Chocolat"], ["Battre"])
+    _write_docx(recettes / "Tarte.docx", "Tarte", ["Pâte"], ["Cuire"])
+    doc = Document()
+    heading = doc.add_paragraph("PLATS")
+    heading.runs[0].font.size = DocxPt(16)
+    entry1 = doc.add_paragraph("1. POULET RÔTI")  # intact: explicit bold
+    entry1.runs[0].font.size = DocxPt(12)
+    entry1.runs[0].font.bold = True
+    entry1.runs[0].font.name = "Georgia"
+    entry2 = doc.add_paragraph("2. MOUSSE")  # stray edit: no run bold at all
+    entry2.runs[0].font.size = DocxPt(12)
+    entry2.runs[0].font.name = "Georgia"
+    entry3 = doc.add_paragraph("3. TARTE")  # stray edit: bold explicitly off
+    entry3.runs[0].font.size = DocxPt(12)
+    entry3.runs[0].font.bold = False
+    entry3.runs[0].font.name = "Georgia"
+    index = tmp_path / "INDEX RECETTES.docx"
+    doc.save(str(index))
+    config = _index_config(tmp_path, index)
+
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
+    toc_slide = prs.slides[1]  # slide 0 is the book-opening blank
+
+    numbered = [
+        p
+        for p in toc_slide.shapes[0].text_frame.paragraphs
+        if p.runs and re.fullmatch(r"\t\d+", p.runs[-1].text)
+    ]
+    assert len(numbered) == 3
+    # Every row: bullet, item text and number are all bold (True), whatever
+    # the source run said.
+    assert [[bool(r.font.bold) for r in p.runs] for p in numbered] == [
+        [True, True, True],
+        [True, True, True],
+        [True, True, True],
+    ]
+
+    # The section heading keeps the source's own weight (bold was never set).
+    heading_para = next(
+        p
+        for p in toc_slide.shapes[0].text_frame.paragraphs
+        if p.runs and p.runs[0].text.strip() == "PLATS"
+    )
+    assert heading_para.runs[0].font.bold is None
