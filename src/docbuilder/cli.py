@@ -90,7 +90,7 @@ def build(
             for section in tree.sections:
                 for stub in section.recipes:
                     try:
-                        recipe = parse_recipe(stub, inner_ctx.paths.images)
+                        recipe = parse_recipe(stub, inner_ctx.paths.images, config)
                     except Exception as exc:
                         console.print(
                             f"[bold red]Failed to parse {stub.source_path}:[/bold red] {exc}"
@@ -159,7 +159,7 @@ def validate(
     """Print parsed IR for a single .docx file as pretty JSON."""
     logger = get_logger(verbose=verbose, quiet=quiet)
     try:
-        load_docbuilder_toml(config_path)
+        config = load_docbuilder_toml(config_path)
     except ConfigError as exc:
         console.print(f"[bold red]Config error:[/bold red] {exc.message}")
         raise typer.Exit(code=2) from exc
@@ -172,7 +172,7 @@ def validate(
             section_name="",
             is_legacy=False,
         )
-        recipe = parse_recipe(stub, tmpdir)
+        recipe = parse_recipe(stub, tmpdir, config)
     except Exception as exc:
         console.print_exception()
         raise typer.Exit(code=1) from exc

@@ -8,7 +8,9 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Pt as DocxPt
 from docx.shared import RGBColor as DocxRGB
 
+from docbuilder.config import Config, SourceConfig
 from docbuilder.ingest.book_tree import RecipeStub
+from docbuilder.ir import Recipe
 from docbuilder.ir.parser import parse_recipe
 
 
@@ -444,3 +446,174 @@ def test_page_break_before_property_flags_its_own_block(tmp_path: Path) -> None:
     by_text = {b.text: b for b in recipe.blocks if b.text}
     assert by_text["Étapes"].page_break_before is False
     assert by_text["Cuire."].page_break_before is True
+
+
+# ---------------------------------------------------------------------------
+# Title spacing normalization (config.templates.title_spacing)
+# ---------------------------------------------------------------------------
+
+
+def _title_config(mode: str, recipes: list[str] | None = None) -> Config:
+    config = Config(source=SourceConfig(root=Path("data")))
+    config.templates.title_spacing = mode
+    if recipes is not None:
+        config.templates.title_spacing_recipes = recipes
+    return config
+
+
+def _spacing_doc() -> Document:
+    """A title carrying direct spacing outside the corpus Title-style
+    pattern (0pt before / 1.15 line), as authored in some source files."""
+    doc = Document()
+    para = doc.add_paragraph("Popsicle au Jello")
+    para.paragraph_format.space_before = DocxPt(0)
+    para.paragraph_format.line_spacing = 1.15
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("Jello", style="List Bullet")
+    return doc
+
+
+def _parse_with_config(tmp_path: Path, doc: Document, config: Config | None) -> Recipe:
+    docx_path = tmp_path / "sample.docx"
+    doc.save(str(docx_path))
+    stub = RecipeStub(recipe_id="sample", source_path=docx_path, section_name="", is_legacy=False)
+    return parse_recipe(stub, tmp_path / "images", config)
+
+
+def test_title_spacing_off_keeps_source(tmp_path: Path) -> None:
+    """Without the policy, the source's own title spacing stands."""
+    recipe = _parse_with_config(tmp_path, _spacing_doc(), None)
+    title = recipe.blocks[0]
+    assert title.role == "title"
+    assert title.space_before_pt == 0.0
+    assert title.line_spacing == 1.15
+
+
+def test_title_spacing_all_normalizes(tmp_path: Path) -> None:
+    """Policy "all" gives the title the canonical Title-style spacing."""
+    recipe = _parse_with_config(tmp_path, _spacing_doc(), _title_config("all"))
+    title = recipe.blocks[0]
+    assert title.role == "title"
+    assert title.space_before_pt == 5.0
+    assert title.line_spacing == 1.0
+    assert title.line_spacing_exact_pt is None
+    # Only paragraph spacing is touched: text and runs stay faithful.
+    assert title.text == "Popsicle au Jello"
+    assert title.runs[0].text == "Popsicle au Jello"
+
+
+def test_title_spacing_exact_line_spacing_replaced(tmp_path: Path) -> None:
+    """An exact line-height override on the title clears in favor of 1.0×."""
+    doc = Document()
+    para = doc.add_paragraph("Popsicle au Jello")
+    para.paragraph_format.line_spacing = DocxPt(18)  # exact 18pt
+    recipe = _parse_with_config(tmp_path, doc, _title_config("all"))
+    title = recipe.blocks[0]
+    assert title.line_spacing == 1.0
+    assert title.line_spacing_exact_pt is None
+
+
+def test_title_spacing_allowlist_matches_recipe_id(tmp_path: Path) -> None:
+    """Policy "allowlist" normalizes only the listed recipe_ids."""
+    listed = _parse_with_config(tmp_path, _spacing_doc(), _title_config("allowlist", ["sample"]))
+    assert listed.blocks[0].space_before_pt == 5.0
+    assert listed.blocks[0].line_spacing == 1.0
+
+    other = _parse_with_config(
+        tmp_path, _spacing_doc(), _title_config("allowlist", ["autre recette"])
+    )
+    assert other.blocks[0].space_before_pt == 0.0
+    assert other.blocks[0].line_spacing == 1.15
+
+
+def test_title_spacing_merges_and_normalizes_all_pieces(tmp_path: Path) -> None:
+    """A same-size split title (explicit sizes) merges and normalizes."""
+    doc = Document()
+    t1 = doc.add_paragraph()
+    t1.add_run("Sauce pour ").font.size = DocxPt(32)
+    p1 = t1.paragraph_format
+    p1.space_before = DocxPt(0)
+    p1.line_spacing = 1.15
+    t2 = doc.add_paragraph()
+    t2.add_run("fondue").font.size = DocxPt(32)
+    p2 = t2.paragraph_format
+    p2.space_before = DocxPt(24)
+    p2.line_spacing = 1.5
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("Ail", style="List Bullet")
+
+    recipe = _parse_with_config(tmp_path, doc, _title_config("all"))
+    assert recipe.title == "Sauce pour fondue"
+    # The pieces merged into one displayed block: one paragraph, all runs.
+    title_blocks = [b for b in recipe.blocks[:2] if b.role == "title"]
+    assert len(title_blocks) == 1
+    title = title_blocks[0]
+    assert title.space_before_pt == 5.0
+    assert title.line_spacing == 1.0
+    assert [run.text for run in title.runs] == ["Sauce pour ", "fondue"]
+
+
+def test_title_spacing_merges_style_split_title(tmp_path: Path) -> None:
+    """Title-styled wrapped lines ("Vinaigrette " / "secrète pour " / ...)
+    merge into a single flowing title instead of stacked headings."""
+    doc = Document()
+    doc.add_paragraph("Vinaigrette ", style="Title")
+    doc.add_paragraph("secrète pour ", style="Title")
+    doc.add_paragraph("salade de chou", style="Title")
+    doc.add_paragraph("RECETTE DE CAROLE")
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("Mayonnaise", style="List Bullet")
+
+    recipe = _parse_with_config(tmp_path, doc, _title_config("all"))
+    assert recipe.title == "Vinaigrette secrète pour salade de chou"
+    title_blocks = [b for b in recipe.blocks[:4] if b.role == "title"]
+    assert len(title_blocks) == 1
+    title = title_blocks[0]
+    assert title.runs[0].text == "Vinaigrette "
+    assert title.space_before_pt == 5.0
+    assert title.line_spacing == 1.0
+
+
+def test_title_spacing_merges_spaceless_wrap(tmp_path: Path) -> None:
+    """Wrap boundaries without a space ("Boulettes aux " / "carottes et aux"
+    / "tomates" — the export dropped it) still merge into one title."""
+    doc = Document()
+    doc.add_paragraph("Boulettes aux ", style="Title")
+    doc.add_paragraph("carottes et aux", style="Title")
+    doc.add_paragraph("tomates", style="Title")
+    doc.add_paragraph("RECETTE DE FLORENCE")
+    doc.add_paragraph("Ingrédients")
+
+    recipe = _parse_with_config(tmp_path, doc, _title_config("all"))
+    assert recipe.title == "Boulettes aux carottes et aux tomates"
+    assert len([b for b in recipe.blocks[:3] if b.role == "title"]) == 1
+    # The missing wrap space is supplied at the boundary.
+    title = recipe.blocks[0]
+    assert title.text == "Boulettes aux carottes et aux tomates"
+
+
+def test_title_spacing_attribution_stops_merge(tmp_path: Path) -> None:
+    """An attribution line demoted to body breaks the contiguous run."""
+    doc = Document()
+    doc.add_paragraph("Limonade ", style="Title")
+    doc.add_paragraph("maison", style="Title")
+    doc.add_paragraph("RECETTE DE ROLAND", style="Title")
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("Citron", style="List Bullet")
+
+    recipe = _parse_with_config(tmp_path, doc, _title_config("all"))
+    assert recipe.title == "Limonade maison"
+    assert len([b for b in recipe.blocks[:3] if b.role == "title"]) == 1
+
+
+def test_title_spacing_off_keeps_split_pieces(tmp_path: Path) -> None:
+    """Faithful mode never merges: pieces flow from the source 1:1."""
+    doc = Document()
+    doc.add_paragraph("Vinaigrette ", style="Title")
+    doc.add_paragraph("secrète pour ", style="Title")
+    doc.add_paragraph("salade de chou", style="Title")
+    doc.add_paragraph("Ingrédients")
+
+    recipe = _parse_with_config(tmp_path, doc, None)
+    assert all(b.role == "title" for b in recipe.blocks[:3])
+    assert recipe.blocks[1].text == "secrète pour "

@@ -26,6 +26,14 @@ page_height_in = 11
 
 [templates]
 default = "simple"
+# Title spacing normalization: "off" keeps each source .docx's own title
+# spacing; "all" gives every recipe title the canonical Title-style spacing
+# (5pt before, single line); "allowlist" normalizes only recipes listed in
+# [templates] title_spacing_recipes below.
+title_spacing = "all"
+# Allowlist for title_spacing = "allowlist" (keys are recipe_ids, i.e.
+# source file stems):
+# title_spacing_recipes = ["Potage exotique aux carottes"]
 
 [templates.recipes]
 # Example: "tarte-ancienne" = "simple"

@@ -20,6 +20,58 @@ def test_default_config_from_docbuilder_toml(tmp_path: Path) -> None:
     assert config.toc.order[0] == "Entrées"
 
 
+def test_title_spacing_shipped_enabled_for_all() -> None:
+    """The shipped build enables title spacing normalization for all recipes."""
+    config = load_docbuilder_toml(Path("docbuilder.toml"))
+    assert config.templates.title_spacing == "all"
+
+
+def test_title_spacing_default_off() -> None:
+    """Without the [templates] key, normalization is disabled."""
+    config_text = "[source]\nroot = 'data'\n"
+    path = Path("title_spacing_default.toml")
+    path.write_text(config_text, encoding="utf-8")
+    try:
+        config = load_docbuilder_toml(path)
+        assert config.templates.title_spacing == "off"
+        assert config.templates.title_spacing_recipes == []
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_title_spacing_invalid_value_raises() -> None:
+    config_text = "[source]\nroot = 'data'\n\n[templates]\ntitle_spacing = 'sometimes'\n"
+    path = Path("title_spacing_invalid.toml")
+    path.write_text(config_text, encoding="utf-8")
+    try:
+        with pytest.raises(ConfigError):
+            load_docbuilder_toml(path)
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_title_spacing_recipes_nfc_normalized() -> None:
+    """List entries are NFC-normalized, like the other per-recipe keys."""
+    nfd_title = unicodedata.normalize("NFD", "Potage à la courge butternut")
+    nfc_title = unicodedata.normalize("NFC", "Potage à la courge butternut")
+    assert nfd_title != nfc_title
+    config_text = f"""
+[source]
+root = 'data'
+
+[templates]
+title_spacing = 'allowlist'
+title_spacing_recipes = ['{nfd_title}']
+"""
+    path = Path("title_spacing_nfd.toml")
+    path.write_text(config_text, encoding="utf-8")
+    try:
+        config = load_docbuilder_toml(path)
+        assert config.templates.title_spacing_recipes == [nfc_title]
+    finally:
+        path.unlink(missing_ok=True)
+
+
 def test_missing_source_table_raises() -> None:
     """A TOML without [source] must raise a clear ConfigError."""
     config_text = "[output]\ndir = '.build/book'\n"

@@ -12,6 +12,7 @@ from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 from lxml import etree  # type: ignore[import-untyped]
 
+from docbuilder.config import Config
 from docbuilder.ingest.book_tree import RecipeStub
 from docbuilder.ir.images import extract_images
 from docbuilder.ir.models import Alignment, Block, Image, Recipe, SourcePage, TextRun
@@ -19,6 +20,16 @@ from docbuilder.ir.section_role import Role, infer_role, is_source_attribution
 
 _SECTION_LIMIT: set[Role] = {"ingredients", "steps", "notes", "heading_1", "heading_2"}
 _TITLE_EXPLICIT_PT = 28.0  # Word's Title-style default size
+
+# Canonical title spacing applied when ``config.templates.title_spacing``
+# is enabled: the corpus Title-style values (w:before="100" twips,
+# w:line="240" auto) that the dominant source pattern already carries.
+# This keeps every title in the book on the same baseline regardless of
+# how its source file was authored ("Potage exotique aux carottes"
+# carries direct spacing before=0/line=1.15 where siblings inherit
+# Title's 5pt/1.0).
+_TITLE_SPACE_BEFORE_PT = 5.0
+_TITLE_LINE_SPACING = 1.0
 
 # A trailing "(2 pages)"-style page-count marker in the title. It is layout
 # metadata, not display text: parsed into ``Recipe.page_hint`` and stripped
@@ -481,11 +492,109 @@ def _blocks_from_tables(doc: Any) -> list[Block]:
     return blocks
 
 
-def parse_recipe(stub: RecipeStub, images_dir: Path) -> Recipe:
+def _title_piece_indices(
+    blocks: list[Block], title_index: int, zone_end: int, size_pieces: list[int]
+) -> list[int]:
+    """Collect the block indices that make up the displayed title.
+
+    Two sources of split titles: same-size run-continuation lines already
+    joined for ``recipe.title`` (``size_pieces``), and consecutive Title-
+    styled paragraphs the source wrapped into (style-derived). Adjacent
+    title-styled runs in the corpus are always wraps (attribution lines are
+    demoted to body before the scan), so plain contiguity of non-empty
+    title-role text blocks is the merge trigger; anything else (blank line,
+    other role, section heading) stops it.
+    """
+    if len(size_pieces) > 1:
+        return list(size_pieces)
+    indices = [title_index]
+    for i in range(title_index + 1, zone_end):
+        right = blocks[i]
+        if right.kind != "text" or not right.text.strip() or right.role != "title":
+            break
+        indices.append(i)
+    return indices
+
+
+def _merge_title_blocks(blocks: list[Block], indices: list[int]) -> None:
+    """Merge consecutive title blocks into one, keeping every run.
+
+    The pieces' runs concatenate in order (piece boundaries carry the wrap
+    space), so the rendered h1/paragraph flows the pieces together. When a
+    boundary lost its space in the source ("carottes et aux" / "tomates"),
+    one is supplied at the start of the next piece's first run. The merged
+    block keeps the first piece's paragraph formatting; spacing is
+    normalized afterwards by ``_normalize_title_spacing``.
+    """
+    first = blocks[indices[0]]
+    runs: list[TextRun] = []
+    merged_text = ""
+    for position, i in enumerate(indices):
+        piece = blocks[i]
+        piece_runs = list(piece.runs)
+        if (
+            position
+            and merged_text == merged_text.rstrip()
+            and (piece_runs and piece_runs[0].text.lstrip() == piece_runs[0].text)
+        ):
+            piece_runs[0] = piece_runs[0].model_copy(update={"text": f" {piece_runs[0].text}"})
+        runs.extend(piece_runs)
+        merged_text = "".join(run.text for run in runs)
+    blocks[indices[0]] = Block(
+        kind="text",
+        role="title",
+        text=merged_text,
+        runs=runs,
+        style_name=first.style_name,
+        alignment=first.alignment,
+        space_before_pt=first.space_before_pt,
+        space_after_pt=first.space_after_pt,
+        line_spacing=first.line_spacing,
+        line_spacing_exact_pt=first.line_spacing_exact_pt,
+        page_break_before=first.page_break_before,
+    )
+    for idx in reversed(indices[1:]):
+        del blocks[idx]
+
+
+def _normalize_title_spacing(blocks: list[Block], indices: list[int]) -> None:
+    """Normalize the title blocks' paragraph spacing to the canonical values.
+
+    Applied in place to the blocks whose indices make up the recipe title
+    (the promoted block and any same-size following pieces). Only paragraph
+    spacing is touched — runs, text and geometry stay faithful to the
+    source.
+    """
+    for idx in indices:
+        block = blocks[idx]
+        blocks[idx] = block.model_copy(
+            update={
+                "space_before_pt": _TITLE_SPACE_BEFORE_PT,
+                "line_spacing": _TITLE_LINE_SPACING,
+                "line_spacing_exact_pt": None,
+            }
+        )
+
+
+def _title_spacing_applies(config: Config | None, recipe_id: str) -> bool:
+    """Resolve the per-recipe title-spacing policy from the config."""
+    if config is None:
+        return False
+    policy = config.templates.title_spacing
+    if policy == "all":
+        return True
+    if policy == "allowlist":
+        return recipe_id in config.templates.title_spacing_recipes
+    return False
+
+
+def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = None) -> Recipe:
     """Parse a single .docx into a ``Recipe``.
 
     Images are extracted into ``images_dir``. Blocks are produced for paragraphs,
     then images (in file-appearance order), then table cells degraded to text.
+    When ``config`` selects ``templates.title_spacing``, the title blocks'
+    paragraph spacing is normalized to the canonical Title-style values.
     """
     doc = Document(str(stub.source_path))
     resolver = _FormatResolver(doc)
@@ -658,6 +767,21 @@ def parse_recipe(stub: RecipeStub, images_dir: Path) -> Recipe:
     # Promote the title block to the "title" role so templates can identify it.
     if title_index is not None:
         blocks[title_index].role = "title"
+
+    # Title spacing normalization (optional config): when the policy selects
+    # this recipe, the split title pieces merge into one block (one h1 /
+    # one slide paragraph — split pieces otherwise render as several stacked
+    # headings) and receive the canonical Title-style spacing so all titles
+    # sit identically, whatever the source file's own formatting.
+    if title_index is not None and _title_spacing_applies(config, stub.recipe_id):
+        display_pieces = _title_piece_indices(blocks, title_index, zone_end, piece_indices)
+        if len(display_pieces) > 1:
+            # The book label joins the pieces too (same convention as the
+            # size-split pass above), so the label and the displayed title
+            # agree. Computed before merging: the merge rewrites blocks.
+            title = " ".join(blocks[i].text.strip() for i in display_pieces)
+            _merge_title_blocks(blocks, display_pieces)
+        _normalize_title_spacing(blocks, [title_index])
 
     # Source page geometry (for split estimation): the body section whose
     # flow area is the largest. Word re-flowed the marked recipes on this

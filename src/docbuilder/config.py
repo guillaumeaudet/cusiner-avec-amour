@@ -66,6 +66,14 @@ class TemplatesConfig(BaseModel):
     # instead of inside the narrow header column beside the image (simple
     # layout, PPTX). The HTML preview always flows the note full width.
     note_full_width: dict[str, bool] = {}
+    # Title spacing normalization. "off" keeps each source .docx's own title
+    # paragraph spacing (faithful rendering); "all" normalizes every recipe's
+    # title to the corpus Title-style spacing (5pt before, single line
+    # spacing); "allowlist" normalizes only recipes listed in
+    # ``title_spacing_recipes`` (matched against the recipe_id, i.e. the
+    # file stem — same key style as ``templates.recipes``).
+    title_spacing: Literal["off", "all", "allowlist"] = "off"
+    title_spacing_recipes: list[str] = []
 
     @field_validator("folders", "recipes", "note_full_width", mode="before")
     @classmethod
@@ -73,6 +81,13 @@ class TemplatesConfig(BaseModel):
         if not isinstance(value, dict):
             return value
         return {unicodedata.normalize("NFC", k): v for k, v in value.items()}
+
+    @field_validator("title_spacing_recipes", mode="before")
+    @classmethod
+    def _normalize_recipe_ids(cls, value: object) -> object:
+        if not isinstance(value, list):
+            return value
+        return [unicodedata.normalize("NFC", item) for item in value]
 
 
 class TocConfig(BaseModel):
