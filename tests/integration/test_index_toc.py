@@ -161,7 +161,7 @@ def test_toc_keeps_source_style_and_numbers(tmp_path: Path) -> None:
     assert hyperlink_ops == []
 
     # The number points at the slide whose footer shows that same number.
-    assert prs.slides[4].shapes[-1].text_frame.text.strip() == "5"
+    assert prs.slides[5].shapes[-1].text_frame.text.strip() == "5"
 
 
 def test_toc_numbers_match_footer_pages(tmp_path: Path) -> None:
@@ -180,10 +180,11 @@ def test_toc_numbers_match_footer_pages(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    # Opening blank + TOC + PLATS divider + blank + Poulet + padding blank
-    # (Poulet ended on a right page, so DOUCEURS would start on a left
-    # one) + DOUCEURS divider + blank + Mousse = 9 slides.
-    assert len(prs.slides) == 9
+    # Opening blank + TOC + padding blank (the first divider must open on
+    # an odd page) + PLATS divider + blank + Poulet + padding blank
+    # (Poulet ended on an even page, so DOUCEURS would start on a left
+    # one) + DOUCEURS divider + blank + Mousse = 10 slides.
+    assert len(prs.slides) == 10
     numbers = [
         (
             "".join(r.text for r in p.runs[:-1]).strip(),
@@ -197,7 +198,7 @@ def test_toc_numbers_match_footer_pages(tmp_path: Path) -> None:
         (f"{_ENTRY_BULLET}\tMOUSSE", 9),
     ]
     for _, page in numbers:
-        footer = prs.slides[page - 1].shapes[-1].text_frame.text.strip()
+        footer = prs.slides[page].shapes[-1].text_frame.text.strip()
         assert footer == str(page)
 
 

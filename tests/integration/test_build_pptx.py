@@ -36,8 +36,9 @@ def _find_title_run(prs: Presentation, title: str):
     Skips the TOC slide and section-divider slides at the start of the deck.
     """
     # Break-into deck: slide 1 is the book-opening blank, slide 2 the TOC,
-    # slide 3 the first divider; a blank verso has no shapes.
-    for slide in list(prs.slides)[3:]:
+    # slide 3 a parity pad, slide 4 the first divider; a blank verso has no
+    # shapes.
+    for slide in list(prs.slides)[4:]:
         for shape in slide.shapes:
             if not shape.has_text_frame:
                 continue
@@ -59,8 +60,9 @@ def test_build_pptx(tmp_path: Path) -> None:
     assert pptx.stat().st_size > 0
 
     prs = Presentation(str(pptx))
-    # 1 opening blank + 1 TOC + 2 × (divider + blank verso) + 4 recipes = 10 slides
-    assert len(prs.slides) == 10
+    # 1 opening blank + 1 TOC + 1 parity pad (first divider opens on an odd
+    # page) + 2 × (divider + blank verso) + 4 recipes = 11 slides
+    assert len(prs.slides) == 11
 
     # TOC slide should have internal links to non-None slides.
     toc_slide = prs.slides[1]
@@ -203,7 +205,7 @@ user_dir = "{templates_dir}"
     pptx = tmp_path / ".build/book" / "book.pptx"
     prs = Presentation(str(pptx))
     title_shape = None
-    for slide in list(prs.slides)[3:]:
+    for slide in list(prs.slides)[4:]:
         for shape in slide.shapes:
             if shape.has_text_frame and "Poulet rôti" in shape.text_frame.text:
                 title_shape = shape

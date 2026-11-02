@@ -73,16 +73,14 @@ def test_front_matter_pages_precede_toc(tmp_path: Path) -> None:
     prs = _build(tmp_path, config)
     slides = list(prs.slides)
     titles = [
-        s.shapes[0].text_frame.text.strip().splitlines()[0]
-        if s.shapes
-        else ""
-        for s in slides
+        s.shapes[0].text_frame.text.strip().splitlines()[0] if s.shapes else "" for s in slides
     ]
 
-    # Page 1 blank (book opening), page 2 "PAGE TITRE", page 3 blank,
-    # page 4 "PRÉFACE", page 5 blank, page 6 TOC, then 2 sections + blank
-    # versos + 4 recipes = 14 slides.
-    expected_deck = 5 + 9
+    # The cover and opening blank are unnumbered (the blank is page 0);
+    # page 1 "PAGE TITRE", page 2 blank, page 3 "PRÉFACE", page 4 blank,
+    # page 5 TOC, then a parity pad so the first divider opens on an odd
+    # page + 2 sections + blank versos + 4 recipes = 15 slides.
+    expected_deck = 6 + 9
     assert len(slides) == expected_deck
     assert titles[:6] == [
         "",
@@ -93,6 +91,7 @@ def test_front_matter_pages_precede_toc(tmp_path: Path) -> None:
         "Table des matières",
     ]
     assert titles[6:] == [
+        "",  # parity pad so the first divider opens on an odd page
         "Plats principaux",
         "",
         "Poulet rôti",
@@ -128,13 +127,12 @@ def test_front_matter_shifts_page_numbers(tmp_path: Path) -> None:
     assert numbers["Mousse"] == "13"
     assert numbers["Tarte"] == "14"
 
-    # Every non-blank slide's footer matches its deck position.
-    for page, slide in enumerate(slides, start=1):
+    # Every non-blank slide's footer matches its deck position (numbering
+    # starts at the first content slide; printed page = 0-based index).
+    for page, slide in enumerate(slides, start=0):
         if not slide.shapes:
             continue
-        texts = [
-            sh.text_frame.text.strip() for sh in slide.shapes if sh.has_text_frame
-        ]
+        texts = [sh.text_frame.text.strip() for sh in slide.shapes if sh.has_text_frame]
         assert str(page) in texts, f"Slide {page} missing its footer number"
 
 
@@ -148,9 +146,9 @@ def test_front_matter_missing_file_is_skipped(tmp_path: Path) -> None:
     prs = _build(tmp_path, config)
     slides = list(prs.slides)
     # The missing doc is skipped without failing the build: opening blank
-    # (1) + PAGE TITRE (2) + blank (3) + the standard content deck (9)
-    # = 12 slides.
-    assert len(slides) == 12
+    # (page 0) + PAGE TITRE (page 1) + blank verso (page 2) + the standard
+    # content deck (9 slides) = 13 slides.
+    assert len(slides) == 13
     assert not slides[0].shapes
     assert slides[1].shapes[0].text_frame.text.strip() == "PAGE TITRE"
     assert not slides[2].shapes

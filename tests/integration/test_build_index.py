@@ -72,12 +72,14 @@ def test_build_with_index_drives_order_and_sections(tmp_path: Path) -> None:
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
     firsts = _first_text_per_slide(prs)
-    # 1 opening blank + 1 TOC page (the index doc look) + (2 dividers +
-    # blank verso each) + 4 recipes = 10 slides.
-    assert len(prs.slides) == 10
+    # 1 opening blank + 1 TOC page (the index doc look) + 1 parity pad
+    # (the first divider must open on an odd page) + (2 dividers + blank
+    # verso each) + 4 recipes = 11 slides.
+    assert len(prs.slides) == 11
     assert firsts[0] == ""
     assert firsts[1] == "INDEX DES RECETTES"
     assert firsts[2:] == [
+        "",  # parity pad so the DOUCEURS divider opens on an odd page
         "DOUCEURS",
         "",  # blank verso after the divider
         "Mousse",
@@ -118,10 +120,12 @@ def test_build_with_index_skips_unlisted_recipes(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    assert len(prs.slides) == 5  # blank + TOC + divider + blank verso + recipe
+    # blank + TOC + parity pad + divider + blank verso + recipe
+    assert len(prs.slides) == 6
     assert _first_text_per_slide(prs) == [
         "",
         "INDEX DES RECETTES",
+        "",  # parity pad so the PLATS divider opens on an odd page
         "PLATS",
         "",
         "Boeuf",
@@ -134,9 +138,9 @@ def test_build_without_index_uses_folder_walk(tmp_path: Path) -> None:
     result = CliRunner().invoke(app, ["build", "--config", str(config)])
     assert result.exit_code == 0, result.output
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    # 1 opening blank + 1 TOC + 2 × (divider + blank verso + 2 recipes) —
-    # folder behaviour unchanged apart from the blank versos.
-    assert len(prs.slides) == 10
+    # 1 opening blank + 1 TOC + 1 parity pad + 2 × (divider + blank verso
+    # + 2 recipes) — folder behaviour unchanged apart from blank versos.
+    assert len(prs.slides) == 11
 
 
 def _big_index_corpus(tmp_path: Path, per_section: int = 40) -> dict[str, list[str]]:
@@ -170,10 +174,10 @@ def test_toc_paginates_and_keeps_source_flow(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    # 2 TOC pages + a padding blank (keeping the FIRST divider on a
-    # right-hand page) + 2 × (divider + blank verso + 40 recipes) = 88
-    # slides (book-opening blank included).
-    assert len(prs.slides) == 88
+    # 2 TOC pages + no parity pad needed before the FIRST divider (the
+    # slides so far already land it on an odd page) + 2 × (divider + blank
+    # verso + 40 recipes) = 87 slides (book-opening blank included).
+    assert len(prs.slides) == 87
 
     # TOC pages lead the deck (after the opening blank); collect every
     # numbered entry line.
@@ -197,24 +201,24 @@ def test_toc_paginates_and_keeps_source_flow(tmp_path: Path) -> None:
     assert toc_slide_count == 2
     assert len(numbers) == 80  # 40 BOEUF + 40 MOUSSE, each exactly once
 
-    # Page numbers resolve to real slides (blank page 1, TOC pages 2-3,
-    # padded blank page 4, PLATS divider = page 5, its blank verso is
-    # unnumbered page 6, BOEUF K00..39 = pages 7..46, DESSERTS divider =
-    # page 47 — 46 slides so far, so no pad is needed and the divider
-    # stays on a right page — its blank verso is unnumbered page 48,
-    # MOUSSE K00..39 = pages 49..88).
+    # Page numbers: cover + book-opening blank are unnumbered (the blank
+    # is page 0), TOC pages 1-2, PLATS divider = page 3, its blank verso is
+    # unnumbered page 4, BOEUF K00..39 = pages 5..44, DESSERTS divider =
+    # page 45 (45 slides so far, so no pad is needed and the divider stays
+    # on an odd page) — its blank verso is unnumbered page 46, MOUSSE
+    # K00..39 = pages 47..86.
     # Row labels are the bare names behind the "•" bullet + snap tab —
     # source numbering is dropped.
     bullet = _ENTRY_BULLET
-    assert numbers[bullet + "\tBOEUF K00"] == 7
-    assert numbers[bullet + "\tBOEUF K39"] == 46
-    assert numbers[bullet + "\tMOUSSE K00"] == 49
-    assert numbers[bullet + "\tMOUSSE K39"] == 88
+    assert numbers[bullet + "\tBOEUF K00"] == 5
+    assert numbers[bullet + "\tBOEUF K39"] == 44
+    assert numbers[bullet + "\tMOUSSE K00"] == 47
+    assert numbers[bullet + "\tMOUSSE K39"] == 86
 
     # Content follows the TOC pages in index order; each divider is followed
     # by its blank verso.
     firsts = _first_text_per_slide(prs)
-    assert firsts[4:7] == [
+    assert firsts[3:6] == [
         "PLATS",
         "",  # blank verso
         "BOEUF K00",
