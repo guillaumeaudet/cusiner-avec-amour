@@ -29,9 +29,7 @@ def test_margins_reject_negative_values() -> None:
 
 
 def test_margins_coerce_numeric_strings() -> None:
-    margins = Margins.model_validate(
-        {"top": "1.25", "bottom": "0.75", "left": "1", "right": "0"}
-    )
+    margins = Margins.model_validate({"top": "1.25", "bottom": "0.75", "left": "1", "right": "0"})
     assert margins.top == 1.25
     assert margins.bottom == 0.75
     assert margins.left == 1.0
@@ -57,7 +55,5 @@ def test_template_manifest_parses_margins() -> None:
 
 
 def test_template_manifest_margins_optional() -> None:
-    manifest = TemplateManifest.model_validate(
-        {"name": "test", "fields": ["title"]}
-    )
+    manifest = TemplateManifest.model_validate({"name": "test", "fields": ["title"]})
     assert manifest.margins.left == 0.75

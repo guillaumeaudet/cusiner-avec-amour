@@ -49,7 +49,9 @@ def test_recipe_page_carries_inline_source_styles(tmp_path: Path) -> None:
     recettes = tmp_path / "Recettes"
     section = recettes / "Entrées"
     section.mkdir(parents=True)
-    _write_docx(section / "sample.docx", "Tarte", ["Pâte"], ["Cuire"], image=False, title_color="#123456")
+    _write_docx(
+        section / "sample.docx", "Tarte", ["Pâte"], ["Cuire"], image=False, title_color="#123456"
+    )
 
     config = tmp_path / "docbuilder.toml"
     config.write_text(
@@ -58,7 +60,7 @@ def test_recipe_page_carries_inline_source_styles(tmp_path: Path) -> None:
 root = "{recettes}"
 
 [output]
-dir = "{tmp_path / '.build/book'}"
+dir = "{tmp_path / ".build/book"}"
 
 [templates]
 default = "simple"
@@ -108,7 +110,7 @@ def test_simple_template_layout(tmp_path: Path) -> None:
 root = "{recettes}"
 
 [output]
-dir = "{tmp_path / '.build/book'}"
+dir = "{tmp_path / ".build/book"}"
 
 [templates]
 default = "simple"
@@ -156,7 +158,7 @@ def test_simple_template_layout_no_subtitle(tmp_path: Path) -> None:
 root = "{recettes}"
 
 [output]
-dir = "{tmp_path / '.build/book'}"
+dir = "{tmp_path / ".build/book"}"
 
 [templates]
 default = "simple"
@@ -201,7 +203,7 @@ def test_simple_template_fallback_section_headings(tmp_path: Path) -> None:
 root = "{recettes}"
 
 [output]
-dir = "{tmp_path / '.build/book'}"
+dir = "{tmp_path / ".build/book"}"
 
 [templates]
 default = "simple"
@@ -243,7 +245,7 @@ def test_html_page_uses_template_margins(tmp_path: Path) -> None:
 root = "{recettes}"
 
 [output]
-dir = "{tmp_path / '.build/book'}"
+dir = "{tmp_path / ".build/book"}"
 page_width_in = 8.5
 page_height_in = 11
 
@@ -317,7 +319,7 @@ def test_html_page_per_template_margins_override(tmp_path: Path) -> None:
 root = "{recettes}"
 
 [output]
-dir = "{tmp_path / '.build/book'}"
+dir = "{tmp_path / ".build/book"}"
 
 [templates]
 default = "wide"

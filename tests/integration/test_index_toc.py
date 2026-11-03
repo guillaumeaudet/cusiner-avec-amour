@@ -9,8 +9,9 @@ no hyperlinks).
 import re
 from pathlib import Path
 
+import pytest
 from docx import Document
-from docx.shared import Pt as DocxPt
+from docx.shared import Mm, Pt as DocxPt
 from docx.shared import RGBColor as DocxRGB
 from pptx import Presentation
 from pptx.oxml.ns import qn
@@ -362,3 +363,91 @@ def test_toc_rows_render_bold(tmp_path: Path) -> None:
         if p.runs and p.runs[0].text.strip() == "PLATS"
     )
     assert heading_para.runs[0].font.bold is None
+
+
+def test_toc_page_box_tolerates_float_twips(tmp_path: Path) -> None:
+    """Page geometry written as stray-float twip text — '1440.0000000000002',
+    as some editors leave in w:pgMar/w:pgSz — parses instead of crashing
+    python-docx's strictly-typed attribute (``int('1440.0…')``)."""
+    recettes = tmp_path / "Recettes"
+    recettes.mkdir()
+    _write_docx(recettes / "Poulet roti.docx", "Poulet rôti", ["Sel"], ["Cuire"])
+    index = tmp_path / "INDEX RECETTES.docx"
+    write_index_docx(index, [(None, ["POULET RÔTI"])])
+    doc = Document(str(index))
+    section = doc.sections[0]
+    section._sectPr.find(qn("w:pgMar")).set(qn("w:left"), "1440.0000000000002")
+    section._sectPr.find(qn("w:pgMar")).set(qn("w:top"), "1439.999999999998")
+    section._sectPr.find(qn("w:pgSz")).set(qn("w:w"), "12240.0000000000002")
+    section._sectPr.find(qn("w:pgSz")).set(qn("w:h"), "15840.000000000003")
+    doc.save(str(index))
+    config = _index_config(tmp_path, index)
+
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
+    shape = prs.slides[1].shapes[0]
+    assert shape.top == pytest.approx(914400, rel=1e-3)  # 1in-ish margin
+    assert shape.left == pytest.approx(914400, rel=1e-3)
+    assert shape.width == pytest.approx(6.25 * 914400, rel=1e-3)  # R margin stays 1.25"
+    assert shape.height == pytest.approx(9.0 * 914400, rel=1e-3)
+
+
+def test_toc_pages_break_like_the_document(tmp_path: Path) -> None:
+    """The TOC flows in the index .docx's own page box, with its line rule.
+
+    An A4 column (8.27 x 11.69in minus 1in margins = 6.27 x 9.69in) is
+    placed at the document's top margin on the Letter slide, and every
+    paragraph carries the source's line rule (the template default:
+    276/240 auto = 1.15 multiple), so PowerPoint packs the lines like Word.
+    """
+    recettes = tmp_path / "Recettes"
+    recettes.mkdir()
+    _write_docx(recettes / "Poulet roti.docx", "Poulet rôti", ["Sel"], ["Cuire"])
+    index = tmp_path / "INDEX RECETTES.docx"
+    write_index_docx(index, [(None, ["POULET RÔTI"])])
+    doc = Document(str(index))
+    doc.sections[0].page_width = Mm(210)
+    doc.sections[0].page_height = Mm(297)
+    doc.sections[0].left_margin = Mm(25.4)
+    doc.sections[0].right_margin = Mm(25.4)
+    doc.sections[0].top_margin = Mm(25.4)
+    doc.sections[0].bottom_margin = Mm(25.4)
+    doc.save(str(index))
+    config = _index_config(tmp_path, index)
+
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
+    shape = prs.slides[1].shapes[0]  # slide 0 is the book-opening blank
+    assert shape.top == 914400  # the document's 1" top margin, untouched
+    assert shape.height == pytest.approx((297 / 25.4 - 2.0) * 914400, rel=1e-3)
+    assert shape.width == pytest.approx((210 / 25.4 - 2.0) * 914400, rel=1e-3)
+    # The source document's line rule lands on every deck paragraph.
+    for p in shape.text_frame.paragraphs:
+        assert p.line_spacing == pytest.approx(1.15)
+
+
+def test_toc_column_clamps_inside_the_deck_page(tmp_path: Path) -> None:
+    """A source column taller than the deck page is clamped, with a warning,
+    rather than overflowing the slide."""
+    recettes = tmp_path / "Recettes"
+    recettes.mkdir()
+    _write_docx(recettes / "Poulet roti.docx", "Poulet rôti", ["Sel"], ["Cuire"])
+    index = tmp_path / "INDEX RECETTES.docx"
+    write_index_docx(index, [(None, ["POULET RÔTI"])])
+    doc = Document(str(index))
+    doc.sections[0].page_height = Mm(400)  # ~15.75in: no Letter slide holds this
+    doc.save(str(index))
+    config = _index_config(tmp_path, index)
+
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+    assert "clamp" in result.output
+
+    prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
+    shape = prs.slides[1].shapes[0]
+    # Clamped: top margin + column exactly fills the 11in deck page.
+    assert shape.height == pytest.approx(10.0 * 914400, rel=1e-3)

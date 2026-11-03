@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from docx import Document
+from docx.oxml.ns import qn
 
 from docbuilder.config import Config
 from docbuilder.docx_util import paragraph_mark_size_pt
@@ -46,6 +47,110 @@ class IndexRun:
     font: str | None
 
 
+def _doc_default_font(doc: Any) -> str | None:
+    """The ``docDefaults`` ``w:rFonts`` font: what an unstyled run renders in.
+
+    Word resolves a run's font through w:rPr → character/paragraph style
+    chain → docDefaults; the pptx TOC render has no such machinery (it just
+    re-emits the font name we give it), so an unfilled name there falls to
+    the deck's theme font — a different look than the source document.
+    An ``asciiTheme`` reference is resolved through the package's theme part.
+    """
+    rfonts = doc.styles.element.find(
+        f"{qn('w:docDefaults')}/{qn('w:rPrDefault')}/{qn('w:rPr')}/{qn('w:rFonts')}"
+    )
+    if rfonts is None:
+        return None
+    name: str | None = rfonts.get(qn("w:ascii")) or rfonts.get(qn("w:hAnsi"))
+    if name:
+        return name
+    theme_kind: str | None = _THEME_FONT_KIND.get(rfonts.get(qn("w:asciiTheme")) or "")
+    if theme_kind is not None:
+        name = _theme_font(doc, theme_kind)
+        if name:
+            return name
+    return None
+
+
+_THEME_FONT_KIND = {
+    # asciiTheme values → the theme part's font group that backs Latin text.
+    "majorHAnsi": "majorFont",
+    "minorHAnsi": "minorFont",
+    "majorBidi": "majorFont",
+    "minorBidi": "minorFont",
+}
+
+
+def _theme_font(doc: Any, kind: str) -> str | None:
+    """The ``<a:latin>`` typeface of ``majorFont``/``minorFont`` in theme1.xml."""
+    themes = [p for p in doc.part.package.parts if str(p.partname) == "/word/theme/theme1.xml"]
+    if not themes:
+        return None
+    match = re.search(rf'<a:{kind}>\s*<a:latin typeface="([^"]*)"', themes[0].blob.decode("utf-8"))
+    return str(match.group(1)) if match else None
+
+
+def _paragraph_style_font(paragraph: Any) -> str | None:
+    """First font named on the paragraph's style chain (w:pPr → w:rPr)."""
+    style = paragraph.style
+    seen: set[str] = set()
+    while style is not None and style.style_id not in seen:
+        seen.add(style.style_id)
+        name = style.font.name
+        if name:
+            return str(name)
+        style = style.base_style
+    return None
+
+
+def _effective_run_font(run: Any, paragraph: Any, doc: Any) -> str | None:
+    """The font a word processor actually paints this run in: the run's own
+    name, else its styles, else the document default. The pptx render sets
+    ``font.name`` only when this is non-None, so None must mean "literally
+    unstyled" — in practice the source always resolves to a real font
+    (docDefaults), and the deck then matches the document's look exactly.
+    """
+    if run.font.name:
+        return str(run.font.name)
+    return _paragraph_style_font(paragraph) or _doc_default_font(doc)
+
+
+def _page_break_position(paragraph: Any) -> str | None:
+    """Where this paragraph's explicit page break sits, as the TOC planner
+    quarters it: ``"before"`` when the paragraph's first visible text (or,
+    for an empty break-paragraph, its mark) falls after a ``w:br
+    type="page"`` run — the cursor-then-Ctrl+Enter layout — or ``"after"``
+    when visible text precedes the break. ``None`` when the paragraph has
+    no explicit break (``w:pageBreakBefore`` is checked separately)."""
+    seen_text = False
+    for run in paragraph.runs:
+        if run.text:
+            seen_text = True
+        for br in run._r.findall(qn("w:br")):
+            if br.get(qn("w:type")) == "page":
+                return "after" if seen_text else "before"
+    return None
+
+
+def _pagebreaks_before(paragraph: Any) -> bool:
+    """``w:pageBreakBefore`` with its default-on semantics: present and not
+    explicitly val=0/false means Word starts this paragraph on a new page."""
+    pPr = paragraph._p.pPr
+    el = pPr.find(qn("w:pageBreakBefore")) if pPr is not None else None
+    return el is not None and el.get(qn("w:val")) not in ("0", "false")
+
+
+@dataclass(frozen=True)
+class LineSpacing:
+    """A ``w:spacing`` line rule as the TOC layout and the PPTX render use
+    it: ``auto`` multiples the font's own line pitch by ``value``/240;
+    ``exact``/``atLeast`` fix the line height at ``value``/20 pt; ``none``
+    means single spacing (Word's default when no rule is inherited)."""
+
+    kind: str = "none"  # "auto" | "exact" | "atLeast" | "none"
+    value: float | None = None  # 240ths of a line, or twips
+
+
 @dataclass
 class IndexFlowLine:
     """One paragraph of the INDEX document, classified for the TOC render.
@@ -55,7 +160,9 @@ class IndexFlowLine:
     "other" (visible text the index parser ignores — oddball sizes or
     inherited-only formatting). Entry lines carry their ``(section_idx,
     entry_idx)`` position in the parsed section list; unmatched entries have
-    no stub counterpart in the tree.
+    no stub counterpart in the tree. ``spacing`` is the paragraph's
+    effective line rule (vertical layout must match Word's); ``mark_font``
+    is what an unfilled paragraph mark renders in.
     """
 
     kind: str
@@ -63,8 +170,41 @@ class IndexFlowLine:
     runs: tuple[IndexRun, ...]
     mark_size_pt: float
     alignment: Any = None  # docx WD_PARAGRAPH_ALIGNMENT, or None
+    spacing: LineSpacing = LineSpacing()
+    mark_font: str | None = None
+    page_break_before: bool = False  # explicit source break lands before this line
+    page_break_after: bool = False  # explicit source break lands after this line
     section_idx: int = -1
     entry_idx: int = -1
+
+
+def _resolved_spacing(paragraph: Any, doc: Any) -> LineSpacing:
+    """Effective ``w:spacing`` line rule: the paragraph's own pPr, then its
+    style chain (nearest ancestor first), then docDefaults pPrDefault.
+    Before/after spacing is ignored: this INDEX uses blank paragraphs, not
+    before/after, for its vertical rhythm."""
+    spacing_el = paragraph._p.pPr.find(qn("w:spacing")) if paragraph._p.pPr is not None else None
+    if spacing_el is None:
+        style = paragraph.style
+        seen: set[str] = set()
+        while style is not None and style.style_id not in seen:
+            seen.add(style.style_id)
+            pPr = style.element.find(qn("w:pPr"))
+            spacing_el = pPr.find(qn("w:spacing")) if pPr is not None else None
+            if spacing_el is not None:
+                break
+            style = style.base_style
+    if spacing_el is None:
+        docDefaults = doc.styles.element.find(qn("w:docDefaults"))
+        if docDefaults is not None:
+            pPrDefault = docDefaults.find(f"{qn('w:pPrDefault')}/{qn('w:pPr')}")
+            spacing_el = pPrDefault.find(qn("w:spacing")) if pPrDefault is not None else None
+    if spacing_el is None or spacing_el.get(qn("w:line")) is None:
+        return LineSpacing()
+    rule = spacing_el.get(qn("w:lineRule")) or "auto"
+    if rule not in ("auto", "exact", "atLeast"):
+        return LineSpacing()
+    return LineSpacing(kind=rule, value=float(spacing_el.get(qn("w:line"))))
 
 
 def read_index_flow(path: Path) -> tuple[list[IndexFlowLine], list[SectionTitle]]:
@@ -76,6 +216,7 @@ def read_index_flow(path: Path) -> tuple[list[IndexFlowLine], list[SectionTitle]
     """
     doc = Document(str(path))
     lines: list[IndexFlowLine] = []
+    doc_default_font = _doc_default_font(doc)
 
     sections: list[SectionTitle] = []
     # Per-section entry references: ``(section_key, [(line, entry_idx)])``.
@@ -113,15 +254,29 @@ def read_index_flow(path: Path) -> tuple[list[IndexFlowLine], list[SectionTitle]
                     and run.font.color.rgb is not None
                     else None
                 ),
-                font=run.font.name,
+                font=_effective_run_font(run, paragraph, doc),
             )
             for run in paragraph.runs
         )
+        break_pos = _page_break_position(paragraph)
         mark = paragraph_mark_size_pt(paragraph, doc)
+        spacing = _resolved_spacing(paragraph, doc)
         text = re.sub(r"\s+", " ", raw).strip()
 
         if not text:
-            lines.append(IndexFlowLine("blank", raw, runs, mark, paragraph.alignment))
+            lines.append(
+                IndexFlowLine(
+                    "blank",
+                    raw,
+                    runs,
+                    mark,
+                    paragraph.alignment,
+                    spacing,
+                    doc_default_font,
+                    break_pos == "before",
+                    break_pos == "after",
+                )
+            )
             continue
 
         sizes = [r.size_pt for r in runs if r.text.strip() and r.size_pt is not None]
@@ -129,16 +284,48 @@ def read_index_flow(path: Path) -> tuple[list[IndexFlowLine], list[SectionTitle]
 
         if size is None or size >= _DOC_TITLE_PT or size > _HEADING_PT:
             kind = "title" if size is not None and size >= _DOC_TITLE_PT else "other"
-            lines.append(IndexFlowLine(kind, raw, runs, mark, paragraph.alignment))
+            lines.append(
+                IndexFlowLine(
+                    kind,
+                    raw,
+                    runs,
+                    mark,
+                    paragraph.alignment,
+                    spacing,
+                    doc_default_font,
+                    break_pos == "before",
+                    break_pos == "after",
+                )
+            )
             continue
 
         if size >= _HEADING_PT:
-            line = IndexFlowLine("section", raw, runs, mark, paragraph.alignment)
+            line = IndexFlowLine(
+                "section",
+                raw,
+                runs,
+                mark,
+                paragraph.alignment,
+                spacing,
+                doc_default_font,
+                break_pos == "before" or _pagebreaks_before(paragraph),
+                break_pos == "after",
+            )
             flush()
             current_key = line
             lines.append(line)
         else:
-            line = IndexFlowLine("entry", raw, runs, mark, paragraph.alignment)
+            line = IndexFlowLine(
+                "entry",
+                raw,
+                runs,
+                mark,
+                paragraph.alignment,
+                spacing,
+                doc_default_font,
+                break_pos == "before" or _pagebreaks_before(paragraph),
+                break_pos == "after",
+            )
             if current_key is None:
                 current_key = object()
             current_entries.append((line, len(current_entries)))

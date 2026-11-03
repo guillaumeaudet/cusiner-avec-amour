@@ -60,7 +60,10 @@ def test_continuation_fuses_into_previous_item() -> None:
     assert len(groups) == 1
     heading, items = groups[0]
     assert heading.text == "Ingrédients"
-    assert [b.text for b in items] == ["2 tasses d'épinards finement ciselés", " ½ tasse de mayonnaise"]
+    assert [b.text for b in items] == [
+        "2 tasses d'épinards finement ciselés",
+        " ½ tasse de mayonnaise",
+    ]
     assert all(b.kind == "list" for b in items)
 
 

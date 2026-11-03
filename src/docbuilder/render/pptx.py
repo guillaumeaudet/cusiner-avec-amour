@@ -12,6 +12,7 @@ from docbuilder.context import BuildContext
 from docbuilder.ingest.book_tree import BookTree
 from docbuilder.ingest.index_walker import read_index_flow
 from docbuilder.ir.models import Recipe
+from docbuilder.logging import get_logger
 from docbuilder.render.front_matter import _usable_paths, render_front_matter_doc
 from docbuilder.render.toc import (
     _TOC_BOX_LEFT_IN,
@@ -28,7 +29,7 @@ from docbuilder.render.toc import (
 )
 from docbuilder.render.toc_index import (
     plan_index_pages,
-    read_source_margins,
+    read_source_page_box,
     render_index_toc_pages,
     toc_wrap_width_in,
 )
@@ -36,6 +37,8 @@ from docbuilder.templates.loader import Template
 
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as _Presentation
+
+logger = get_logger()
 
 
 def _add_toc_pages(
@@ -250,8 +253,8 @@ def _recipe_slide_counts(ctx: BuildContext, recipes: list[Recipe]) -> dict[str, 
             try:
                 count = max(1, int(template.page_counter(recipe, ctx)))
             except Exception:
-                logger = logging.getLogger("docbuilder")
-                logger.warning(
+                local_logger = logging.getLogger("docbuilder")
+                local_logger.warning(
                     "page count failed for recipe %s; assuming 1 slide", recipe.recipe_id
                 )
                 count = 1
@@ -272,16 +275,38 @@ def _add_index_toc_pages(
     so numbers are computed up front — no hyperlinks are added.
     ``slide_counts`` maps recipe_id to its slide count so multi-slide
     recipes shift the numbers that follow them.
+
+    Pages break like the document, not like the deck: the flow is planned
+    against the index .docx's own page box (its page size minus its
+    margins), one document page per slide. A slide only carries a taller
+    column than the deck page allows when the column is clamped (warned).
     """
     assert ctx.config.source.index is not None
     lines, _ = read_index_flow(ctx.config.source.index)
-    left, top, right, bottom = read_source_margins(ctx.config.source.index)
+    page_w_in, page_h_in, left, top, right, bottom = read_source_page_box(ctx.config.source.index)
 
-    # Leading book-opening blank + two pages (page + blank verso) per
-    # front-matter file.
     n_front = 1 + 2 * len(_usable_paths(ctx.config.source.front_matter))
-    usable_pt = (page_h_in - top - bottom) * 72
-    box_w_in = ctx.config.output.page_width_in - left - right
+    # The slide must hold the column at its top margin; clamps keep the
+    # geometry sane for documents whose page box is bigger than the deck's
+    # (Letter holds the A4 column with margin to spare).
+    box_w_in = page_w_in - left - right
+    box_h_in = page_h_in - top - bottom
+    if top >= ctx.config.output.page_height_in or left >= ctx.config.output.page_width_in:
+        logger.warning("INDEX page box does not fit the deck's page; clamping the TOC box")
+        top = min(top, ctx.config.output.page_height_in)
+        left = min(left, ctx.config.output.page_width_in)
+    if top + box_h_in > ctx.config.output.page_height_in:
+        box_h_in = ctx.config.output.page_height_in - top
+        logger.warning(
+            "INDEX column taller than the deck page (top %.2f + %.2f in); "
+            "TOC pages clamp to fit and breaks may move",
+            top,
+            box_h_in,
+        )
+    if left + box_w_in > ctx.config.output.page_width_in:
+        box_w_in = ctx.config.output.page_width_in - left
+        logger.warning("INDEX column wider than the deck page; TOC pages clamp to fit")
+    usable_pt = box_h_in * 72
     pages = plan_index_pages(lines, usable_pt, wrap_width_in=toc_wrap_width_in(box_w_in))
 
     # Recipe slide numbers: front pages + TOC pages, then per section the
@@ -304,6 +329,6 @@ def _add_index_toc_pages(
     render_index_toc_pages(
         prs,
         pages,
-        (left, top, box_w_in, page_h_in - top - bottom),
+        (left, top, box_w_in, box_h_in),
         numbers,
     )

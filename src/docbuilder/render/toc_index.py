@@ -17,6 +17,17 @@ Text wraps short of a reserved right zone,
 so even the longest entry leaves the page number clear. No hyperlinks,
 matching the printed-book usage. Unmatched entries keep their line but no
 page number.
+
+VERTICAL MODEL (page breaks match the source document): every line's
+height is Word's — max ascent + max descent across the line's runs (each
+run's own font raises its ascent/descent, measured at build time in em
+fractions by :mod:`docbuilder.text_metrics`), else the paragraph mark's
+size — multiplied by the paragraph's effective line rule (auto multiples,
+exact/atLeast twips, inherited pPr → style chain → docDefaults). The deck
+paragraphs carry the same rule, so PowerPoint lays the reflowed column out
+with the source's spacing too. Planning uses the source's own page box
+(page size and margins), one Word page per slide, so slides break at the
+same entries the document does.
 """
 
 from __future__ import annotations
@@ -24,18 +35,23 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Callable, Any
 
 from docx import Document
 from docx.enum.text import WD_PARAGRAPH_ALIGNMENT
+from docx.oxml.ns import qn
 
 from docbuilder.ingest.index_walker import IndexFlowLine, IndexRun
 from docbuilder.logging import get_logger
+from docbuilder.text_metrics import font_ascent_descent_em
 
 if TYPE_CHECKING:
     from pptx.presentation import Presentation
 
-_LEADING = 1.2  # PowerPoint renders ~1.2x the font size per line
+# A font-metrics provider: font name → (ascent, descent) in em fractions.
+# The injected default measures real fonts; tests pin flat tables to stay
+# hermetic and platform-independent.
+FontPairEm = Callable[[str | None], tuple[float, float]]
 # Textbox default internal insets (lIns/rIns): wrapping happens at the text
 # area — the box narrowed by one inset per side — and a:tab positions are
 # measured from the text area's left edge.
@@ -68,20 +84,51 @@ _ENTRY_NUMBER_RE = re.compile(r"^(\s*)(\d+\s*[.\)\-]?\s*)")
 logger = get_logger()
 
 
-def read_source_margins(path: Any) -> tuple[float, float, float, float]:
-    """(left, top, right, bottom) page margins in inches from the index .docx."""
+def read_source_page_box(path: Any) -> tuple[float, float, float, float, float, float]:
+    """The index .docx's own page geometry in inches:
+    ``(page_width, page_height, left, top, right, bottom)`` margins. The TOC
+    flows into this box so slides break where the document's pages do."""
     doc = Document(str(path))
     section = doc.sections[0]
-
-    def _in(value: Any) -> float:
-        return float(value.inches) if value is not None else 0.0
-
+    sectPr = section._sectPr
+    pgSz = sectPr.find(qn("w:pgSz"))
+    pgMar = sectPr.find(qn("w:pgMar"))
     return (
-        _in(section.left_margin),
-        _in(section.top_margin),
-        _in(section.right_margin),
-        _in(section.bottom_margin),
+        _pg_dim_in(pgSz, "w:w"),
+        _pg_dim_in(pgSz, "w:h"),
+        _pg_dim_in(pgMar, "w:left"),
+        _pg_dim_in(pgMar, "w:top"),
+        _pg_dim_in(pgMar, "w:right"),
+        _pg_dim_in(pgMar, "w:bottom"),
     )
+
+
+_MEASURE_IN = re.compile(r"^\s*([+-]?[0-9]+(?:\.[0-9]*)?)\s*(mm|cm|in|pt|pc|pi)\s*$")
+_MEASURE_EM = {"mm": 36000, "cm": 360000, "in": 914400, "pt": 12700, "pc": 152400, "pi": 152400}
+
+
+def _pg_dim_in(pgEl: Any, attr_val: str) -> float:
+    """One ``pgSz``/``pgMar`` dimension in inches, tolerant of non-integer
+    twip text ('1440.0000000000002') and universal measures ('1in', '2cm').
+
+    python-docx's typed attributes parse these strictly (``int(str_value)``)
+    and crash on the stray-float margins some editors leave in the file, so
+    the raw attribute is read directly; a missing attribute falls back to a
+    0 margin (python-docx's own default)."""
+    if pgEl is None:
+        return 0.0
+    raw = pgEl.get(qn(attr_val))
+    if raw is None:
+        return 0.0
+    try:
+        return float(raw) / 1440.0  # twips → inches
+    except ValueError:
+        pass
+    match = _MEASURE_IN.match(raw)
+    if match is None:
+        logger.warning("INDEX page geometry attribute %s=%r is unusable; assuming 0", attr_val, raw)
+        return 0.0
+    return float(match.group(1)) * _MEASURE_EM[match.group(2)] / 914400.0
 
 
 def toc_wrap_width_in(box_width_in: float) -> float:
@@ -95,7 +142,10 @@ def _text_width_in(text: str, size_pt: float) -> float:
     return units * size_pt / 72.0
 
 
-def _rendered_line_count(line: IndexFlowLine, size_pt: float, wrap_width_in: float) -> int:
+def _rendered_line_count(
+    line: IndexFlowLine,
+    wrap_width_in: float,
+) -> int:
     """How many physical lines the entry renders at the text-area width.
 
     Content is measured after normalization (source whitespace and numbering
@@ -117,43 +167,89 @@ def _rendered_line_count(line: IndexFlowLine, size_pt: float, wrap_width_in: flo
         content = line.runs
     if not content:
         return 1
-    width = sum(_text_width_in(spec.text, spec.size_pt or size_pt) for spec in content)
+    sizes = [r.size_pt for r in content if r.text.strip() and r.size_pt is not None]
+    dominant = max(sizes) if sizes else line.mark_size_pt
+    width = sum(_text_width_in(spec.text, spec.size_pt or dominant) for spec in content)
     return max(1, math.ceil(width / capacity - 1e-9))
 
 
-def line_height_pt(line: IndexFlowLine, wrap_width_in: float | None = None) -> float:
-    """Rendered height of one index line: largest explicit run size, else the
-    paragraph-mark size for blank/inherited lines. ``wrap_width_in`` (the
-    text-area width) folds wrapping in: a line whose estimated width exceeds
-    its kind's capacity renders on extra lines."""
-    sizes = [r.size_pt for r in line.runs if r.size_pt is not None]
-    size = max(sizes) if sizes else line.mark_size_pt
+def _line_base_height_pt(line: IndexFlowLine, pair_em: FontPairEm) -> float:
+    """Word's single-line height for this line: max ascent + max descent
+    across the line's sized runs (each run's own font measures the em pair;
+    Word takes the maxima separately, not the tallest run's pair), else the
+    paragraph mark's size raised in its mark font. Runs with inherited sizes
+    are covered by that mark: the inherited size IS the document default
+    the mark falls back to, so the contribution would be identical."""
+    ascents: list[float] = []
+    descents: list[float] = []
+    for run in line.runs:
+        if run.text == "" or run.size_pt is None:
+            continue
+        asc, des = pair_em(run.font)
+        ascents.append(asc * run.size_pt)
+        descents.append(des * run.size_pt)
+    if ascents:
+        return max(ascents) + max(descents)
+    asc, des = pair_em(line.mark_font)
+    return line.mark_size_pt * (asc + des)
+
+
+def line_height_pt(
+    line: IndexFlowLine,
+    wrap_width_in: float | None = None,
+    /,
+    *,
+    pair_em: FontPairEm = font_ascent_descent_em,
+) -> float:
+    """Rendered height of one index line under the paragraph's line rule:
+    max ascent + max descent (single line), multiplied by an auto rule's
+    multiple / fixed at an exact-or-atLeast rule's twips height.
+    ``wrap_width_in`` (the text-area width) folds wrapping in: a line whose
+    estimated width exceeds its kind's capacity renders on extra lines,
+    each ``height`` tall."""
+    base = _line_base_height_pt(line, pair_em)
+    spacing = line.spacing
+    if spacing.kind == "exact":
+        base = (spacing.value or 0.0) / 20.0
+    elif spacing.kind == "atLeast":
+        base = max(base, (spacing.value or 0.0) / 20.0)
+    if spacing.kind != "auto" or spacing.value is None:
+        height = base
+    else:
+        height = base * spacing.value / 240.0
     if wrap_width_in is None:
-        return size * _LEADING
-    return _rendered_line_count(line, size, wrap_width_in) * size * _LEADING
+        return height
+    return _rendered_line_count(line, wrap_width_in) * height
 
 
 def plan_index_pages(
     lines: list[IndexFlowLine],
     usable_height_pt: float,
     wrap_width_in: float | None = None,
+    *,
+    pair_em: FontPairEm = font_ascent_descent_em,
 ) -> list[list[IndexFlowLine]]:
     """Flow the index lines onto pages, breaking when the next line no longer
-    fits. The source document is itself one long flow, so no keep-together
-    blocks: faithful spacing, our own page breaks. ``wrap_width_in`` (the
-    text-area width) makes long lines' wrapping count toward the budget;
-    without it every line is budgeted as a single rendered line."""
+    fits, or where the source carries an explicit page break: with manual
+    breaks pinned at Word's own auto-break positions, slides break at
+    exactly the document's boundaries and no height-estimate drift can move
+    a section across one. ``wrap_width_in`` (the text-area width) makes long
+    lines' wrapping count toward the budget; without it every line is
+    budgeted as a single rendered line."""
     pages: list[list[IndexFlowLine]] = []
     current: list[IndexFlowLine] = []
     used = 0.0
+    forced_break = False  # the previous line ends with a manual page break
     for line in lines:
-        height = line_height_pt(line, wrap_width_in)
-        if current and used + height > usable_height_pt:
+        height = line_height_pt(line, wrap_width_in, pair_em=pair_em)
+        overflow = current and used + height > usable_height_pt
+        if current and (overflow or line.page_break_before or forced_break):
             pages.append(current)
             current = []
             used = 0.0
         current.append(line)
         used += height
+        forced_break = line.page_break_after
     if current or not pages:
         pages.append(current)
     return pages
@@ -198,11 +294,25 @@ def render_index_toc_pages(
                 target = align_map.get(line.alignment)
                 if target is not None:
                     paragraph.alignment = target
+            _apply_line_spacing(paragraph, line)
             _pour_runs(paragraph, line)
             _apply_indent(paragraph, line)
             number = page_numbers.get((line.section_idx, line.entry_idx))
             if line.kind == "entry" and number is not None:
                 _append_number(paragraph, line, number, int(tab_pos))
+
+
+def _apply_line_spacing(paragraph: Any, line: IndexFlowLine) -> None:
+    """Give the deck paragraph the source's own line rule (already resolved
+    per line by the walker): auto rules become PowerPoint multiples, exact /
+    atLeast twips rules become a fixed pt height. ``none`` leaves the deck
+    default (single) — Word's implied rule is the same."""
+    from pptx.util import Pt
+
+    if line.spacing.kind == "auto" and line.spacing.value is not None:
+        paragraph.line_spacing = line.spacing.value / 240.0
+    elif line.spacing.kind in ("exact", "atLeast") and line.spacing.value is not None:
+        paragraph.line_spacing = Pt(line.spacing.value / 20.0)
 
 
 def _set_indent(paragraph: Any, marl_in: float, hang_in: float, marr_in: float = 0.0) -> None:
@@ -328,6 +438,11 @@ def _pour_runs(paragraph: Any, line: IndexFlowLine) -> None:
 
     if not line.runs:
         paragraph.font.size = Pt(line.mark_size_pt)
+        # Empty paragraphs render their paragraph mark in a deck-default
+        # font whose pitch differs: name the mark font so PowerPoint's own
+        # line height matches the plan (Word's mark renders the same).
+        if line.mark_font:
+            paragraph.font.name = line.mark_font
         return
     specs = line.runs
     if line.kind == "entry":

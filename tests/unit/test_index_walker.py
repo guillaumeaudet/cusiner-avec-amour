@@ -2,6 +2,10 @@
 
 from pathlib import Path
 
+from docx import Document
+from docx.oxml.ns import qn
+from docx.shared import Pt as DocxPt
+
 from docbuilder.config import Config, SourceConfig
 from docbuilder.ingest.index_walker import (
     IndexRun,
@@ -62,6 +66,37 @@ def test_read_index_ignores_document_title(tmp_path: Path) -> None:
     assert not any("INDEX DES RECETTES" in t for t in all_titles)
 
 
+def test_read_index_flow_resolves_inherited_fonts(tmp_path: Path) -> None:
+    """An unstyled run's font is resolved, never left None.
+
+    The pptx TOC render re-emits IndexRun.font verbatim, so a None there
+    falls to the deck's theme font instead of what Word paints the source
+    document in: the default-template walk (docDefaults → theme) must fill
+    every visible run's name (the default template's minor theme font).
+    """
+    _, index = _make_corpus_and_index(tmp_path)
+    lines, _ = read_index_flow(index)
+    for line in lines:
+        for run in line.runs:
+            if run.text.strip():
+                assert run.font == "Cambria"
+
+
+def test_read_index_flow_explicit_font_wins(tmp_path: Path) -> None:
+    """A run's own w:rFonts name beats the style chain and docDefaults."""
+    doc = Document()
+    paragraph = doc.add_paragraph("       1. POULET RÔTI")
+    for run in paragraph.runs:
+        run.font.bold = True
+        run.font.size = DocxPt(12)
+        run.font.name = "Georgia"
+    doc.save(str(index := tmp_path / "INDEX.docx"))
+
+    lines, _ = read_index_flow(index)
+    entry = next(line for line in lines if line.kind == "entry")
+    assert [run.font for run in entry.runs if run.text.strip()] == ["Georgia"]
+
+
 def test_read_index_flow_classifies_and_tags_lines(tmp_path: Path) -> None:
     _, index = _make_corpus_and_index(tmp_path)
     lines, sections = read_index_flow(index)
@@ -106,6 +141,56 @@ def test_build_book_tree_matches_files_and_skips_unknown(tmp_path: Path) -> None
         "Mousse",
         "Tarte",
         None,
+    ]
+
+
+def test_read_index_flow_carries_explicit_breaks(tmp_path: Path) -> None:
+    """Word-inserted breaks land on the flow lines: a run ``<w:br
+    type="page"/>`` before a section heading (cursor on the heading,
+    Ctrl+Enter) marks it break-before; the "Page break before" paragraph
+    property marks it too; a break after a line's text marks break-after."""
+    recettes, _ = _make_corpus_and_index(tmp_path)
+    del recettes
+    index = tmp_path / "INDEX BREAKS.docx"
+    circulated = Document()
+    circulated.add_paragraph("       INDEX DES RECETTES")
+    title_run = circulated.paragraphs[0].runs[0]
+    title_run.font.size = DocxPt(32)
+    # Heading preceded by its own empty break-paragraph (Ctrl+Enter layout):
+    br_p = circulated.add_paragraph()
+    br_run = br_p.add_run()
+    br = br_run._r.makeelement(qn("w:br"), {qn("w:type"): "page"})
+    br_run._r.append(br)
+    plats = circulated.add_paragraph("       PLATS")
+    plats.runs[0].font.size = DocxPt(16)
+    entry = circulated.add_paragraph("       1. POULET RÔTI")
+    entry.runs[0].font.bold = True
+    entry.runs[0].font.size = DocxPt(12)
+    # Entry ended with a manual break run:
+    entry2 = circulated.add_paragraph("       2. BOEUF")
+    entry2.runs[0].font.bold = True
+    entry2.runs[0].font.size = DocxPt(12)
+    br_run2 = entry2.add_run()
+    br2 = br_run2._r.makeelement(qn("w:br"), {qn("w:type"): "page"})
+    br_run2._r.append(br2)
+    # Section carrying the "Page break before" paragraph property:
+    douceurs = circulated.add_paragraph("       DOUCEURS")
+    douceurs.runs[0].font.size = DocxPt(16)
+    douceurs._p.get_or_add_pPr().append(circulated.element.makeelement(qn("w:pageBreakBefore"), {}))
+    circulated.save(str(index))
+
+    lines, _ = read_index_flow(index)
+    kinds = [(ln.text.strip(), ln.page_break_before, ln.page_break_after) for ln in lines]
+    # Blank break-paragraph: break before — its (empty) line lands on the
+    # top of the new page, matching Word's layout of the break run.
+    (title, blank_break, *rest) = kinds
+    assert title == ("INDEX DES RECETTES", False, False)
+    assert blank_break == ("", True, False)
+    assert rest == [
+        ("PLATS", False, False),
+        ("1. POULET RÔTI", False, False),
+        ("2. BOEUF", False, True),
+        ("DOUCEURS", True, False),
     ]
 
 

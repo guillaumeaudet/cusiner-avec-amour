@@ -24,8 +24,10 @@ def test_alias_scores_pass_threshold() -> None:
     cases = [
         ("2. BETTERAVES MARINÉES", "Bettraves marinées"),
         ("SALADE D'ORZO, SUCRÉE SALÉE", "Salade d_orzo sucrée salée"),
-        ("POMMES DE TERRE RÔTIES À LA SOUPE À L'OIGNON",
-         "Pommes de terre rôties à l'oignon Lipton"),
+        (
+            "POMMES DE TERRE RÔTIES À LA SOUPE À L'OIGNON",
+            "Pommes de terre rôties à l'oignon Lipton",
+        ),
         ("SANDWICH AU POULET OU JAMBON HACHÉ", "Sandwich au poulet et au jambon"),
         ("CHILI AU PORC ET HARICOTS BLANCS", "Chili au porc et haricots blancs"),
         ("BEIGNES", "Beignes (2 pages)"),
