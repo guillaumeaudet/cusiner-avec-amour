@@ -39,8 +39,8 @@ from typing import TYPE_CHECKING, Callable, Any
 
 from docx import Document
 from docx.enum.text import WD_PARAGRAPH_ALIGNMENT
-from docx.oxml.ns import qn
 
+from docbuilder.docx_util import pg_dim_in, section_page_box
 from docbuilder.ingest.index_walker import IndexFlowLine, IndexRun
 from docbuilder.logging import get_logger
 from docbuilder.text_metrics import font_ascent_descent_em
@@ -89,46 +89,13 @@ def read_source_page_box(path: Any) -> tuple[float, float, float, float, float, 
     ``(page_width, page_height, left, top, right, bottom)`` margins. The TOC
     flows into this box so slides break where the document's pages do."""
     doc = Document(str(path))
-    section = doc.sections[0]
-    sectPr = section._sectPr
-    pgSz = sectPr.find(qn("w:pgSz"))
-    pgMar = sectPr.find(qn("w:pgMar"))
-    return (
-        _pg_dim_in(pgSz, "w:w"),
-        _pg_dim_in(pgSz, "w:h"),
-        _pg_dim_in(pgMar, "w:left"),
-        _pg_dim_in(pgMar, "w:top"),
-        _pg_dim_in(pgMar, "w:right"),
-        _pg_dim_in(pgMar, "w:bottom"),
-    )
-
-
-_MEASURE_IN = re.compile(r"^\s*([+-]?[0-9]+(?:\.[0-9]*)?)\s*(mm|cm|in|pt|pc|pi)\s*$")
-_MEASURE_EM = {"mm": 36000, "cm": 360000, "in": 914400, "pt": 12700, "pc": 152400, "pi": 152400}
+    return section_page_box(doc.sections[0])
 
 
 def _pg_dim_in(pgEl: Any, attr_val: str) -> float:
-    """One ``pgSz``/``pgMar`` dimension in inches, tolerant of non-integer
-    twip text ('1440.0000000000002') and universal measures ('1in', '2cm').
-
-    python-docx's typed attributes parse these strictly (``int(str_value)``)
-    and crash on the stray-float margins some editors leave in the file, so
-    the raw attribute is read directly; a missing attribute falls back to a
-    0 margin (python-docx's own default)."""
-    if pgEl is None:
-        return 0.0
-    raw = pgEl.get(qn(attr_val))
-    if raw is None:
-        return 0.0
-    try:
-        return float(raw) / 1440.0  # twips → inches
-    except ValueError:
-        pass
-    match = _MEASURE_IN.match(raw)
-    if match is None:
-        logger.warning("INDEX page geometry attribute %s=%r is unusable; assuming 0", attr_val, raw)
-        return 0.0
-    return float(match.group(1)) * _MEASURE_EM[match.group(2)] / 914400.0
+    """Deprecated alias kept for external callers: see
+    :func:`docbuilder.docx_util.pg_dim_in`."""
+    return pg_dim_in(pgEl, attr_val)
 
 
 def toc_wrap_width_in(box_width_in: float) -> float:

@@ -9,6 +9,11 @@ from pptx.slide import Slide
 from pptx.util import Inches, Pt
 
 from docbuilder.context import BuildContext
+from docbuilder.embed_fonts import (
+    EmbeddedFont,
+    docx_embedded_fonts,
+    embed_fonts_in_presentation,
+)
 from docbuilder.ingest.book_tree import BookTree
 from docbuilder.ingest.index_walker import read_index_flow
 from docbuilder.ir.models import Recipe
@@ -200,11 +205,30 @@ def _add_matter_pages(
     Used for front matter (before the TOC) and end matter (after the last
     section): every page's back side must print blank, and each blank keeps
     its place in the page count while staying unnumbered.
+
+    Fonts the matter documents embed (faces the book's machines may not
+    have installed — Playfair Display…) are re-embedded into the deck so
+    PowerPoint flows these pages exactly like Word printed them.
     """
+    embedded: list[EmbeddedFont] = []
     for doc_path in doc_paths:
         render_front_matter_doc(prs, doc_path, page_w_in, page_h_in)
         prs.slides.add_slide(prs.slide_layouts[6])
         blank_slide_ids.add(prs.slides[-1].slide_id)
+        try:
+            embedded.extend(docx_embedded_fonts(doc_path))
+        except Exception:  # noqa: BLE001 — matter pages still render without embeds
+            logger.warning(
+                "Matter %s: could not decode embedded fonts; skipping", Path(doc_path).name
+            )
+    seen: set[tuple[str, str]] = set()
+    unique: list[EmbeddedFont] = []
+    for font in embedded:
+        if (font.typeface, font.style) in seen:
+            continue
+        seen.add((font.typeface, font.style))
+        unique.append(font)
+    embed_fonts_in_presentation(prs, unique)
 
 
 def _add_generated_toc_pages(
