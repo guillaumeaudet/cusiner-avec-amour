@@ -617,3 +617,18 @@ def test_title_spacing_off_keeps_split_pieces(tmp_path: Path) -> None:
     recipe = _parse_with_config(tmp_path, doc, None)
     assert all(b.role == "title" for b in recipe.blocks[:3])
     assert recipe.blocks[1].text == "secrète pour "
+
+
+def test_parse_ignores_color_remap(tmp_path: Path) -> None:
+    """The parser stays source-faithful: color remapping happens at render
+    time (provenance grouping / TOC), never in the IR."""
+    doc = Document()
+    title = doc.add_paragraph("Popsicle au Jello")
+    title.style = doc.styles["Title"]
+    title.runs[0].font.color.rgb = DocxRGB(0xF7, 0x5D, 0x5D)
+    doc.add_paragraph("Ingrédients")
+
+    config = Config(source=SourceConfig(root=Path("data")), color_remap={"#f75d5d": "#f75d4d"})
+    recipe = _parse_with_config(tmp_path, doc, config)
+    title_block = next(b for b in recipe.blocks if b.role == "title")
+    assert title_block.runs[0].color == "#F75D5D"

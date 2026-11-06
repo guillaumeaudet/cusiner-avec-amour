@@ -17,6 +17,20 @@ StyleRole = Literal[
 ]
 
 
+def normalize_hex_color(value: str) -> str:
+    """Normalize a hex color string to ``#rrggbb`` (lowercase).
+
+    Accepts an optional leading ``#`` and 3-digit shorthand. Raises
+    ``ValueError`` for anything that is not a valid hex color.
+    """
+    hex_part = value.strip().lstrip("#").lower()
+    if len(hex_part) == 3:
+        hex_part = "".join(c * 2 for c in hex_part)
+    if len(hex_part) != 6 or any(c not in "0123456789abcdef" for c in hex_part):
+        raise ValueError(f"Invalid hex color: {value!r} (expected #RRGGBB)")
+    return f"#{hex_part}"
+
+
 class ConfigError(Exception):
     """Raised when the configuration file cannot be loaded or validated."""
 
@@ -131,6 +145,25 @@ class Config(BaseModel):
     toc: TocConfig = TocConfig()
     styles: StyleConfig = StyleConfig()
     template_overrides: dict[str, dict[StyleRole, StyleToken]] = Field(default_factory=dict)
+    # Render-time find/replace on run colors, applied to the recipe-header
+    # *provenance* lines ("RECETTE DE ...") and the TOC index entries: each
+    # key (an old color) is replaced by its value (a new color). Titles,
+    # body text, notes, and front matter/end matter are NOT remapped.
+    color_remap: dict[str, str] = {}
+
+    @field_validator("color_remap", mode="before")
+    @classmethod
+    def _normalize_color_remap(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        normalized: dict[str, str] = {}
+        for old, new in value.items():
+            if not isinstance(old, str) or not isinstance(new, str):
+                raise ValueError("color_remap keys and values must be hex color strings")
+            key = normalize_hex_color(old)
+            replacement = normalize_hex_color(new)
+            normalized[key] = replacement
+        return normalized
 
 
 def load_docbuilder_toml(path: Path) -> Config:

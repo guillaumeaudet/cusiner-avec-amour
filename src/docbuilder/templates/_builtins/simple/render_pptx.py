@@ -78,6 +78,7 @@ def render_pptx(
         margins,
         roomy=bool(plan.continuations),
         note_full_width=ctx.config.templates.note_full_width.get(recipe.recipe_id, False),
+        color_remap=dict(ctx.config.color_remap),
     )
     for continuation in plan.continuations:
         pptx_continuation_slide(recipe, continuation, presentation, margins, _PAGE_SIZE)
@@ -106,6 +107,7 @@ def _render_first_slide(
     margins: Margins,
     roomy: bool = False,
     note_full_width: bool = False,
+    color_remap: dict[str, str] | None = None,
 ) -> None:
     """Add the page-1 slide with the reference simple recipe layout.
 
@@ -116,6 +118,8 @@ def _render_first_slide(
     note (anecdote) as a full-width band anchored directly below the
     header content (title column / hero image), with the ingredients
     section following it, instead of inside the narrow header column.
+    ``color_remap`` (build config) find/replaces run colors on the
+    provenance lines only.
     """
     cx, cy, cw, ch = _content_box(margins)
 
@@ -150,7 +154,7 @@ def _render_first_slide(
     # section leaves the column when ``note_full_width`` is set: it renders
     # as its own full-width band below the header zone instead.
     header_blocks = first.header_blocks
-    titles, provenance, notes = header_sections(header_blocks)
+    titles, provenance, notes = header_sections(header_blocks, color_remap)
     if note_full_width and notes:
         column_groups = [g for g in (titles, provenance) if g]
         note_blocks: list[Block] = list(notes)

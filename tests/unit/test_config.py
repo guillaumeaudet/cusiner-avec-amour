@@ -193,3 +193,52 @@ root = "data/Recettes"
         "Burger au poulet sur le BBQ": True,
         "Autre recette": False,
     }
+
+
+def test_color_remap_default_empty(tmp_path: Path) -> None:
+    """Without a [color_remap] table the mapping is empty (no-op)."""
+    config_text = "[source]\nroot = 'data'\n"
+    path = tmp_path / "no_remap.toml"
+    path.write_text(config_text, encoding="utf-8")
+    config = load_docbuilder_toml(path)
+    assert config.color_remap == {}
+
+
+def test_color_remap_normalizes_hex(tmp_path: Path) -> None:
+    """Remap keys/values are normalized to lowercase #rrggbb; 3-digit expands."""
+    config_text = """
+[source]
+root = "data"
+
+[color_remap]
+"F75D5D" = "F75D4D"
+"#fa0" = "#FFAA00"
+"""
+    path = tmp_path / "remap_config.toml"
+    path.write_text(config_text, encoding="utf-8")
+    config = load_docbuilder_toml(path)
+    assert config.color_remap == {
+        "#f75d5d": "#f75d4d",
+        "#ffaa00": "#ffaa00",
+    }
+
+
+def test_color_remap_invalid_hex_raises(tmp_path: Path) -> None:
+    """Non-hex keys or values surface as ConfigError."""
+    config_text = """
+[source]
+root = "data"
+
+[color_remap]
+"#F75D5D" = "coral"
+"""
+    path = tmp_path / "bad_remap.toml"
+    path.write_text(config_text, encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_docbuilder_toml(path)
+
+
+def test_shipped_color_remap_parses() -> None:
+    """The shipped docbuilder.toml remap table loads normalized."""
+    config = load_docbuilder_toml(Path("docbuilder.toml"))
+    assert config.color_remap == {"#f75d5d": "#f75d4d"}

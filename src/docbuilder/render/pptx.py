@@ -306,7 +306,7 @@ def _add_index_toc_pages(
     column than the deck page allows when the column is clamped (warned).
     """
     assert ctx.config.source.index is not None
-    lines, _ = read_index_flow(ctx.config.source.index)
+    lines, _ = read_index_flow(ctx.config.source.index, dict(ctx.config.color_remap))
     page_w_in, page_h_in, left, top, right, bottom = read_source_page_box(ctx.config.source.index)
 
     n_front = 1 + 2 * len(_usable_paths(ctx.config.source.front_matter))

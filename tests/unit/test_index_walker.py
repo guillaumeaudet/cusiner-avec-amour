@@ -5,6 +5,7 @@ from pathlib import Path
 from docx import Document
 from docx.oxml.ns import qn
 from docx.shared import Pt as DocxPt
+from docx.shared import RGBColor as DocxRGB
 
 from docbuilder.config import Config, SourceConfig
 from docbuilder.ingest.index_walker import (
@@ -284,3 +285,23 @@ def test_uniform_section_indent_strips_all_headings() -> None:
     assert [spec.text for spec in _uniform_section_indent((spaces, title))] == [
         "PLAT PRINCIPAL BOEUF"
     ]
+
+
+def test_read_index_flow_remaps_colors(tmp_path: Path) -> None:
+    """IndexRun colors go through the build's color remap table."""
+    doc = Document()
+    paragraph = doc.add_paragraph("       1. POULET RÔTI")
+    for run in paragraph.runs:
+        run.font.size = DocxPt(12)
+        run.font.bold = True
+        run.font.color.rgb = DocxRGB(0xF7, 0x5D, 0x5D)
+    doc.save(str(index := tmp_path / "INDEX.docx"))
+
+    lines, _ = read_index_flow(index, {"#f75d5d": "#f75d4d"})
+    entry = next(line for line in lines if line.kind == "entry")
+    assert [run.color for run in entry.runs if run.text.strip()] == ["f75d4d"]
+
+    # Without a table the source color stands.
+    lines, _ = read_index_flow(index)
+    entry = next(line for line in lines if line.kind == "entry")
+    assert [run.color for run in entry.runs if run.text.strip()] == ["F75D5D"]

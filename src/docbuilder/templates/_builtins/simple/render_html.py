@@ -115,8 +115,9 @@ def _render_first_page(
         hero_html = _html_block_image(hero_image, css_class="hero-image", image_base=image_base)
 
     # Header-section groups (title / provenance / note) from the pre-section
-    # blocks, excluding the hero image and empty paragraphs.
-    groups = header_groups(list(first.header_blocks))
+    # blocks, excluding the hero image and empty paragraphs. The provenance
+    # group's run colors go through the build's color remap.
+    groups = header_groups(list(first.header_blocks), dict(ctx.config.color_remap))
     title_group, provenance_group, note_group = (list(groups) + [[], [], []])[:3]
 
     ingredients_blocks = [

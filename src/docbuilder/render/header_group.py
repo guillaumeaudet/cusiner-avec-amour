@@ -7,6 +7,10 @@ split into three sections — title pieces, provenance ("RECETTE ..."), and
 the free-text note — and renderers put exactly one blank line of
 ``_HEADER_BLANK_PT`` height between adjacent sections. Spacing *inside* a
 section keeps the source's own values.
+
+When a ``color_remap`` table is passed in, run colors of the *provenance*
+blocks are find/replaced at render time (title and note runs keep the
+source's own colors).
 """
 
 from docbuilder.ir.models import Block
@@ -27,13 +31,50 @@ def _is_provenance(text: str) -> bool:
     )
 
 
-def header_sections(blocks: list[Block]) -> tuple[list[Block], list[Block], list[Block]]:
+def _color_key(color: str) -> str:
+    """Normalize a hex color to ``#rrggbb`` for remap lookup (tolerant)."""
+    hex_part = color.strip().lstrip("#").lower()
+    if len(hex_part) == 3:
+        hex_part = "".join(c * 2 for c in hex_part)
+    return f"#{hex_part}"
+
+
+def _remap_run_colors(blocks: list[Block], remap: dict[str, str]) -> list[Block]:
+    """Find/replace run colors on ``blocks`` per ``remap`` (old → new).
+
+    Colors not present in the table pass through unchanged, as do blocks
+    without colored runs. Returns new Block/TextRun copies; inputs are never
+    mutated.
+    """
+    if not remap:
+        return blocks
+    remapped: list[Block] = []
+    for block in blocks:
+        if not block.runs or not any(run.color for run in block.runs):
+            remapped.append(block)
+            continue
+        runs = [
+            (
+                run.model_copy(update={"color": remap[_color_key(run.color)]})
+                if run.color and _color_key(run.color) in remap
+                else run
+            )
+            for run in block.runs
+        ]
+        remapped.append(block.model_copy(update={"runs": runs}))
+    return remapped
+
+
+def header_sections(
+    blocks: list[Block], color_remap: dict[str, str] | None = None
+) -> tuple[list[Block], list[Block], list[Block]]:
     """Split pre-section header blocks into (title, provenance, note) lists.
 
     Same split as ``header_groups``, but each section is always present
     (possibly empty) at its fixed position, so renderers can treat the
     note section on its own (e.g. the simple template's full-width-note
-    special case).
+    special case). When ``color_remap`` is given, the provenance blocks'
+    run colors are find/replaced through it (see module docstring).
     """
     titles: list[Block] = []
     provenance: list[Block] = []
@@ -67,10 +108,13 @@ def header_sections(blocks: list[Block]) -> tuple[list[Block], list[Block], list
 
         notes.append(block)
 
+    provenance = _remap_run_colors(provenance, color_remap or {})
     return titles, provenance, notes
 
 
-def header_groups(blocks: list[Block]) -> tuple[list[Block], ...]:
+def header_groups(
+    blocks: list[Block], color_remap: dict[str, str] | None = None
+) -> tuple[list[Block], ...]:
     """Split pre-section header blocks into title / provenance / note groups.
 
     Within-title, provenance lines (whatever their style) and
@@ -78,5 +122,6 @@ def header_groups(blocks: list[Block]) -> tuple[list[Block], ...]:
     after a "RECETTE DE MON AMIE" line, or an all-caps second line of the
     person's name ("BRIGITTE") — are kept attached to their section, so the
     visible sections match the source's. Empty sections are omitted.
+    ``color_remap`` behaves as in :func:`header_sections`.
     """
-    return tuple(g for g in header_sections(blocks) if g)
+    return tuple(g for g in header_sections(blocks, color_remap) if g)

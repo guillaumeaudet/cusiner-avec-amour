@@ -1,6 +1,6 @@
 """Unit tests for header-section grouping (title / provenance / note)."""
 
-from docbuilder.ir.models import Block
+from docbuilder.ir.models import Block, TextRun
 from docbuilder.render.header_group import _HEADER_BLANK_PT, header_groups, header_sections
 
 
@@ -92,3 +92,66 @@ def test_header_sections_keeps_empty_sections_in_place() -> None:
 
 def test_blank_line_height_is_twelve_points() -> None:
     assert _HEADER_BLANK_PT == 12.0
+
+
+def test_color_remap_touches_provenance_only() -> None:
+    """The remap rewrites provenance run colors; titles and notes stand."""
+    blocks = [
+        Block(role="title", text="Crêpe à", runs=[TextRun(text="Crêpe à", color="#F75D5D")]),
+        Block(
+            role="heading_1",
+            text="RECETTE DE FLORENCE",
+            runs=[TextRun(text="RECETTE DE FLORENCE", color="#F75D5D")],
+        ),
+        Block(
+            role="body",
+            text="Donne environ 20 crêpes.",
+            runs=[TextRun(text="Donne environ 20 crêpes.", color="#F75D5D")],
+        ),
+    ]
+    (titles, provenance, notes) = header_groups(blocks, {"#f75d5d": "#f75d4d"})
+    assert [b.runs[0].color for b in titles] == ["#F75D5D"]
+    assert [b.runs[0].color for b in provenance] == ["#f75d4d"]
+    assert [b.runs[0].color for b in notes] == ["#F75D5D"]
+
+
+def test_color_remap_without_table_is_noop() -> None:
+    """No remap table keeps every run's source color."""
+    blocks = [
+        Block(role="title", text="Crêpe à"),
+        Block(
+            role="heading_1",
+            text="RECETTE DE FLORENCE",
+            runs=[TextRun(text="RECETTE DE FLORENCE", color="#F75D5D")],
+        ),
+    ]
+    for remap in (None, {}):
+        (_titles, provenance) = header_groups(blocks, remap)
+        assert provenance[0].runs[0].color == "#F75D5D"
+
+
+def test_color_remap_unmapped_color_passes_through() -> None:
+    """Colors absent from the table are untouched, even on provenance."""
+    blocks = [
+        Block(role="title", text="Crêpe à"),
+        Block(
+            role="heading_1",
+            text="RECETTE DE FLORENCE",
+            runs=[TextRun(text="RECETTE DE FLORENCE", color="#222222")],
+        ),
+    ]
+    (_titles, provenance) = header_groups(blocks, {"#f75d5d": "#f75d4d"})
+    assert provenance[0].runs[0].color == "#222222"
+
+
+def test_color_remap_does_not_mutate_input_blocks() -> None:
+    """Remapped copies never mutate the caller's blocks."""
+    original = Block(
+        role="heading_1",
+        text="RECETTE DE FLORENCE",
+        runs=[TextRun(text="RECETTE DE FLORENCE", color="#F75D5D")],
+    )
+    blocks = [Block(role="title", text="Crêpe à"), original]
+    (_titles, provenance) = header_groups(blocks, {"#f75d5d": "#f75d4d"})
+    assert provenance[0].runs[0].color == "#f75d4d"
+    assert original.runs[0].color == "#F75D5D"

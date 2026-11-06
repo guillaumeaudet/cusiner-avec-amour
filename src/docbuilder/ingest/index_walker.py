@@ -207,14 +207,30 @@ def _resolved_spacing(paragraph: Any, doc: Any) -> LineSpacing:
     return LineSpacing(kind=rule, value=float(spacing_el.get(qn("w:line"))))
 
 
-def read_index_flow(path: Path) -> tuple[list[IndexFlowLine], list[SectionTitle]]:
+def read_index_flow(
+    path: Path, color_remap: dict[str, str] | None = None
+) -> tuple[list[IndexFlowLine], list[SectionTitle]]:
     """Parse the INDEX .docx into renderable lines plus the section list.
 
     The section/entry classification replays :func:`read_index` exactly so
     both stay in sync; the lines additionally keep everything needed to
     re-render the page 1:1 (runs, blank-line heights, raw indentation).
+    ``color_remap`` (build config) find/replaces run colors on the rendered
+    lines, so the TOC matches the remapped provenance colors.
     """
     doc = Document(str(path))
+    remap = color_remap or {}
+
+    def _run_color(rgb: object) -> str | None:
+        if rgb is None:
+            return None
+        color = str(rgb)
+        hex_part = color.strip().lstrip("#").lower()
+        if len(hex_part) == 3:
+            hex_part = "".join(c * 2 for c in hex_part)
+        # IndexRun colors are bare hex (no '#'), like str(rgb).
+        return remap.get(f"#{hex_part}", color).lstrip("#")
+
     lines: list[IndexFlowLine] = []
     doc_default_font = _doc_default_font(doc)
 
@@ -248,7 +264,7 @@ def read_index_flow(path: Path) -> tuple[list[IndexFlowLine], list[SectionTitle]
                 bold=run.font.bold,
                 italic=run.font.italic,
                 color=(
-                    str(run.font.color.rgb)
+                    _run_color(run.font.color.rgb)
                     if run.font.color is not None
                     and run.font.color.type is not None
                     and run.font.color.rgb is not None

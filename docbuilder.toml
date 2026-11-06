@@ -67,6 +67,18 @@ font_family = "Georgia"
 size_pt = 11
 color = "#222222"
 
+# Color remap: render-time find/replace on the *provenance* lines (the
+# "RECETTE DE ..." attribution under each recipe title) and on the TOC
+# index entries. Titles, body text, notes, and front-matter/end-matter
+# pages always keep their source .docx colors.
+# Hex format is normalized: "#F75D5D", "F75D5D" and "#f75d5d" are equivalent.
+[color_remap]
+"#ff0000" = "#cc0000"
+"#38761d" = "#2a8900"
+"#0000ff" = "#1155cc"
+"#00ffff" = "#02b0b0"
+"#000000" = "#323232"
+
 # Override a token for a specific template. Fields are merged field-by-field.
 [template_overrides.simple.title]
 # Example: bold = true
