@@ -241,4 +241,62 @@ root = "data"
 def test_shipped_color_remap_parses() -> None:
     """The shipped docbuilder.toml remap table loads normalized."""
     config = load_docbuilder_toml(Path("docbuilder.toml"))
-    assert config.color_remap == {"#f75d5d": "#f75d4d"}
+    assert config.color_remap == {
+        "#ff0000": "#cc0000",
+        "#38761d": "#2a8900",
+        "#0000ff": "#1155cc",
+        "#00ffff": "#02b0b0",
+        "#000000": "#323232",
+    }
+
+
+def test_font_remap_default_empty(tmp_path: Path) -> None:
+    """Without a [font_remap] table the mapping is empty (no-op)."""
+    config_text = "[source]\nroot = 'data'\n"
+    path = tmp_path / "no_font_remap.toml"
+    path.write_text(config_text, encoding="utf-8")
+    config = load_docbuilder_toml(path)
+    assert config.font_remap == {}
+
+
+def test_font_remap_normalizes_names(tmp_path: Path) -> None:
+    """Font remap keys match case-insensitively (lowercased, trimmed)."""
+    config_text = """
+[source]
+root = "data"
+
+[font_remap]
+" Georgia " = "Arial"
+"Times New Roman" = "Courier"
+"""
+    path = tmp_path / "font_remap.toml"
+    path.write_text(config_text, encoding="utf-8")
+    config = load_docbuilder_toml(path)
+    assert config.font_remap == {
+        "georgia": "Arial",
+        "times new roman": "Courier",
+    }
+
+
+def test_font_remap_non_string_raises(tmp_path: Path) -> None:
+    """Non-string keys or values surface as ConfigError."""
+    config_text = """
+[source]
+root = "data"
+
+[font_remap]
+Georgia = 12
+"""
+    path = tmp_path / "bad_font_remap.toml"
+    path.write_text(config_text, encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_docbuilder_toml(path)
+
+
+def test_shipped_font_remap_and_styles_parse() -> None:
+    """The shipped docbuilder.toml maps Georgia→Arial and re-points the tokens."""
+    config = load_docbuilder_toml(Path("docbuilder.toml"))
+    assert config.font_remap == {"georgia": "Arial"}
+    assert config.styles.title.font_family == "Arial"
+    assert config.styles.section_heading.font_family == "Arial"
+    assert config.styles.body.font_family == "Arial"

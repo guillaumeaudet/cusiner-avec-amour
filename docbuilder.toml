@@ -47,23 +47,24 @@ title_spacing = "all"
 "Burger au poulet sur le BBQ" = true
 
 # Typography tokens — chrome only.
-# These values match the built-in fallback defaults. They are applied ONLY to
+# These values override the built-in fallback defaults (Georgia in code).
+# They are applied ONLY to
 # generated content with no source formatting to reproduce (section-divider
 # slides, cover, TOC). Recipe content typography always comes from the source
 # .docx files and is never touched by these tokens.
 [styles.title]
-font_family = "Georgia"
+font_family = "Arial"
 size_pt = 28
 color = "#F75D5D"
 
 [styles.section_heading]
-font_family = "Georgia"
+font_family = "Arial"
 size_pt = 18
 color = "#F75D5D"
 bold = true
 
 [styles.body]
-font_family = "Georgia"
+font_family = "Arial"
 size_pt = 11
 color = "#222222"
 
@@ -78,6 +79,13 @@ color = "#222222"
 "#0000ff" = "#1155cc"
 "#00ffff" = "#02b0b0"
 "#000000" = "#323232"
+
+# Font remap: parse-time find/replace on recipe-content run fonts (and the
+# TOC index entries), applied in the IR so layout metrics budget the new
+# face. Front matter/end matter pages keep their source fonts; runs with no
+# explicit font are not touched. Matching is case-insensitive.
+[font_remap]
+"Georgia" = "Arial"
 
 # Override a token for a specific template. Fields are merged field-by-field.
 [template_overrides.simple.title]

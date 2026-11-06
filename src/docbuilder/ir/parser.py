@@ -14,6 +14,7 @@ from lxml import etree  # type: ignore[import-untyped]
 
 from docbuilder.config import Config
 from docbuilder.ingest.book_tree import RecipeStub
+from docbuilder.ir.font_remap import remap_block_fonts
 from docbuilder.ir.images import extract_images
 from docbuilder.ir.models import Alignment, Block, Image, Recipe, SourcePage, TextRun
 from docbuilder.ir.section_role import Role, infer_role, is_source_attribution
@@ -802,6 +803,12 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
 
     # Degrade tables to text.
     blocks.extend(_blocks_from_tables(doc))
+
+    # Config-driven font substitution ([font_remap]): applied here — IR
+    # level, after every layout-relevant pass — so the flow estimator, the
+    # HTML preview and the PPTX all measure and draw the same face (see
+    # ir/font_remap.py).
+    blocks = remap_block_fonts(blocks, config.font_remap if config else {})
 
     return Recipe(
         recipe_id=stub.recipe_id,

@@ -480,6 +480,37 @@ def _parse_with_config(tmp_path: Path, doc: Document, config: Config | None) -> 
     return parse_recipe(stub, tmp_path / "images", config)
 
 
+def test_font_remap_substitutes_run_fonts(tmp_path: Path) -> None:
+    """[font_remap] swaps run font names at parse time (IR level).
+
+    The IR carries the new face downstream, so layout estimation, the HTML
+    preview and the PPTX all measure and draw it consistently. Matching is
+    case-insensitive.
+    """
+    doc = Document()
+    para = doc.add_paragraph("Tarte aux pommes")
+    run = para.add_run("Farine")
+    run.font.name = "georgia"
+
+    config = Config(source=SourceConfig(root=Path("data")), font_remap={"georgia": "Arial"})
+    recipe = _parse_with_config(tmp_path, doc, config)
+    farine = next(r for block in recipe.blocks for r in block.runs if r.text == "Farine")
+    assert farine.font_name == "Arial"
+
+
+def test_font_remap_leaves_other_fonts_alone(tmp_path: Path) -> None:
+    """Fonts not in the table pass through unchanged."""
+    doc = Document()
+    para = doc.add_paragraph("Tarte aux pommes")
+    run = para.add_run("Farine")
+    run.font.name = "Calibri"
+
+    config = Config(source=SourceConfig(root=Path("data")), font_remap={"georgia": "Arial"})
+    recipe = _parse_with_config(tmp_path, doc, config)
+    farine = next(r for block in recipe.blocks for r in block.runs if r.text == "Farine")
+    assert farine.font_name == "Calibri"
+
+
 def test_title_spacing_off_keeps_source(tmp_path: Path) -> None:
     """Without the policy, the source's own title spacing stands."""
     recipe = _parse_with_config(tmp_path, _spacing_doc(), None)

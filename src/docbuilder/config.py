@@ -151,6 +151,14 @@ class Config(BaseModel):
     # body text, notes, and front matter/end matter are NOT remapped.
     color_remap: dict[str, str] = {}
 
+    # Parse-time find/replace on run font names, applied to ALL recipe
+    # content blocks and the TOC index entries: each key (a source font,
+    # matched case-insensitively) is replaced by its value (the new font).
+    # Applied in the IR so layout metrics budget the new face. Front
+    # matter/end matter are NOT remapped; runs with no explicit font pass
+    # through untouched.
+    font_remap: dict[str, str] = {}
+
     @field_validator("color_remap", mode="before")
     @classmethod
     def _normalize_color_remap(cls, value: object) -> object:
@@ -163,6 +171,18 @@ class Config(BaseModel):
             key = normalize_hex_color(old)
             replacement = normalize_hex_color(new)
             normalized[key] = replacement
+        return normalized
+
+    @field_validator("font_remap", mode="before")
+    @classmethod
+    def _normalize_font_remap(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        normalized: dict[str, str] = {}
+        for old, new in value.items():
+            if not isinstance(old, str) or not isinstance(new, str):
+                raise ValueError("font_remap keys and values must be font name strings")
+            normalized[old.strip().lower()] = new.strip()
         return normalized
 
 

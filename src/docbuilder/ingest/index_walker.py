@@ -24,6 +24,7 @@ from docbuilder.docx_util import paragraph_mark_size_pt
 from docbuilder.ingest.book_tree import BookTree, RecipeStub, Section
 from docbuilder.ingest.folder_walker import _is_junk
 from docbuilder.ingest.title_match import MIN_SCORE, pair_score
+from docbuilder.ir.font_remap import normalize_font_key
 from docbuilder.logging import get_logger
 
 logger = get_logger()
@@ -208,7 +209,9 @@ def _resolved_spacing(paragraph: Any, doc: Any) -> LineSpacing:
 
 
 def read_index_flow(
-    path: Path, color_remap: dict[str, str] | None = None
+    path: Path,
+    color_remap: dict[str, str] | None = None,
+    font_remap: dict[str, str] | None = None,
 ) -> tuple[list[IndexFlowLine], list[SectionTitle]]:
     """Parse the INDEX .docx into renderable lines plus the section list.
 
@@ -217,9 +220,13 @@ def read_index_flow(
     re-render the page 1:1 (runs, blank-line heights, raw indentation).
     ``color_remap`` (build config) find/replaces run colors on the rendered
     lines, so the TOC matches the remapped provenance colors.
+    ``font_remap`` (build config) likewise find/replaces run font names —
+    including the paragraph-mark font — so the TOC matches the remapped
+    recipe typography.
     """
     doc = Document(str(path))
     remap = color_remap or {}
+    font_map = font_remap or {}
 
     def _run_color(rgb: object) -> str | None:
         if rgb is None:
@@ -231,8 +238,14 @@ def read_index_flow(
         # IndexRun colors are bare hex (no '#'), like str(rgb).
         return remap.get(f"#{hex_part}", color).lstrip("#")
 
+    def _run_font(name: object) -> str | None:
+        """Remap an (already resolved) font name; None passes through."""
+        if name is None:
+            return None
+        return font_map.get(normalize_font_key(str(name)), str(name))
+
     lines: list[IndexFlowLine] = []
-    doc_default_font = _doc_default_font(doc)
+    doc_default_font = _run_font(_doc_default_font(doc))
 
     sections: list[SectionTitle] = []
     # Per-section entry references: ``(section_key, [(line, entry_idx)])``.
@@ -270,7 +283,7 @@ def read_index_flow(
                     and run.font.color.rgb is not None
                     else None
                 ),
-                font=_effective_run_font(run, paragraph, doc),
+                font=_run_font(_effective_run_font(run, paragraph, doc)),
             )
             for run in paragraph.runs
         )
