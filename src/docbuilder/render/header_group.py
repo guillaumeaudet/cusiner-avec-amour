@@ -6,7 +6,9 @@ note) carries hand-typed spacing that varies wildly across the corpus
 split into three sections — title pieces, provenance ("RECETTE ..."), and
 the free-text note — and renderers put exactly one blank line of
 ``_HEADER_BLANK_PT`` height between adjacent sections. Spacing *inside* a
-section keeps the source's own values.
+section is normalized: paragraph gaps are zeroed and line spacing forced
+to single, so every recipe renders the header with identical spacing — the
+only vertical gap is the ``_HEADER_BLANK_PT`` blank line between sections.
 
 When a ``color_remap`` table is passed in, run colors of the *provenance*
 blocks are find/replaced at render time (title and note runs keep the
@@ -65,6 +67,29 @@ def _remap_run_colors(blocks: list[Block], remap: dict[str, str]) -> list[Block]
     return remapped
 
 
+def _normalize_header_block(block: Block) -> Block:
+    """Strip hand-typed spacing so header spacing is uniform across recipes.
+
+    Source .docx spacing (0/5/6/24pt gaps, 1.5× or exact line spacing) used
+    to flow through verbatim, making the header's height and rhythm vary
+    from recipe to recipe. All header blocks — title, provenance and note —
+    render with zero paragraph spacing and single line spacing; renderers
+    re-apply the ``_HEADER_BLANK_PT`` gap at section boundaries.
+    """
+    return block.model_copy(
+        update={
+            "space_before_pt": 0.0,
+            "space_after_pt": 0.0,
+            "line_spacing": 1.0,
+            "line_spacing_exact_pt": None,
+        }
+    )
+
+
+def _normalize_header_blocks(blocks: list[Block]) -> list[Block]:
+    return [_normalize_header_block(block) for block in blocks]
+
+
 def header_sections(
     blocks: list[Block], color_remap: dict[str, str] | None = None
 ) -> tuple[list[Block], list[Block], list[Block]]:
@@ -109,7 +134,11 @@ def header_sections(
         notes.append(block)
 
     provenance = _remap_run_colors(provenance, color_remap or {})
-    return titles, provenance, notes
+    return (
+        _normalize_header_blocks(titles),
+        _normalize_header_blocks(provenance),
+        _normalize_header_blocks(notes),
+    )
 
 
 def header_groups(

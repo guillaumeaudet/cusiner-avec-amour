@@ -24,6 +24,7 @@ def _messy_recipe(tmp_path: Path) -> Path:
     attribution.paragraph_format.space_before = DocxPt(24)
     note = doc.add_paragraph("Un déjeuner parfait pour les matins pressés.")
     note.paragraph_format.space_before = DocxPt(0)
+    note.paragraph_format.line_spacing = 1.5
     doc.add_paragraph("Ingrédients")
     doc.add_paragraph("Farine", style="List Bullet")
     doc.add_paragraph("Œufs", style="List Bullet")
@@ -86,8 +87,14 @@ order = ["Recettes"]
     # after; note first: exactly 12pt before (source said 0).
     assert paragraphs[1].space_after == Pt(0)
     assert paragraphs[1].space_before == Pt(12)
-    assert paragraphs[1].space_after == Pt(0)
     assert paragraphs[2].space_before == Pt(12)
+    # Inside a section, hand-typed source spacing is zeroed (title: 4pt
+    # before / 30pt after) and line spacing forced to single (note: 1.5×),
+    # so the header's rhythm is identical across recipes.
+    assert paragraphs[0].space_before == Pt(0)
+    assert paragraphs[0].space_after == Pt(0)
+    assert paragraphs[1].space_before != Pt(0)
+    assert paragraphs[2].line_spacing == 1.0
 
 
 def test_html_header_sections_separated_by_12pt_blank_line(tmp_path: Path) -> None:
@@ -189,6 +196,59 @@ order = ["Recettes"]
     assert note_shape.top < Inches(0.75 + 3.1)
 
 
+def test_title_styled_elided_attribution_stays_provenance(tmp_path: Path) -> None:
+    """An elided attribution typed in the title style ("RECETTE D'ÉDOUARD")
+    must never merge into the title, even with title_spacing = "all".
+
+    A U+2019 apostrophe in the source ("Grill Cheese Pizza.docx") used to
+    dodge the attribution matcher, so the parser collected the line as a
+    same-size title piece and merged it onto the title's line.
+    """
+    doc = Document()
+    doc.add_paragraph("Grilled Cheese", style="Title")
+    doc.add_paragraph("Pizza", style="Title")
+    doc.add_paragraph("RECETTE D’ÉDOUARD", style="Title")
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("Pain", style="List Bullet")
+    doc.add_paragraph("Préparation")
+    doc.add_paragraph("Cuire.", style="List Number")
+    doc_path = tmp_path / "Recettes" / "Recettes" / "Grill Cheese Pizza.docx"
+    doc_path.parent.mkdir(parents=True)
+    doc.save(str(doc_path))
+
+    recettes = tmp_path / "Recettes"
+    config = tmp_path / "docbuilder.toml"
+    config.write_text(
+        f"""
+[source]
+root = "{recettes}"
+
+[output]
+dir = "{tmp_path / ".build/book"}"
+
+[templates]
+default = "simple"
+title_spacing = "all"
+
+[toc]
+order = ["Recettes"]
+""",
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
+    slide = _recipe_slide(prs, "Grilled")
+    paragraphs = _header_paragraphs(slide)
+    texts = [p.text.strip() for p in paragraphs]
+    # The two title pieces merge into one line (title_spacing = "all");
+    # the attribution stays its own line, in provenance style.
+    assert texts == ["Grilled Cheese Pizza", "RECETTE D’ÉDOUARD"]
+    assert paragraphs[1].space_before == Pt(12)
+
+
 def test_split_title_keeps_blank_line_before_subtitle(tmp_path: Path) -> None:
     doc = Document()
     doc.add_paragraph("Fèves au", style="Title")
@@ -233,7 +293,7 @@ order = ["Recettes"]
         "RECETTE DE FLORENCE",
     ]
     # Both title pieces cap at 0 after; only the provenance line gets the
-    # 12pt blank line — the two title halves stay tight (source spacing).
+    # 12pt blank line — the two title halves stay tight (zeroed spacing).
     assert paragraphs[1].space_after == Pt(0)
-    assert paragraphs[1].space_after == Pt(0)
+    assert paragraphs[1].space_before == Pt(0)
     assert paragraphs[2].space_before == Pt(12)

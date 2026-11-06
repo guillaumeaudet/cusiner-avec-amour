@@ -66,6 +66,24 @@ def test_fold_accent() -> None:
     assert fold_accent("Méthode") == "methode"
 
 
+def test_attribution_elided_apostrophe_prefixes() -> None:
+    """Elided attributions ("RECETTE D'...") count as source attribution.
+
+    Both straight and typographic apostrophes must match, whatever style
+    the source document used (e.g. "RECETTE D'ÉDOUARD" typed with a U+2019
+    in "Grill Cheese Pizza.docx").
+    """
+    from docbuilder.ir.section_role import is_source_attribution
+
+    assert is_source_attribution("RECETTE DE CAROLE")
+    assert is_source_attribution("RECETTE D'ÉDOUARD")
+    assert is_source_attribution("RECETTE D’ÉDOUARD")
+    assert is_source_attribution("recette d’edouard louerat-deslongchamps")
+    # Not attributions: titles that merely start with a similar word.
+    assert not is_source_attribution("Recette rapide")
+    assert not is_source_attribution("Des recettes décadentes")
+
+
 def test_recipe_json_round_trip() -> None:
     recipe = Recipe(recipe_id="x", source_path="/tmp/x.docx", title="T")
     restored = Recipe.model_validate_json(recipe.model_dump_json())

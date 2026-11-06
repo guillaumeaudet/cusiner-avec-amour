@@ -1,10 +1,78 @@
 """Unit tests for header-section grouping (title / provenance / note)."""
 
 from docbuilder.ir.models import Block, TextRun
-from docbuilder.render.header_group import _HEADER_BLANK_PT, header_groups, header_sections
+from docbuilder.render.header_group import (
+    _HEADER_BLANK_PT,
+    header_groups,
+    header_sections,
+)
+
+
+def test_header_sections_normalizes_source_spacing() -> None:
+    """Hand-typed source spacing is zeroed in every header section.
+
+    Paragraph gaps (0/5/6/24pt) and line-spacing overrides (multiples or
+    exact point sizes) used to flow through verbatim, so the header's
+    rhythm varied from recipe to recipe. All blocks come out with zero
+    paragraph spacing and single line spacing; renderers re-apply the
+    12pt blank line between sections.
+    """
+    blocks = [
+        Block(
+            role="title",
+            text="Crêpe du matin",
+            space_before_pt=4.0,
+            space_after_pt=30.0,
+            line_spacing=1.5,
+        ),
+        Block(
+            role="heading_1",
+            text="RECETTE DE FLORENCE",
+            space_before_pt=24.0,
+            space_after_pt=6.0,
+            line_spacing_exact_pt=18.0,
+        ),
+        Block(
+            role="body",
+            text="Un déjeuner parfait pour les matins pressés.",
+            space_before_pt=0.0,
+            space_after_pt=12.0,
+            line_spacing=1.15,
+        ),
+    ]
+    titles, provenance, notes = header_sections(blocks)
+    for group in (titles, provenance, notes):
+        for block in group:
+            assert block.space_before_pt == 0.0
+            assert block.space_after_pt == 0.0
+            assert block.line_spacing == 1.0
+            assert block.line_spacing_exact_pt is None
+    assert [b.text for b in titles] == ["Crêpe du matin"]
+    assert [b.text for b in provenance] == ["RECETTE DE FLORENCE"]
+    assert [b.text for b in notes] == ["Un déjeuner parfait pour les matins pressés."]
+
+
+def test_header_groups_normalizes_source_spacing() -> None:
+    blocks = [
+        Block(role="title", text="Tartinade de goberge", space_after_pt=18.0),
+        Block(
+            role="body",
+            text="RECETTE DE MON AMIE",
+            space_before_pt=24.0,
+            line_spacing=2.0,
+        ),
+    ]
+    groups = header_groups(blocks)
+    for group in groups:
+        for block in group:
+            assert block.space_before_pt == 0.0
+            assert block.space_after_pt == 0.0
+            assert block.line_spacing == 1.0
+            assert block.line_spacing_exact_pt is None
 
 
 def test_title_origin_note_groups() -> None:
+
     blocks = [
         Block(role="title", text="Crêpe à"),
         Block(role="title", text="l'ancienne"),
@@ -75,7 +143,12 @@ def test_no_provenance_falls_through_to_note() -> None:
 
 def test_single_note_only_group() -> None:
     blocks = [Block(role="body", text="Que du texte.")]
-    assert header_groups(blocks) == ([Block(role="body", text="Que du texte.")],)
+    (notes,) = header_groups(blocks)
+    assert [b.text for b in notes] == ["Que du texte."]
+    # Spacing is normalized even for a note-only header.
+    assert notes[0].space_before_pt == 0.0
+    assert notes[0].space_after_pt == 0.0
+    assert notes[0].line_spacing == 1.0
 
 
 def test_header_sections_keeps_empty_sections_in_place() -> None:

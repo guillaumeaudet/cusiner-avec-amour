@@ -72,9 +72,11 @@ def _leading_token(normalized: str) -> str:
 
 # Source-attribution headings ("RECETTE DE CAROLE", ...). Recognized
 # case-insensitively on accent-folded text; the simple template treats these
-# as the recipe subtitle instead of a heading.
+# as the recipe subtitle instead of a heading. "recette d'" covers the elided
+# French contraction ("RECETTE D'ÉDOUARD" for "recette de Édouard").
 _ATTRIBUTION_PREFIXES = (
     "recette de",
+    "recette d'",
     "recette cree",
     "recette creee",
     "recette inspiree de",
@@ -87,11 +89,14 @@ def is_source_attribution(text: str | None) -> bool:
     """True when ``text`` is a source-attribution line ("RECETTE DE ...").
 
     Case- and accent-insensitive, matching the convention used when the
-    simple template renders the recipe subtitle.
+    simple template renders the recipe subtitle. Typographic apostrophes
+    are folded to a straight one so elided names ("RECETTE D'EDOUARD")
+    match whatever apostrophe style the source used.
     """
     if not text:
         return False
     normalized = fold_accent(text.strip()).lower()
+    normalized = normalized.replace("’", "'").replace("‘", "'")
     return any(normalized.startswith(prefix) for prefix in _ATTRIBUTION_PREFIXES)
 
 
