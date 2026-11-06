@@ -650,6 +650,41 @@ def test_title_spacing_off_keeps_split_pieces(tmp_path: Path) -> None:
     assert recipe.blocks[1].text == "secrète pour "
 
 
+def test_title_spacing_loose_attribution_stops_merge(tmp_path: Path) -> None:
+    """A short "RECETTE ..." line typed in title style is never a piece.
+
+    "RECETTE MARGUERITE" escapes the strict attribution prefixes ("recette
+    de", "recette d'", ...), so the demotion pass skips it; without the
+    loose merge stop, the style scan would glue it onto the title, hiding
+    it from the render-time provenance grouping (and its color remap).
+    """
+    doc = Document()
+    doc.add_paragraph("Sucre à la crème", style="Title")
+    doc.add_paragraph("RECETTE MARGUERITE", style="Title")
+    doc.add_paragraph("Ingrédients")
+
+    recipe = _parse_with_config(tmp_path, doc, _title_config("all"))
+    assert recipe.title == "Sucre à la crème"
+    roles = [b.role for b in recipe.blocks[:2]]
+    assert roles == ["title", "title"]
+    assert recipe.blocks[0].text == "Sucre à la crème"
+    assert recipe.blocks[1].text.strip() == "RECETTE MARGUERITE"
+
+
+def test_title_spacing_provenance_in_paragraph_stops_label(tmp_path: Path) -> None:
+    """A one-paragraph header with soft breaks: the label drops the
+    provenance line instead of carrying it ("...\\nRECETTE DE GUILLAUME")."""
+    doc = Document()
+    para = doc.add_paragraph(style="Title")
+    para.add_run("Pâté chinois ")
+    para.add_run("aux lentilles")
+    para.add_run("\nRECETTE DE GUILLAUME")
+    doc.add_paragraph("Ingrédients")
+
+    recipe = _parse_with_config(tmp_path, doc, _title_config("all"))
+    assert recipe.title == "Pâté chinois aux lentilles"
+
+
 def test_parse_ignores_color_remap(tmp_path: Path) -> None:
     """The parser stays source-faithful: color remapping happens at render
     time (provenance grouping / TOC), never in the IR."""

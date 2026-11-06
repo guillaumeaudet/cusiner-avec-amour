@@ -126,10 +126,6 @@ def _render_first_slide(
     slide_layout = presentation.slide_layouts[6]
     slide = presentation.slides.add_slide(slide_layout)
 
-    # Fixed vertical plan for an 8.5" x 11" page.
-    ingredients_y = cy + 3.1
-    header_h = ingredients_y - cy - 0.2
-
     # ---- Hero image (top-right) and header column width ----
     # The image is scaled to fit the max box first, then anchored at the
     # RIGHT edge of the content box, matching the original document. Images
@@ -150,7 +146,9 @@ def _render_first_slide(
     # Pre-section blocks flow in source order in ONE textbox. The header's
     # sections (title / provenance / note) are always separated by one blank
     # line of _HEADER_BLANK_PT height — boundary paragraphs get their spacing
-    # overridden; inside a section the source spacing stands. The note
+    # overridden; inside a section the blocks arrive pre-normalized from
+    # header_sections (zeroed paragraph gaps, single line spacing), so the
+    # header's rhythm is uniform across recipes. The note
     # section leaves the column when ``note_full_width`` is set: it renders
     # as its own full-width band below the header zone instead.
     header_blocks = first.header_blocks
@@ -161,6 +159,22 @@ def _render_first_slide(
     else:
         column_groups = [g for g in (titles, provenance, notes) if g]
         note_blocks = []
+
+    # ---- Vertical plan: ingredients anchor below the header stack ----
+    # The reserved ingredients_y (cy + 3.1) assumes a shallow header, but a
+    # long wrapped title with provenance and anecdote lines runs deeper than
+    # the reserved zone — the column's text used to overflow straight into
+    # the "Ingrédients" heading. When the actual stack is deeper, everything
+    # below shifts down; the reserved zone wins otherwise.
+    stack_h = (
+        sum(flow_height_in(g, header_w) for g in column_groups)
+        + (len(column_groups) - 1) * _HEADER_BLANK_PT / 72.0
+        if column_groups
+        else 0.0
+    )
+    ingredients_y = max(cy + 3.1, cy + stack_h + 0.2)
+    header_h = ingredients_y - cy - 0.2
+
     header_box = slide.shapes.add_textbox(
         Inches(cx), Inches(cy), Inches(header_w), Inches(header_h)
     )
@@ -240,13 +254,11 @@ def _render_first_slide(
                     y += col_h
             y += 0.2
         steps_y = y + 0.05
-    elif roomy:
-        # Split plans follow the original print: no reserved empty
-        # ingredient region — content flows right below the header zone.
-        steps_y = ingredients_y + 0.05
     else:
-        # Preserve the legacy geometry when no ingredient group exists.
-        steps_y = ingredients_y + 0.35 + 2.0 + 0.25
+        # No ingredient group: no reserved empty ingredient region —
+        # content flows right below the header zone (single-page and
+        # split plans alike).
+        steps_y = ingredients_y + 0.05
 
     # ---- Préparation heading (source heading block, or synthesized) ----
     steps_heading = next(

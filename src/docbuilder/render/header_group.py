@@ -15,22 +15,17 @@ blocks are find/replaced at render time (title and note runs keep the
 source's own colors).
 """
 
-from docbuilder.ir.models import Block
-from docbuilder.ir.section_role import fold_accent, is_source_attribution
+from docbuilder.ir.models import Block, TextRun
+from docbuilder.ir.section_role import contains_provenance_line, fold_accent, is_provenance_line
 
 # Height of the blank line inserted between header sections (12pt).
 _HEADER_BLANK_PT = 12.0
 
 # Provenance lines may be typed in the title style with variants the shared
-# prefix list misses ("RECETTE D'ÉDOUARD") — any leading "RECETTE" word marks
-# a provenance line for this template too.
-_PROVENANCE_PREFIX = "recette"
-
+# prefix list misses — see ``section_role.is_provenance_line``.
 
 def _is_provenance(text: str) -> bool:
-    return is_source_attribution(text) or (
-        fold_accent(text.strip()).startswith(_PROVENANCE_PREFIX) and len(text.strip()) < 40
-    )
+    return is_provenance_line(text)
 
 
 def _color_key(color: str) -> str:
@@ -65,6 +60,60 @@ def _remap_run_colors(blocks: list[Block], remap: dict[str, str]) -> list[Block]
         ]
         remapped.append(block.model_copy(update={"runs": runs}))
     return remapped
+
+
+def _split_run_lines(runs: list[TextRun]) -> list[list[TextRun]]:
+    """Split runs at soft line breaks into per-line run lists.
+
+    Some recipes type the whole header (title pieces, provenance line,
+    note) into ONE Title-styled paragraph, with ``<w:br/>`` soft breaks
+    between lines — python-docx exposes those as ``\\n`` inside run text.
+    Each output list holds the runs of one visual line; a lone ``\\n`` run
+    yields an empty line list. Runs spanning a break are copied so the
+    line's text keeps the run's own formatting.
+    """
+    lines: list[list[TextRun]] = [[]]
+    for run in runs:
+        for index, part in enumerate(run.text.split("\n")):
+            if index:
+                lines.append([])
+            if part:
+                lines[-1].append(run.model_copy(update={"text": part}))
+    return lines
+
+
+def _split_inline_provenance(blocks: list[Block]) -> list[Block]:
+    """Split header blocks whose provenance line shares a title paragraph.
+
+    A one-paragraph, soft-break header hides its "RECETTE ..." line inside
+    a title block, so the block-level provenance detection never sees it
+    and the ``color_remap`` find/replace misses the run. Only blocks with
+    at least one non-empty non-first provenance line are split — every
+    other header keeps its original single-block shape.
+    """
+    out: list[Block] = []
+    for block in blocks:
+        if block.kind != "text" or not any("\n" in run.text for run in block.runs):
+            out.append(block)
+            continue
+        lines = _split_run_lines(block.runs)
+        non_empty = [
+            index
+            for index, line in enumerate(lines)
+            if any(run.text.strip() for run in line)
+        ]
+        later_provenance = any(
+            _is_provenance("".join(run.text for run in lines[index]))
+            for index in non_empty[1:]
+        )
+        if len(non_empty) < 2 or not later_provenance:
+            out.append(block)
+            continue
+        for runs in lines:
+            if not any(run.text.strip() for run in runs):
+                continue
+            out.append(block.model_copy(update={"runs": runs, "text": "".join(run.text for run in runs)}))
+    return out
 
 
 def _normalize_header_block(block: Block) -> Block:
@@ -106,6 +155,8 @@ def header_sections(
     notes: list[Block] = []
     phase = "title"
 
+    blocks = _split_inline_provenance(blocks)
+
     for block in blocks:
         text = block.text if block.kind != "image" else ""
 
@@ -123,7 +174,12 @@ def header_sections(
         if phase == "provenance":
             continuation = text.strip() and (
                 (_is_provenance(text) if block.kind == "text" else False)
-                or (block.kind == "text" and block.role == "title")
+                or (
+                    block.kind == "text"
+                    and block.role == "title"
+                    and text == text.upper()
+                    and len(text) <= 40
+                )
                 or (text == text.upper() and len(text) <= 40)
             )
             if continuation:

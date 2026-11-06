@@ -100,6 +100,45 @@ def is_source_attribution(text: str | None) -> bool:
     return any(normalized.startswith(prefix) for prefix in _ATTRIBUTION_PREFIXES)
 
 
+# Loose provenance matcher beyond the strict attribution prefixes: these
+# lines may be typed in the title style with variants the prefix list
+# misses ("RECETTE D'ÉDOUARD") — any leading "RECETTE" word marks a short
+# provenance line too.
+_PROVENANCE_MAX_CHARS = 40
+
+
+def is_provenance_line(text: str | None) -> bool:
+    """True when ``text`` is a provenance line ("RECETTE ...").
+
+    Strict attribution prefixes, plus any short line starting with the
+    word ``recette`` (covers variants like "RECETTE DE GUILLAUME" typed
+    in the title style).
+    """
+    if not text:
+        return False
+    stripped = text.strip()
+    if not stripped:
+        return False
+    if is_source_attribution(stripped):
+        return True
+    folded = fold_accent(stripped)
+    return folded.startswith("recette") and len(stripped) < _PROVENANCE_MAX_CHARS
+
+
+def contains_provenance_line(text: str | None) -> bool:
+    """True when any soft-break-separated line of ``text`` is provenance.
+
+    One-paragraph headers type the title pieces, the provenance line and
+    the anecdote into a single Title-styled paragraph with ``<w:br/>``
+    soft breaks, which surface as ``\\n`` inside block runs. Detecting a
+    provenance line there lets title-piece merging and the header
+    grouping stop treating later lines as title content.
+    """
+    if not text:
+        return False
+    return any(is_provenance_line(line) for line in text.split("\n"))
+
+
 def infer_role(text: str, style_name: str | None, outline_level: int | None) -> Role:
     """Infer the semantic role of a paragraph/heading.
 

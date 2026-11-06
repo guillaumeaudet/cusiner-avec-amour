@@ -228,3 +228,59 @@ def test_color_remap_does_not_mutate_input_blocks() -> None:
     (_titles, provenance) = header_groups(blocks, {"#f75d5d": "#f75d4d"})
     assert provenance[0].runs[0].color == "#f75d4d"
     assert original.runs[0].color == "#F75D5D"
+
+
+def test_color_remap_reaches_provenance_in_one_paragraph_header() -> None:
+    """A provenance line typed inside the title paragraph (soft line breaks,
+    exposed as ``\\n`` within runs) still lands in the provenance section,
+    so the color remap reaches it."""
+    blocks = [
+        Block(
+            role="title",
+            style_name="Title",
+            text="Pâté chinois \naux lentilles\nRECETTE DE GUILLAUME",
+            runs=[
+                TextRun(text="Pâté chinois ", color="#ff0000"),
+                TextRun(text="\n", color="#F75D5D"),
+                TextRun(text="aux lentilles", color="#ff0000"),
+                TextRun(text="\n", color="#F75D5D"),
+                TextRun(text="RECETTE DE GUILLAUME", color="#00ffff"),
+                TextRun(text="\n", color="#F75D5D"),
+                TextRun(text="Excellente alternative au ", color="#000000"),
+                TextRun(text="pâté chinois traditionnel!", color="#000000"),
+            ],
+        ),
+    ]
+    (titles, provenance, notes) = header_sections(
+        blocks, {"#00ffff": "#02b0b0", "#000000": "#323232"}
+    )
+    assert [run.text for block in titles for run in block.runs] == [
+        "Pâté chinois ",
+        "aux lentilles",
+    ]
+    assert [
+        (run.text, run.color) for block in provenance for run in block.runs
+    ] == [("RECETTE DE GUILLAUME", "#02b0b0")]
+    assert [(run.text, run.color) for block in notes for run in block.runs
+            if run.text.strip()] == [
+        ("Excellente alternative au ", "#000000"),
+        ("pâté chinois traditionnel!", "#000000"),
+    ]
+
+
+def test_inline_split_only_touches_blocks_hiding_a_provenance_line() -> None:
+    """Multi-line title blocks without a hidden provenance line keep their
+    single-block shape (runs and text intact)."""
+    block = Block(
+        role="title",
+        style_name="Title",
+        text="Crêpe à\nl'ancienne",
+        runs=[
+            TextRun(text="Crêpe à\n", color="#ff0000"),
+            TextRun(text="l'ancienne", color="#ff0000"),
+        ],
+    )
+    (titles, provenance, notes) = header_sections([block])
+    assert [b.text for b in titles] == ["Crêpe à\nl'ancienne"]
+    assert provenance == []
+    assert notes == []

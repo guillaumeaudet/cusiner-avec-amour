@@ -50,9 +50,6 @@ _ING_COL_GAP_IN = 0.3
 _STEPS_HEADING_ROW_IN = 0.35
 _STEPS_HEAD_GAP_IN = 0.05
 _STEPS_MAX_H_IN = 5.0  # renderer clamps its page-1 steps box to this height
-# Legacy geometry when no ingredient group exists: steps start below the
-# reserved (empty) ingredient region (ingredients_y + 0.35 + 2.0 + 0.25).
-_LEGACY_ING_RESERVE_IN = 2.6
 # Continuation pages: "Title (suite)" header height, then the flow.
 _SUITE_HEADER_IN = 0.55
 
@@ -345,10 +342,6 @@ def _natural_chunks(
     ):
         if page1_groups:
             steps_top = y + _STEPS_HEAD_GAP_IN
-        elif not groups:
-            # Legacy geometry: steps start below the reserved (empty)
-            # ingredient region.
-            steps_top = _HEADER_ZONE_IN + _LEGACY_ING_RESERVE_IN
         else:
             steps_top = _HEADER_ZONE_IN
         room1 = content_h - steps_top - _STEPS_HEADING_ROW_IN

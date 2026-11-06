@@ -55,6 +55,32 @@ def _page_blocks(plan) -> list[list[Block]]:
     return [first_blocks] + [c.blocks for c in plan.continuations]
 
 
+def test_recipe_without_ingredients_starts_steps_at_header_zone() -> None:
+    """A recipe with no ingredients section never reserves an empty
+    ingredient region: for a split plan, page-1 steps fit right below
+    the header zone, not below a legacy reserved gap."""
+    blocks = [
+        Block(role="title", kind="text", text="Fromage maison"),
+        Block(role="steps", kind="text", text="Préparation"),
+        *(
+            Block(
+                role="steps",
+                kind="list",
+                text=f"Étape {i} : brasser le lait dans le chaudron puis laisser "
+                "reposer au froid une heure avant d'égoutter dans un cotonbillis",
+                is_ordered_list=True,
+            )
+            for i in range(1, 13)
+        ),
+    ]
+    plan = plan_simple_pages(_recipe(blocks), margins=Margins(), page_size=_PAGE, split="auto")
+    assert plan.first.ingredient_groups == []
+    # The steps flow on page 1 is what fits below the header zone — no
+    # 2.6in reserved gap shortening page 1's budget.
+    assert plan.first.steps_blocks
+    assert len(plan.first.steps_blocks) > 2
+
+
 def test_short_recipe_is_single_page() -> None:
     blocks = [
         Block(role="title", kind="text", text="Tarte"),

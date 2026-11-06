@@ -17,7 +17,13 @@ from docbuilder.ingest.book_tree import RecipeStub
 from docbuilder.ir.font_remap import remap_block_fonts
 from docbuilder.ir.images import extract_images
 from docbuilder.ir.models import Alignment, Block, Image, Recipe, SourcePage, TextRun
-from docbuilder.ir.section_role import Role, infer_role, is_source_attribution
+from docbuilder.ir.section_role import (
+    Role,
+    contains_provenance_line,
+    infer_role,
+    is_provenance_line,
+    is_source_attribution,
+)
 
 _SECTION_LIMIT: set[Role] = {"ingredients", "steps", "notes", "heading_1", "heading_2"}
 _TITLE_EXPLICIT_PT = 28.0  # Word's Title-style default size
@@ -507,14 +513,40 @@ def _title_piece_indices(
     other role, section heading) stops it.
     """
     if len(size_pieces) > 1:
-        return list(size_pieces)
+        return _stop_after_provenance(list(size_pieces), blocks)
     indices = [title_index]
     for i in range(title_index + 1, zone_end):
         right = blocks[i]
         if right.kind != "text" or not right.text.strip() or right.role != "title":
             break
+        # A provenance line merged so far means later title-styled
+        # paragraphs are the anecdote/note, never title pieces: merging
+        # one would glue the anecdote onto the provenance line (space
+        # boundary), which also hides it from provenance detection.
+        if contains_provenance_line(blocks[indices[-1]].text):
+            break
+        # A provenance line itself is never a title piece ("RECETTE
+        # MARGUERITE" typed in the title style escapes the strict
+        # attribution prefixes, so the demotion pass skips it).
+        if is_provenance_line(right.text):
+            break
         indices.append(i)
     return indices
+
+
+def _stop_after_provenance(indices: list[int], blocks: list[Block]) -> list[int]:
+    """Trim piece indices so none follows a provenance-holding piece.
+
+    Applied to size-derived piece lists too: a piece that carries (or is)
+    a provenance line ends the title; the pieces after it are the
+    anecdote/note typed in title style, not title content.
+    """
+    kept: list[int] = []
+    for index in indices:
+        kept.append(index)
+        if contains_provenance_line(blocks[index].text):
+            break
+    return kept
 
 
 def _merge_title_blocks(blocks: list[Block], indices: list[int]) -> None:
@@ -587,6 +619,20 @@ def _title_spacing_applies(config: Config | None, recipe_id: str) -> bool:
     if policy == "allowlist":
         return recipe_id in config.templates.title_spacing_recipes
     return False
+
+
+def _clean_title_label(text: str) -> str:
+    """Clean the recipe title label of a one-paragraph header.
+
+    Title lines typed with soft breaks join with spaces (the label is a
+    single line), and a hidden provenance line ("RECETTE ...") drops out:
+    it is the attribution, not part of the title.
+    """
+    return " ".join(
+        line.strip()
+        for line in text.split("\n")
+        if line.strip() and not is_provenance_line(line)
+    )
 
 
 def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = None) -> Recipe:
@@ -741,6 +787,14 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
                 break
             if block.role in _SECTION_LIMIT or is_source_attribution(block.text):
                 break
+            # A provenance line already joined ends the title: later
+            # same-size paragraphs are the anecdote/note, not pieces.
+            if contains_provenance_line(" ".join(pieces)):
+                break
+            # A provenance line itself is never a title piece (loose
+            # "RECETTE ..." catch for title-styled attributions).
+            if is_provenance_line(block.text):
+                break
             if _explicit_size(j) != piece_size:
                 break
             pieces.append(block.text.strip())
@@ -752,6 +806,7 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
     # source blocks) so no renderer shows it. A marker-only title
     # ("(2 pages)" with nothing before it) keeps its original display text
     # and the marker is ignored.
+    title = _clean_title_label(title)
     stripped_title, page_hint = _strip_page_hint(title)
     if page_hint is not None and stripped_title.strip():
         title = stripped_title
@@ -780,7 +835,7 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
             # The book label joins the pieces too (same convention as the
             # size-split pass above), so the label and the displayed title
             # agree. Computed before merging: the merge rewrites blocks.
-            title = " ".join(blocks[i].text.strip() for i in display_pieces)
+            title = _clean_title_label(" ".join(blocks[i].text.strip() for i in display_pieces))
             _merge_title_blocks(blocks, display_pieces)
         _normalize_title_spacing(blocks, [title_index])
 
