@@ -584,9 +584,7 @@ def _add_floating_image(
         # lands where Word put it.
         rotation = floating.image.rotation_deg or 0.0
         visual_w, visual_h = _rotated_bounds(rotation, w_in, h_in)
-        clamped = (
-            x_in < 0 or y_in < 0 or x_in + visual_w > deck_w_in or y_in + visual_h > deck_h_in
-        )
+        clamped = x_in < 0 or y_in < 0 or x_in + visual_w > deck_w_in or y_in + visual_h > deck_h_in
         if clamped:
             x_in = max(0.0, min(x_in, deck_w_in - visual_w))
             y_in = max(0.0, min(y_in, deck_h_in - visual_h))

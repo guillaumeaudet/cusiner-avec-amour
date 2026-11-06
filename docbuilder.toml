@@ -92,6 +92,16 @@ color = "#222222"
 # Example: bold = true
 
 [toc]
+# Two-column compact TOC: the INDEX .docx re-flows into two full-height
+# columns per slide — the title pours full-width above the first slide's
+# columns, blank spacers and manual page breaks are dropped, the indents
+# narrow to the column (planned with wider Arial-bold glyph metrics and a
+# small safety factor so no column spills past the page), and slides break
+# where a column fills.
+two_column = true
+# Section headings that each start a fresh TOC page (case-insensitive name
+# match on the source's heading text).
+break_before = ["Plats principaux", "Desserts", "Bonus"]
 order = [
   "Entrées",
   "Salades",

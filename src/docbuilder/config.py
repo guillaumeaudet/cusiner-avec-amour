@@ -115,6 +115,19 @@ class TocConfig(BaseModel):
         "Déjeuners et collations",
         "Bonus",
     ]
+    # Index mode only: re-flow the INDEX .docx into two full-height columns
+    # per slide. Compact: the source's blank spacers and its manual page
+    # breaks are dropped (they encode the document's own pagination), the
+    # indent geometry narrows to the column width, and slides break where a
+    # column fills — not where the document's pages did. See
+    # docbuilder.render.toc_index.
+    two_column: bool = False
+    # Index mode's two-column compact pages only: section headings whose
+    # name matches (case-insensitively) start a fresh TOC page — the deck's
+    # pages then follow the book's own chapter groupings instead of pure
+    # column-fill. Section names are the source document's heading text
+    # ("Plats principaux", "Desserts", "Bonus", ...).
+    break_before: list[str] = []
 
 
 class StyleToken(BaseModel):

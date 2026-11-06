@@ -164,6 +164,69 @@ def _big_index_corpus(tmp_path: Path, per_section: int = 40) -> dict[str, list[s
     return titles
 
 
+def test_toc_two_column_compacts_to_one_slide(tmp_path: Path) -> None:
+    """``[toc] two_column = true``: the same big-index flow packs into two
+    compact columns on ONE slide — the two-point entry shrink outweighs the
+    section gaps and bottom clearance — and the page numbers account for
+    the changed count (the pad before the first divider moves)."""
+    titles = _big_index_corpus(tmp_path)
+    index = tmp_path / "INDEX RECETTES.docx"
+    write_index_docx(index, [(name, entries) for name, entries in titles.items()])
+    config = _index_config(tmp_path, index)
+    with config.open("a", encoding="utf-8") as fh:
+        fh.write("\n[toc]\ntwo_column = true\n")
+
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
+    numbers: dict[str, int] = {}
+    toc_slide_count = 0
+    for slide in prs.slides:
+        if not slide.shapes:  # the book-opening blank is not a TOC page
+            continue
+        first = slide.shapes[0].text_frame.text.strip().splitlines()[0]
+        if first == "PLATS":  # first divider marks the end of the TOC pages
+            break
+        toc_slide_count += 1
+        # Two column boxes + the full-width title header box + the slide
+        # number callout.
+        assert len(slide.shapes) == 4
+        assert (
+            sum(
+                1 for shape in slide.shapes if shape.has_text_frame and "•" in shape.text_frame.text
+            )
+            >= 1
+        )
+        # The index title pours full-width above the columns, not inside one.
+        assert "INDEX DES RECETTES" in slide.shapes[0].text_frame.text
+        for shape in slide.shapes:
+            for p in shape.text_frame.paragraphs:
+                runs = p.runs
+                if len(runs) < 2 or "\t" not in runs[-1].text:
+                    continue
+                key = "".join(r.text for r in runs[:-1]).strip()
+                assert key not in numbers, f"{key} on two TOC columns"
+                numbers[key] = int(runs[-1].text.split("\t")[1])
+    assert toc_slide_count == 1
+    assert len(numbers) == 80  # 40 BOEUF + 40 MOUSSE, each exactly once
+
+    # Page numbers: book-opening blank is page 0, the single TOC slide is
+    # page 1; cursor 2 is even, so a parity pad lands page 2 and the PLATS
+    # divider opens on odd page 3: BOEUF K00..39 = pages 5..44, DESSERTS
+    # divider = 45, MOUSSE K00..39 = 47..86 (two compact columns flow on
+    # one slide, one deck page per slide).
+    bullet = _ENTRY_BULLET
+    assert numbers[bullet + "\tBOEUF K00"] == 5
+    assert numbers[bullet + "\tBOEUF K39"] == 44
+    assert numbers[bullet + "\tMOUSSE K00"] == 47
+    assert numbers[bullet + "\tMOUSSE K39"] == 86
+    # Content follows the TOC in index order: opening blank, the two
+    # compact columns on one slide, the parity pad, then the first divider.
+    firsts = _first_text_per_slide(prs)
+    assert firsts[:4] == ["", "INDEX DES RECETTES", "", "PLATS"]
+
+
 def test_toc_paginates_and_keeps_source_flow(tmp_path: Path) -> None:
     titles = _big_index_corpus(tmp_path)
     index = tmp_path / "INDEX RECETTES.docx"

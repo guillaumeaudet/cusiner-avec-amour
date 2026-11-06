@@ -33,10 +33,21 @@ from docbuilder.render.toc import (
     plan_toc_pages,
 )
 from docbuilder.render.toc_index import (
+    TWO_COLUMN_BOTTOM_CLEAR_IN,
+    TWO_COLUMN_ENTRY_FONT_SHRINK_PT,
+    TWO_COLUMN_HEADER_GAP_PT,
+    TWO_COLUMN_SAFETY,
+    line_height_pt,
     plan_index_pages,
+    plan_two_column_pages,
     read_source_page_box,
     render_index_toc_pages,
+    render_two_column_toc_pages,
+    shrink_entry_fonts,
+    break_before_set,
+    split_header_lines,
     toc_wrap_width_in,
+    two_column_box,
 )
 from docbuilder.templates.loader import Template
 
@@ -304,6 +315,10 @@ def _add_index_toc_pages(
     against the index .docx's own page box (its page size minus its
     margins), one document page per slide. A slide only carries a taller
     column than the deck page allows when the column is clamped (warned).
+
+    With ``[toc] two_column`` the flow re-packs instead into two full-height
+    compact columns per slide (see docbuilder.render.toc_index) — same deck
+    arithmetic, one slide per planned page pair either way.
     """
     assert ctx.config.source.index is not None
     lines, _ = read_index_flow(
@@ -335,7 +350,29 @@ def _add_index_toc_pages(
         box_w_in = ctx.config.output.page_width_in - left
         logger.warning("INDEX column wider than the deck page; TOC pages clamp to fit")
     usable_pt = box_h_in * 72
-    pages = plan_index_pages(lines, usable_pt, wrap_width_in=toc_wrap_width_in(box_w_in))
+    two_column = ctx.config.toc.two_column
+    if two_column:
+        # Compact: entry text runs a couple of points under the source's
+        # size (planned and rendered from the shrunk flow), the title pours
+        # full-width above the first slide's columns, each column keeps
+        # safety headroom against a mis-estimated wrap, and every page's
+        # columns stop short of the page-number callout at the bottom.
+        header_lines, flow = split_header_lines(lines)
+        flow = shrink_entry_fonts(flow, TWO_COLUMN_ENTRY_FONT_SHRINK_PT)
+        header_pt = sum(line_height_pt(line) for line in header_lines)
+        col_w_in, _ = two_column_box(box_w_in)
+        column_usable = (usable_pt - TWO_COLUMN_BOTTOM_CLEAR_IN * 72) * TWO_COLUMN_SAFETY
+        paired_pages = plan_two_column_pages(
+            flow,
+            column_usable,
+            toc_wrap_width_in(col_w_in),
+            first_column_usable_pt=column_usable - header_pt - TWO_COLUMN_HEADER_GAP_PT,
+            break_before=break_before_set(ctx.config.toc.break_before),
+        )
+        page_count = len(paired_pages)
+    else:
+        flat_pages = plan_index_pages(lines, usable_pt, wrap_width_in=toc_wrap_width_in(box_w_in))
+        page_count = len(flat_pages)
 
     # Recipe slide numbers: front pages + TOC pages, then per section the
     # parity pad (mirroring the padding rule in write_pptx_book — a divider
@@ -343,7 +380,7 @@ def _add_index_toc_pages(
     # slide index, so the divider needs an odd slide index) + divider +
     # blank verso + one page per recipe slide.
     numbers: dict[tuple[int, int], int] = {}
-    cursor = n_front + len(pages)
+    cursor = n_front + page_count
     for s_idx, section in enumerate(tree.sections):
         if cursor % 2 == 0:
             cursor += 1  # padding blank so the divider lands on an odd page
@@ -354,9 +391,14 @@ def _add_index_toc_pages(
             n = slide_counts.get(stub.recipe_id, 1)
             cursor += n
             numbers[(s_idx, e_idx)] = cursor - n
-    render_index_toc_pages(
-        prs,
-        pages,
-        (left, top, box_w_in, box_h_in),
-        numbers,
-    )
+    if two_column:
+        render_two_column_toc_pages(
+            prs,
+            paired_pages,
+            (left, top, box_w_in, box_h_in),
+            numbers,
+            header_lines=header_lines,
+            header_height_pt=header_pt,
+        )
+    else:
+        render_index_toc_pages(prs, flat_pages, (left, top, box_w_in, box_h_in), numbers)

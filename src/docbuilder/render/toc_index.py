@@ -18,6 +18,19 @@ so even the longest entry leaves the page number clear. No hyperlinks,
 matching the printed-book usage. Unmatched entries keep their line but no
 page number.
 
+TWO-COLUMN COMPACT MODE (``[toc] two_column = true``): the flow re-packs
+into full-height columns, two per slide, with the indent geometry narrowed
+to the column's width (:data:`_TWO_COLUMN_GEOMETRY`) and a small budget
+safety factor (:func:`TWO_COLUMN_SAFETY`) so a mis-estimated wrap cannot
+spill a column out of the page. The source's title line(s) are pulled out
+of the flow (:func:`split_header_lines`) and pour full-width above the
+first slide's columns. The source's blank spacer lines are dropped and its
+manual page breaks ignored — they encode the source's hand-set pagination,
+meaningless once the column re-flows — so slides break where the height
+estimate says a column is full, not where the document's pages did. A
+section heading never ends a column alone. Page numbering is unaffected:
+one deck page per *slide*, exactly as before.
+
 VERTICAL MODEL (page breaks match the source document): every line's
 height is Word's — max ascent + max descent across the line's runs (each
 run's own font raises its ascent/descent, measured at build time in em
@@ -34,7 +47,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Callable, Any
 
 from docx import Document
@@ -84,6 +97,120 @@ _ENTRY_NUMBER_RE = re.compile(r"^(\s*)(\d+\s*[.\)\-]?\s*)")
 logger = get_logger()
 
 
+@dataclass(frozen=True)
+class _Geometry:
+    """The indent geometry a wrap estimate, a plan and the rendered
+    paragraphs must share: section/entry left margins, the entry bullet's
+    hang, and the page-number column's clear zone (inches). Single-column
+    mode reproduces the source document's geometry; two-column mode narrows
+    it to the half-width column so entries don't wrap away the density."""
+
+    section_marl_in: float
+    entry_marl_in: float
+    entry_hang_in: float
+    number_clear_in: float
+    # Space before a section heading (pt): in the tight compact columns the
+    # heading needs a visible pause above it, so the plan must carry it too.
+    section_gap_pt: float = 0.0
+    # And after it: the pause between the heading and its first entry.
+    section_after_pt: float = 0.0
+    # Wrap-estimate glyph width (em per char): the fixture constants are
+    # calibrated for the source's Georgia; a font remap to Arial bold caps
+    # runs wider, so a geometry may plan with a wider figure —
+    # over-anticipating wraps beats spilling a column out of the page.
+    char_em: float = _AVG_CHAR_EM
+
+
+# Single-column (source-faithful) geometry: the fixture constants.
+_SOURCE_GEOMETRY = _Geometry(_SECTION_MARL_IN, _ENTRY_MARL_IN, _ENTRY_HANG_IN, _NUMBER_CLEAR_IN)
+# Georgia-caps vs Arial-bold-caps: the compact columns plan with the wider
+# glyph (fit through ``_Geometry.char_em``).
+_TWO_COLUMN_CHAR_EM = 0.70
+# Breathing room in compact mode: space before each section heading, and the
+# gap between the full-width title header and the columns under it. The two
+# heading pauses re-partition a fixed heading total — before 8 / after 6 —
+# because the forced chapter pages have almost no slack: more space ANYWHERE
+# would spill lines across the (deliberate) page boundaries. The planner
+# carries the same pauses, so the plan cannot drift from the render.
+_TWO_COLUMN_SECTION_GAP_PT = 8.0
+# And just after each heading: the pause between it and its first entry.
+_TWO_COLUMN_SECTION_AFTER_PT = 6.0
+_TWO_COLUMN_GEOMETRY = _Geometry(
+    0.2,
+    0.4,
+    0.15,
+    0.3,
+    _TWO_COLUMN_SECTION_GAP_PT,
+    _TWO_COLUMN_SECTION_AFTER_PT,
+    _TWO_COLUMN_CHAR_EM,
+)
+TWO_COLUMN_HEADER_GAP_PT = 18.0
+# The gutter between the two TOC columns on one slide.
+_TWO_COLUMN_GUTTER_IN = 0.3
+# Column-budget safety factor. Wrap widths are a *coarse* 0.62em-per-glyph
+# estimate calibrated for the source's Georgia; after a font remap to Arial
+# bold — wider caps — a line planned as one physical line sometimes renders
+# as two, which the fixed-height column cannot absorb. Reserving headroom
+# for a few mis-estimated wraps keeps the column inside the page box: an
+# underestimated budget costs only a column break, an overestimated one
+# spills lines outside the printable area.
+TWO_COLUMN_SAFETY = 0.95
+# Bottom clearance: the slide's page-number callout sits below the columns;
+# a full-height column ends right above it and reads cramped. The compact
+# columns stop this much short of the page box's bottom margin — the plan
+# and the render must both carry it.
+TWO_COLUMN_BOTTOM_CLEAR_IN = 0.35
+# Entry text size: the TOC's recipe rows read — and pack — better a couple
+# of points under the source's 12pt. Applied to entry lines only (sections
+# and the title keep the source's sizes) before planning, so the plan and
+# the render see the same geometry.
+TWO_COLUMN_ENTRY_FONT_SHRINK_PT = 2.0
+
+
+def split_header_lines(
+    lines: list[IndexFlowLine],
+) -> tuple[list[IndexFlowLine], list[IndexFlowLine]]:
+    """The flow's leading title line(s) (kind ``'title'``) and the rest.
+
+    The title is poured above the two columns, spanning the full box width,
+    not sunk into the first column.
+    """
+    header: list[IndexFlowLine] = []
+    for line in lines:
+        if line.kind != "title":
+            break
+        header.append(line)
+    return header, lines[len(header) :]
+
+
+def shrink_entry_fonts(lines: list[IndexFlowLine], amount_pt: float, /) -> list[IndexFlowLine]:
+    """Compact-mode text sizing: each entry line's runs drop ``amount_pt``.
+
+    The TOC's recipe rows read — and pack — better slightly smaller;
+    sections and titles keep the source's sizes. New line instances carry
+    the shrunk sizes, so a height estimate and a render poured from the
+    result agree: callers must plan *and* render from the returned flow.
+    """
+    flow: list[IndexFlowLine] = []
+    for line in lines:
+        if line.kind != "entry":
+            flow.append(line)
+            continue
+        runs = tuple(
+            replace(run, size_pt=(run.size_pt - amount_pt) if run.size_pt is not None else None)
+            for run in line.runs
+        )
+        mark = line.mark_size_pt - amount_pt
+        flow.append(replace(line, runs=runs, mark_size_pt=mark))
+    return flow
+
+
+def two_column_box(box_w_in: float) -> tuple[float, float]:
+    """``(column_width, gutter)`` for the two TOC columns sharing a
+    ``box_w_in`` wide text area."""
+    return (box_w_in - _TWO_COLUMN_GUTTER_IN) / 2, _TWO_COLUMN_GUTTER_IN
+
+
 def read_source_page_box(path: Any) -> tuple[float, float, float, float, float, float]:
     """The index .docx's own page geometry in inches:
     ``(page_width, page_height, left, top, right, bottom)`` margins. The TOC
@@ -103,15 +230,16 @@ def toc_wrap_width_in(box_width_in: float) -> float:
     return box_width_in - 2 * _TEXT_INSET_IN
 
 
-def _text_width_in(text: str, size_pt: float) -> float:
+def _text_width_in(text: str, size_pt: float, /, char_em: float = _AVG_CHAR_EM) -> float:
     """Estimated rendered width of ``text`` at ``size_pt`` (coarse calibration)."""
-    units = text.count(" ") * _SPACE_EM + (len(text) - text.count(" ")) * _AVG_CHAR_EM
+    units = text.count(" ") * _SPACE_EM + (len(text) - text.count(" ")) * char_em
     return units * size_pt / 72.0
 
 
 def _rendered_line_count(
     line: IndexFlowLine,
     wrap_width_in: float,
+    geometry: _Geometry = _SOURCE_GEOMETRY,
 ) -> int:
     """How many physical lines the entry renders at the text-area width.
 
@@ -124,10 +252,10 @@ def _rendered_line_count(
     if not line.runs:
         return 1
     if line.kind == "entry":
-        capacity = max(1.0, wrap_width_in - _ENTRY_MARL_IN - _NUMBER_CLEAR_IN)
+        capacity = max(1.0, wrap_width_in - geometry.entry_marl_in - geometry.number_clear_in)
         content = _bulletize_entry_runs(_normalize_entry_runs(line.runs))[1:]
     elif line.kind == "section":
-        capacity = max(1.0, wrap_width_in - _SECTION_MARL_IN - _NUMBER_CLEAR_IN)
+        capacity = max(1.0, wrap_width_in - geometry.section_marl_in - geometry.number_clear_in)
         content = _uniform_section_indent(line.runs)
     else:
         capacity = max(1.0, wrap_width_in)
@@ -136,7 +264,9 @@ def _rendered_line_count(
         return 1
     sizes = [r.size_pt for r in content if r.text.strip() and r.size_pt is not None]
     dominant = max(sizes) if sizes else line.mark_size_pt
-    width = sum(_text_width_in(spec.text, spec.size_pt or dominant) for spec in content)
+    width = sum(
+        _text_width_in(spec.text, spec.size_pt or dominant, geometry.char_em) for spec in content
+    )
     return max(1, math.ceil(width / capacity - 1e-9))
 
 
@@ -167,13 +297,15 @@ def line_height_pt(
     /,
     *,
     pair_em: FontPairEm = font_ascent_descent_em,
+    geometry: _Geometry = _SOURCE_GEOMETRY,
 ) -> float:
     """Rendered height of one index line under the paragraph's line rule:
     max ascent + max descent (single line), multiplied by an auto rule's
     multiple / fixed at an exact-or-atLeast rule's twips height.
     ``wrap_width_in`` (the text-area width) folds wrapping in: a line whose
     estimated width exceeds its kind's capacity renders on extra lines,
-    each ``height`` tall."""
+    each ``height`` tall. ``geometry`` supplies that capacity's indents —
+    the planner, the renderer and the wrap estimate must share it."""
     base = _line_base_height_pt(line, pair_em)
     spacing = line.spacing
     if spacing.kind == "exact":
@@ -185,8 +317,13 @@ def line_height_pt(
     else:
         height = base * spacing.value / 240.0
     if wrap_width_in is None:
+        if line.kind == "section":
+            height += geometry.section_gap_pt + geometry.section_after_pt
         return height
-    return _rendered_line_count(line, wrap_width_in) * height
+    height = _rendered_line_count(line, wrap_width_in, geometry) * height
+    if line.kind == "section":
+        height += geometry.section_gap_pt + geometry.section_after_pt
+    return height
 
 
 def plan_index_pages(
@@ -195,6 +332,7 @@ def plan_index_pages(
     wrap_width_in: float | None = None,
     *,
     pair_em: FontPairEm = font_ascent_descent_em,
+    geometry: _Geometry = _SOURCE_GEOMETRY,
 ) -> list[list[IndexFlowLine]]:
     """Flow the index lines onto pages, breaking when the next line no longer
     fits, or where the source carries an explicit page break: with manual
@@ -202,13 +340,14 @@ def plan_index_pages(
     exactly the document's boundaries and no height-estimate drift can move
     a section across one. ``wrap_width_in`` (the text-area width) makes long
     lines' wrapping count toward the budget; without it every line is
-    budgeted as a single rendered line."""
+    budgeted as a single rendered line. ``geometry`` supplies the wrap
+    capacity's indents."""
     pages: list[list[IndexFlowLine]] = []
     current: list[IndexFlowLine] = []
     used = 0.0
     forced_break = False  # the previous line ends with a manual page break
     for line in lines:
-        height = line_height_pt(line, wrap_width_in, pair_em=pair_em)
+        height = line_height_pt(line, wrap_width_in, pair_em=pair_em, geometry=geometry)
         overflow = current and used + height > usable_height_pt
         if current and (overflow or line.page_break_before or forced_break):
             pages.append(current)
@@ -220,6 +359,134 @@ def plan_index_pages(
     if current or not pages:
         pages.append(current)
     return pages
+
+
+def plan_two_column_pages(
+    lines: list[IndexFlowLine],
+    column_usable_pt: float,
+    column_wrap_width_in: float,
+    /,
+    *,
+    pair_em: FontPairEm = font_ascent_descent_em,
+    first_column_usable_pt: float | None = None,
+    break_before: frozenset[str] = frozenset(),
+) -> list[tuple[list[IndexFlowLine], list[IndexFlowLine]]]:
+    """Flow the index lines into full-height columns packed two per slide.
+
+    Compact mode (``[toc] two_column = true``): the source's blank spacer
+    lines are dropped — they only separated the document's hand-set column —
+    and its manual page breaks are ignored: a forced break encodes where the
+    paper page ended, which a re-flowed half-width column abandons.
+    ``column_usable_pt`` is each column's height budget and
+    ``column_wrap_width_in`` its text-area width; both must come from the
+    :func:`two_column_box` geometry so the plan matches the render.
+    ``first_column_usable_pt`` shrinks the *first page's* two columns — the
+    budget already paid for the title the renderer pours above them.
+
+    A section heading never ends a column alone: if its first entry would
+    not fit under it, the heading moves to the next column with the entry.
+    Section headings named in ``break_before`` (via :func:`break_before_set`)
+    force a page boundary instead — a page may then end early, pared short
+    of a full column.
+    Returns ``[(left_lines, right_lines), ...]``; the last page's right
+    column is empty when the column count is odd.
+    """
+    flow: list[IndexFlowLine] = []
+    for line in lines:
+        if line.kind == "blank":
+            continue  # the source's blank spacers set its hand-set column
+        if line.page_break_before or line.page_break_after:
+            # Manual breaks pin the document's own page layout, which a
+            # re-flowed half-width column abandons.
+            line = replace(line, page_break_before=False, page_break_after=False)
+        flow.append(line)
+    columns = _pack_columns(
+        flow,
+        column_usable_pt,
+        column_wrap_width_in,
+        pair_em=pair_em,
+        first_usable_pt=first_column_usable_pt,
+        break_before=break_before,
+    )
+    pages: list[tuple[list[IndexFlowLine], list[IndexFlowLine]]] = []
+    for i in range(0, len(columns), 2):
+        left = columns[i]
+        right = columns[i + 1] if i + 1 < len(columns) else []
+        pages.append((left, right))
+    return pages
+
+
+def _pack_columns(
+    flow: list[IndexFlowLine],
+    usable_pt: float,
+    wrap_width_in: float,
+    /,
+    *,
+    pair_em: FontPairEm,
+    first_usable_pt: float | None = None,
+    break_before: frozenset[str] = frozenset(),
+) -> list[list[IndexFlowLine]]:
+    """Fill consecutive columns to ``usable_pt`` with the flowing lines.
+
+    ``first_usable_pt`` shrinks the first page's two columns (the title
+    renders above them). The budget is plain overflow, plus a
+    keep-with-next rule: a section heading is placed only where room remains
+    for its first entry too, so a heading never strands at a column's end (a
+    heading-plus-entry pair taller than a whole column cannot be honored and
+    splits). A heading named in ``break_before`` (normalized) forces a
+    *page* boundary: the pair closes right there — an odd column count pads
+    with an empty filler so the heading opens the next page's left column."""
+
+    def _height(line: IndexFlowLine) -> float:
+        return line_height_pt(line, wrap_width_in, pair_em=pair_em, geometry=_TWO_COLUMN_GEOMETRY)
+
+    columns: list[list[IndexFlowLine]] = []
+    current: list[IndexFlowLine] = []
+    used = 0.0
+    for i, line in enumerate(flow):
+        # The first page's columns carry the shrunk budget for their whole
+        # extent — the title renders above them.
+        budget = (
+            first_usable_pt if (first_usable_pt is not None and len(columns) < 2) else usable_pt
+        )
+        height = _height(line)
+        break_first = bool(current) and used + height > budget
+        forced_page = False
+        if line.kind == "section" and _normalize_section_name(line.text) in break_before:
+            # A named heading starts a fresh page: anything packed after it
+            # belongs to the next slide pair.
+            break_first = bool(current)
+            forced_page = break_first
+        elif not break_first and line.kind == "section":
+            next_line = flow[i + 1] if i + 1 < len(flow) else None
+            if next_line is not None and next_line.kind == "entry":
+                with_next = height + _height(next_line)
+                if with_next <= budget and used + with_next > budget:
+                    break_first = bool(current)
+        if break_first:
+            columns.append(current)
+            current = []
+            used = 0.0
+            if forced_page and len(columns) % 2 == 1:
+                # The heading would open on a right-hand column: pad the
+                # pair with an empty filler so it opens a fresh *left*.
+                columns.append([])
+        current.append(line)
+        used += height
+    if current or not columns:
+        columns.append(current)
+    return columns
+
+
+def _normalize_section_name(text: str) -> str:
+    """The heading's match key: trimmed, case-folded (config names are
+    compared loosely — "Desserts" matches the source's "DESSERTS")."""
+    return text.strip().casefold()
+
+
+def break_before_set(names: list[str], /) -> frozenset[str]:
+    """Normalize the configured section names for :func:`_pack_columns`."""
+    return frozenset(name for name in (_normalize_section_name(n) for n in names) if name)
 
 
 def render_index_toc_pages(
@@ -234,20 +501,9 @@ def render_index_toc_pages(
     index document's own page margins. ``page_numbers`` maps
     ``(section_idx, entry_idx)`` to the 1-based deck page of the recipe.
     """
-    from pptx.enum.text import PP_ALIGN
     from pptx.util import Inches
 
     left, top, width, height = box_in
-    # Tab stops are measured from the text area's left edge. The number's
-    # stop sits just inside the text area's edge — beyond the wrap boundary,
-    # which marR pulls further left — so text can never reach the number.
-    tab_pos = Inches(width - 2 * _TEXT_INSET_IN - _TAB_INSET_IN)
-    align_map = {
-        WD_PARAGRAPH_ALIGNMENT.CENTER: PP_ALIGN.CENTER,
-        WD_PARAGRAPH_ALIGNMENT.RIGHT: PP_ALIGN.RIGHT,
-        WD_PARAGRAPH_ALIGNMENT.JUSTIFY: PP_ALIGN.JUSTIFY,
-    }
-
     for page_lines in pages:
         slide = prs.slides.add_slide(prs.slide_layouts[6])
         box = slide.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(height))
@@ -255,18 +511,107 @@ def render_index_toc_pages(
         # Long entries wrap inside the box instead of running through the
         # page number at the right tab stop.
         tf.word_wrap = True
-        for idx, line in enumerate(page_lines):
-            paragraph = tf.paragraphs[0] if idx == 0 else tf.add_paragraph()
-            if line.alignment is not None:
-                target = align_map.get(line.alignment)
-                if target is not None:
-                    paragraph.alignment = target
-            _apply_line_spacing(paragraph, line)
-            _pour_runs(paragraph, line)
-            _apply_indent(paragraph, line)
-            number = page_numbers.get((line.section_idx, line.entry_idx))
-            if line.kind == "entry" and number is not None:
-                _append_number(paragraph, line, number, int(tab_pos))
+        _pour_column(tf, page_lines, width, page_numbers, geometry=_SOURCE_GEOMETRY)
+
+
+def render_two_column_toc_pages(
+    prs: Presentation,
+    pages: list[tuple[list[IndexFlowLine], list[IndexFlowLine]]],
+    box_in: tuple[float, float, float, float],
+    page_numbers: dict[tuple[int, int], int],
+    header_lines: list[IndexFlowLine] | None = None,
+    header_height_pt: float = 0.0,
+) -> None:
+    """One slide per planned two-column page: a full-height column box per
+    half of the TOC text area (:func:`two_column_box`), each poured with its
+    share of the re-flowed lines. ``pages`` comes from
+    :func:`plan_two_column_pages`; ``box_in`` and ``page_numbers`` mean the
+    single-column renderer's ``(left, top, w, h)`` box and ``(section_idx,
+    entry_idx)`` → deck page map. ``header_lines`` (the title
+    :func:`split_header_lines` pulled out of the flow, ``header_height_pt``
+    its planned height) pour into a full-width box spanning both columns at
+    the top of the *first* slide — the plan shrank that page's columns by
+    the same height.
+    """
+    from pptx.util import Inches
+
+    left, top, width, height = box_in
+    col_w, gutter = two_column_box(width)
+    header_h_in = header_height_pt / 72.0
+    header_gap_in = TWO_COLUMN_HEADER_GAP_PT / 72.0
+    bottom_clear_in = TWO_COLUMN_BOTTOM_CLEAR_IN
+    for p_idx, (left_lines, right_lines) in enumerate(pages):
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        first_page_header = p_idx == 0 and header_lines
+        if first_page_header:
+            header = slide.shapes.add_textbox(
+                Inches(left), Inches(top), Inches(width), Inches(header_h_in)
+            )
+            header.text_frame.word_wrap = True
+            _pour_column(
+                header.text_frame, header_lines, width, page_numbers, geometry=_SOURCE_GEOMETRY
+            )
+        col_top = top + (header_h_in if first_page_header else 0.0)
+        col_height = height - (header_h_in if first_page_header else 0.0)
+        # Every page's columns stop short of the page-number callout.
+        col_height -= bottom_clear_in
+        if first_page_header:
+            # The title needs air: the columns start below a small gap.
+            col_top += header_gap_in
+            col_height -= header_gap_in
+        for offset, column_lines in ((0.0, left_lines), (col_w + gutter, right_lines)):
+            if not column_lines:
+                continue  # an odd final column leaves the right half empty
+            col = slide.shapes.add_textbox(
+                Inches(left + offset), Inches(col_top), Inches(col_w), Inches(col_height)
+            )
+            tf = col.text_frame
+            # Long entries wrap inside the column instead of running through
+            # the page number at the column's right tab stop.
+            tf.word_wrap = True
+            _pour_column(tf, column_lines, col_w, page_numbers, geometry=_TWO_COLUMN_GEOMETRY)
+
+
+def _pour_column(
+    tf: Any,
+    lines: list[IndexFlowLine],
+    box_width_in: float,
+    page_numbers: dict[tuple[int, int], int],
+    /,
+    *,
+    geometry: _Geometry,
+) -> None:
+    """Write ``lines`` into a column's text frame, one paragraph per line,
+    with the geometry's indents and — for entries — the page number after a
+    right tab just inside the column box's right edge."""
+    from pptx.enum.text import PP_ALIGN
+    from pptx.util import Inches, Pt
+
+    align_map = {
+        WD_PARAGRAPH_ALIGNMENT.CENTER: PP_ALIGN.CENTER,
+        WD_PARAGRAPH_ALIGNMENT.RIGHT: PP_ALIGN.RIGHT,
+        WD_PARAGRAPH_ALIGNMENT.JUSTIFY: PP_ALIGN.JUSTIFY,
+    }
+    # Tab stops are measured from the text area's left edge. The number's
+    # stop sits just inside the text area's edge — beyond the wrap boundary,
+    # which marR pulls further left — so text can never reach the number.
+    tab_pos = Inches(box_width_in - 2 * _TEXT_INSET_IN - _TAB_INSET_IN)
+    for idx, line in enumerate(lines):
+        paragraph = tf.paragraphs[0] if idx == 0 else tf.add_paragraph()
+        if line.alignment is not None:
+            target = align_map.get(line.alignment)
+            if target is not None:
+                paragraph.alignment = target
+        _apply_line_spacing(paragraph, line)
+        if line.kind == "section" and geometry.section_gap_pt:
+            paragraph.space_before = Pt(geometry.section_gap_pt)
+        if line.kind == "section" and geometry.section_after_pt:
+            paragraph.space_after = Pt(geometry.section_after_pt)
+        _pour_runs(paragraph, line)
+        _apply_indent(paragraph, line, geometry)
+        number = page_numbers.get((line.section_idx, line.entry_idx))
+        if line.kind == "entry" and number is not None:
+            _append_number(paragraph, line, number, int(tab_pos))
 
 
 def _apply_line_spacing(paragraph: Any, line: IndexFlowLine) -> None:
@@ -294,16 +639,23 @@ def _set_indent(paragraph: Any, marl_in: float, hang_in: float, marr_in: float =
         pPr.set("marR", str(int(marr_in * 914400)))
 
 
-def _apply_indent(paragraph: Any, line: IndexFlowLine) -> None:
+def _apply_indent(
+    paragraph: Any, line: IndexFlowLine, geometry: _Geometry = _SOURCE_GEOMETRY
+) -> None:
     """Give the line its levelled indent and, for entries, the left tab that
     snaps the text from the hung bullet to the entry text margin — so a
     wrapped line aligns under the entry text instead of at the slide edge.
     Both levels reserve the number column's clear zone on the right."""
     if line.kind == "section":
-        _set_indent(paragraph, _SECTION_MARL_IN, 0.0, _NUMBER_CLEAR_IN)
+        _set_indent(paragraph, geometry.section_marl_in, 0.0, geometry.number_clear_in)
     elif line.kind == "entry":
-        _set_indent(paragraph, _ENTRY_MARL_IN, _ENTRY_HANG_IN, _NUMBER_CLEAR_IN)
-        _add_tab(paragraph, int(_ENTRY_MARL_IN * 914400), algn="l")
+        _set_indent(
+            paragraph,
+            geometry.entry_marl_in,
+            geometry.entry_hang_in,
+            geometry.number_clear_in,
+        )
+        _add_tab(paragraph, int(geometry.entry_marl_in * 914400), algn="l")
 
 
 def _normalize_entry_runs(
@@ -316,9 +668,9 @@ def _normalize_entry_runs(
     raw = "".join(spec.text for spec in runs)
     match = _ENTRY_NUMBER_RE.match(raw)
     number_start, number_end = (match.start(2), match.end(2)) if match is not None else (0, 0)
-    # Leading whitespace plus the number are removed (they may span several
-    # runs).
-    spans = [(0, len(raw) - len(raw.lstrip(" ")))]
+    # Leading whitespace — spaces OR hand-typed tabs ("  \\t\\t  2. BROWNIES")
+    # — plus the number are removed (they may span several runs).
+    spans = [(0, len(raw) - len(raw.lstrip(" \t")))]
     if number_end:
         spans.append((number_start, number_end))
 
@@ -347,12 +699,14 @@ def _normalize_entry_runs(
 def _uniform_section_indent(
     runs: tuple[IndexRun, ...],
 ) -> tuple[IndexRun, ...]:
-    """Drop a section heading's hand-typed leading whitespace; the
-    paragraph's own indent (marL) positions it. Title text and any styling
-    after the whitespace are untouched.
+    """Drop a section heading's hand-typed leading whitespace — spaces and
+    tabs; some headings indent with one, some with the other ("  \\tBRUNCH"
+    vs "  LÉGUMES") — so they level onto the paragraph's own indent (marL)
+    identically. Title text and any styling after the whitespace are
+    untouched.
     """
     raw = "".join(spec.text for spec in runs)
-    leading = len(raw) - len(raw.lstrip(" "))
+    leading = len(raw) - len(raw.lstrip(" \t"))
     if not leading:
         return runs
     out: list[IndexRun] = []

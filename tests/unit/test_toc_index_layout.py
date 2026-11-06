@@ -8,14 +8,21 @@ the paragraph's line rule — so every test pins a flat metrics table
 (ascent + descent = 1.0 em for every font) and stays hermetic.
 """
 
+from dataclasses import replace
+
 from docbuilder.ingest.index_walker import IndexFlowLine, IndexRun, LineSpacing
 from docbuilder.render.toc_index import (
     _AVG_CHAR_EM,
     _ENTRY_MARL_IN,
     _NUMBER_CLEAR_IN,
-    line_height_pt,
+    _TWO_COLUMN_GEOMETRY,
+    break_before_set,
     plan_index_pages,
+    plan_two_column_pages,
+    line_height_pt,
+    split_header_lines,
     toc_wrap_width_in,
+    two_column_box,
 )
 
 # The build box for an index .docx with 1" side margins on an A4 page:
@@ -47,6 +54,11 @@ def _entry(
         None,
         spacing or LineSpacing(),
     )
+
+
+def _section(text: str) -> IndexFlowLine:
+    """A single-run 16pt section heading (a `section`, not an entry)."""
+    return IndexFlowLine("section", text, (IndexRun(text, 16.0, True, None, None, None),), 16.0)
 
 
 def _chars_for_width(width_in: float, size_pt: float = _ENTRY_PT) -> int:
@@ -181,3 +193,151 @@ def test_wrapping_counts_toward_page_budget() -> None:
     assert len(pages) == 2
     assert pages[0] == lines[:3]
     assert pages[1] == lines[3:]
+
+
+# --- Two-column compact mode ---------------------------------------------
+
+COL_W = two_column_box(BOX_W)[0]  # half the TOC area, minus the gutter
+COL_WRAP_W = toc_wrap_width_in(COL_W)
+COL_CAPACITY = (
+    COL_WRAP_W - _TWO_COLUMN_GEOMETRY.entry_marl_in - _TWO_COLUMN_GEOMETRY.number_clear_in
+)
+
+
+def test_two_column_box_halves_the_area_around_the_gutter() -> None:
+    col_w, gutter = two_column_box(BOX_W)
+    assert 2 * col_w + gutter == BOX_W
+    assert col_w < BOX_W / 2  # the gutter leaves a visible seam
+
+
+def test_compact_wrap_capacity_uses_the_narrow_geometry() -> None:
+    # The compact geometry's smaller margins give a wider text capacity per
+    # column than the source's 1.2" entry margin would; the capacity counts
+    # the compact estimate's wider Arial-bold glyphs (char_em).
+    chars = int((COL_CAPACITY - 0.2) * 72.0 / (_ENTRY_PT * _TWO_COLUMN_GEOMETRY.char_em))
+    line = _entry("T" * chars)
+    assert (
+        line_height_pt(line, COL_WRAP_W, pair_em=_flat, geometry=_TWO_COLUMN_GEOMETRY) == _ENTRY_PT
+    )
+    # At the source geometry's margins the same text would wrap.
+    assert line_height_pt(line, COL_WRAP_W, pair_em=_flat) == 2 * _ENTRY_PT
+
+
+def test_two_column_planner_groups_columns_in_pairs() -> None:
+    # 60pt of column budget holds five 12pt lines; eleven entries then pack
+    # into columns of 5, 5 and 1, paired two per slide — the lone third
+    # column pairs with an empty right column.
+    lines = [_entry("T" * 5) for _ in range(11)]
+    pages = plan_two_column_pages(lines, 60.0, COL_WRAP_W, pair_em=_flat)
+    assert pages == [
+        (lines[:5], lines[5:10]),
+        (lines[10:], []),
+    ]
+
+
+def test_two_column_planner_drops_blanks_and_forced_breaks() -> None:
+    """Blank spacers and the source's manual page breaks encode the
+    document's hand-set pagination; a re-flowed column ignores both."""
+    blank = IndexFlowLine("blank", "", (), 12.0)
+    blank.page_break_before = True
+    entry = _entry("T" * 5)
+    section = _section("SECTION")
+    lines = [blank, blank, section, blank, entry, blank]
+    for line in (section, entry):
+        line.page_break_after = True
+    pages = plan_two_column_pages(lines, 10_000.0, COL_WRAP_W, pair_em=_flat)
+    # The flags themselves are ignored, so the plan carries stripped copies.
+    assert pages == [
+        (
+            [
+                replace(section, page_break_after=False),
+                replace(entry, page_break_after=False),
+            ],
+            [],
+        )
+    ]
+
+
+# A section heading's compact rendered height: 16pt of text + the pauses
+# before and after it (the plan and render carry both).
+SECTION_TOTAL = 16.0 + (_TWO_COLUMN_GEOMETRY.section_gap_pt + _TWO_COLUMN_GEOMETRY.section_after_pt)
+
+
+def test_section_heading_moves_with_its_first_entry() -> None:
+    # Two entries (24pt) fill the column before the heading; the
+    # heading+entry pair still fits a fresh column (budget = 24 + part of
+    # the pair), so both start the next column instead of splitting the
+    # heading — the move only triggers while room remains for neither.
+    entries = [_entry("T" * 5) for _ in range(2)]
+    section = _section("SECTION")
+    first_entry = _entry("T" * 5)
+    lines = [*entries, section, first_entry]
+    pages = plan_two_column_pages(lines, 24.0 + SECTION_TOTAL + 6.0, COL_WRAP_W, pair_em=_flat)
+    assert pages == [(entries, [section, first_entry])]
+
+
+def test_section_heading_stays_when_its_entry_fits() -> None:
+    # Heading plus its first entry share the remaining budget: no move.
+    entries = [_entry("T" * 5) for _ in range(2)]  # 24pt
+    section = _section("SECTION")  # 16pt + the compact section gap
+    first_entry = _entry("T" * 5)  # 24 + 16 + gap + 12 = exactly the budget
+    lines = [*entries, section, first_entry]
+    pages = plan_two_column_pages(lines, 24.0 + SECTION_TOTAL + 12.0, COL_WRAP_W, pair_em=_flat)
+    assert pages == [(lines, [])]
+
+
+def test_split_header_lines_lifts_leading_titles() -> None:
+    title = IndexFlowLine(
+        "title",
+        "INDEX DES RECETTES",
+        (IndexRun("INDEX DES RECETTES", 32.0, True, None, None, None),),
+        32.0,
+    )
+    entry = _entry("T" * 5)
+    section = _section("SECTION")
+    header, flow = split_header_lines([title, entry, section])
+    assert header == [title]
+    assert flow == [entry, section]
+    # A title bounded by other lines is *not* split out mid-flow.
+    header_mid, flow_mid = split_header_lines([entry, title])
+    assert header_mid == []
+    assert flow_mid == [entry, title]
+
+
+def test_break_before_starts_a_fresh_page() -> None:
+    # A section named in break_before closes the page at its column: the
+    # first column ends after two entries and — the heading would otherwise
+    # open on a right (odd) column — an empty filler keeps the pairing, so
+    # the section opens the NEXT page's left column. The budget there holds
+    # the heading + first entry pair but not a second entry: plain overflow
+    # splits the remaining entries across the right column.
+    entries_a = [_entry("T" * 5) for _ in range(2)]
+    section_b = _section("SECTION B")
+    entries_b = [_entry("T" * 5) for _ in range(3)]
+    lines = [*entries_a, section_b, *entries_b]
+    pages = plan_two_column_pages(
+        lines,
+        16.0
+        + _TWO_COLUMN_GEOMETRY.section_gap_pt
+        + _TWO_COLUMN_GEOMETRY.section_after_pt
+        + 12.0
+        + 6.0,  # pair fits, a 3rd doesn't
+        COL_WRAP_W,
+        pair_em=_flat,
+        break_before=break_before_set(["SECTION B"]),
+    )
+    assert pages == [(entries_a, []), ([section_b, entries_b[0]], entries_b[1:])]
+
+
+def test_first_column_budget_shrinks_first_page_only() -> None:
+    # The title pours above the first page's columns, so they budget for
+    # it: 48pt instead of 60pt packs four 12pt lines each; later columns
+    # keep the full budget.
+    lines = [_entry("T" * 5) for _ in range(11)]
+    pages = plan_two_column_pages(
+        lines, 60.0, COL_WRAP_W, pair_em=_flat, first_column_usable_pt=48.0
+    )
+    assert pages == [
+        (lines[:4], lines[4:8]),
+        (lines[8:], []),
+    ]
