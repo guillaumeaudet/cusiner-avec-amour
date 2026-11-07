@@ -67,7 +67,9 @@ def write_html_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
         slug = _section_slug(entry.section_name)
         section_dir = pages_dir / slug
         section_dir.mkdir(parents=True, exist_ok=True)
-        cover_template.html_render(entry.section_name, ctx, section_dir)
+        cover_template.html_render(
+            entry.section_name, ctx, section_dir, chapter_name=entry.chapter_name
+        )
 
         for recipe_id in entry.recipe_ids:
             recipe = next(r for r in recipes if r.recipe_id == recipe_id)

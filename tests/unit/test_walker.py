@@ -4,7 +4,7 @@ import unicodedata
 from pathlib import Path
 
 
-from docbuilder.config import load_docbuilder_toml
+from docbuilder.config import Config, SourceConfig, load_docbuilder_toml
 from docbuilder.ingest.folder_walker import walk_source_folder
 
 
@@ -61,3 +61,39 @@ def test_walker_recipe_id_is_filename_stem() -> None:
     plat = next(s for s in tree.sections if s.name == "Plats principaux")
     ids = {r.recipe_id for r in plat.recipes}
     assert ids == {"tarte", "mousse"}
+
+
+def test_walker_subfolders_become_sections_under_chapter(tmp_path: Path) -> None:
+    """Two-level folders mirror the chapter/section divider structure.
+
+    A .docx directly inside a grown group keeps that group as its own
+    section (no chapter line — the divider would repeat the name); each
+    subfolder becomes a section whose chapter is the parent group name.
+    """
+    recettes = tmp_path / "Recettes"
+    plats = recettes / "Plats principaux"
+    porc = plats / "Porc"
+    porc.mkdir(parents=True)
+    (plats / "mijotee.docx").touch()
+    (porc / "cotelettes.docx").touch()
+
+    tree = walk_source_folder(recettes, Config(source=SourceConfig(root=recettes)))
+    plats_section, porc_section = tree.sections
+    # Ordering: the group's own loose recipes first, then its subfolders.
+    assert (plats_section.name, plats_section.chapter_name) == ("Plats principaux", "")
+    assert [r.recipe_id for r in plats_section.recipes] == ["mijotee"]
+    assert (porc_section.name, porc_section.chapter_name) == ("Porc", "Plats principaux")
+    assert [r.recipe_id for r in porc_section.recipes] == ["cotelettes"]
+
+
+def test_walker_subfolder_section_chapter_override(tmp_path: Path) -> None:
+    """[section_chapters] overrides the folder-derived chapter line."""
+    recettes = tmp_path / "Recettes"
+    bonus = recettes / "Desserts" / "Bonus"
+    bonus.mkdir(parents=True)
+    (bonus / "granola.docx").touch()
+
+    config = Config(source=SourceConfig(root=recettes), section_chapters={"bonus": ""})
+    tree = walk_source_folder(recettes, config)
+    bonus_section = next(s for s in tree.sections if s.name == "Bonus")
+    assert bonus_section.chapter_name == ""

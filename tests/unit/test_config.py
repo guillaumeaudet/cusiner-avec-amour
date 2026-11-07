@@ -159,6 +159,61 @@ bold = true
     assert config.template_overrides["simple"]["title"] == StyleToken(bold=True)
 
 
+def test_divider_tokens_parse(tmp_path: Path) -> None:
+    """[styles.divider_section] / [styles.divider_chapter] load into tokens."""
+    config_text = """
+[source]
+root = "data/Recettes"
+
+[styles.divider_section]
+font_family = "Arial"
+size_pt = 28
+color = "#2A8900"
+
+[styles.divider_chapter]
+size_pt = 20
+bold = false
+"""
+    path = tmp_path / "divider_config.toml"
+    path.write_text(config_text, encoding="utf-8")
+    config = load_docbuilder_toml(path)
+    assert config.styles.divider_section.color == "#2A8900"
+    assert config.styles.divider_section.font_family == "Arial"
+    assert config.styles.divider_chapter.size_pt == 20.0
+    assert config.styles.divider_chapter.bold is False
+
+
+def test_section_chapters_table_parses(tmp_path: Path) -> None:
+    """[section_chapters] maps section names to divider chapter lines."""
+    config_text = """
+[source]
+root = "data/Recettes"
+
+[section_chapters]
+"Bonus" = ""
+"PÂTES" = "Plats principaux"
+"""
+    path = tmp_path / "chapters_config.toml"
+    path.write_text(config_text, encoding="utf-8")
+    config = load_docbuilder_toml(path)
+    # Keys fold case (lookups are case-insensitive), values stay verbatim.
+    assert config.section_chapters == {"bonus": "", "pâtes": "Plats principaux"}
+
+
+def test_section_chapters_rejects_non_string(tmp_path: Path) -> None:
+    config_text = """
+[source]
+root = "data/Recettes"
+
+[section_chapters]
+"Bonus" = 7
+"""
+    path = tmp_path / "bad_chapters_config.toml"
+    path.write_text(config_text, encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_docbuilder_toml(path)
+
+
 def test_legacy_text_color_overrides_are_ignored(tmp_path: Path) -> None:
     """Old TOML with [[text_color_overrides]] still loads (extras ignored)."""
     config_text = """

@@ -25,6 +25,19 @@ FALLBACK_TOKENS: dict[StyleRole, StyleToken] = {
         color="#F75D5D",
         bold=True,
     ),
+    # Section divider slides. "divider_chapter" is the smaller line shown
+    # above the section name; "divider_section" is the section name itself.
+    "divider_section": StyleToken(
+        font_family="Georgia",
+        size_pt=28.0,
+        color="#F75D5D",
+    ),
+    "divider_chapter": StyleToken(
+        font_family="Georgia",
+        size_pt=20.0,
+        color="#F75D5D",
+        bold=True,
+    ),
     "body": StyleToken(
         font_family="Georgia",
         size_pt=11.0,

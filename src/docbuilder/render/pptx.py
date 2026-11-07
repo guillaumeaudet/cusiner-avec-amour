@@ -166,7 +166,7 @@ def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
             blank_slide_ids.add(prs.slides[-1].slide_id)
         # Add section divider slide, then a blank verso so its back side
         # prints blank (the blank slide keeps its page number in the count).
-        cover_template.pptx_render(entry.section_name, ctx, prs)
+        cover_template.pptx_render(entry.section_name, ctx, prs, chapter_name=entry.chapter_name)
         divider_slide = prs.slides[-1]
         prs.slides.add_slide(prs.slide_layouts[6])
         blank_slide_ids.add(prs.slides[-1].slide_id)

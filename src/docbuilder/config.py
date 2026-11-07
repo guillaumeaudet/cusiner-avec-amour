@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 StyleRole = Literal[
     "title",
     "section_heading",
+    "divider_chapter",
+    "divider_section",
     "body",
     "ingredients",
     "steps",
@@ -145,6 +147,8 @@ class StyleConfig(BaseModel):
 
     title: StyleToken = StyleToken()
     section_heading: StyleToken = StyleToken()
+    divider_chapter: StyleToken = StyleToken()
+    divider_section: StyleToken = StyleToken()
     body: StyleToken = StyleToken()
     ingredients: StyleToken = StyleToken()
     steps: StyleToken = StyleToken()
@@ -172,6 +176,15 @@ class Config(BaseModel):
     # through untouched.
     font_remap: dict[str, str] = {}
 
+    # Section divider slides: mapping of section name → the chapter line
+    # shown above it on the divider ("Plats principaux" over "Porc"). The
+    # walkers infer the chapter from the source (INDEX: the most recent
+    # heading with no direct entries; folders: the parent folder); an entry
+    # here overrides the inference — "" removes the chapter line so the
+    # section name shows alone. Keys are NFC-normalized and matched
+    # case-insensitively against the section name; values stay verbatim.
+    section_chapters: dict[str, str] = {}
+
     @field_validator("color_remap", mode="before")
     @classmethod
     def _normalize_color_remap(cls, value: object) -> object:
@@ -196,6 +209,19 @@ class Config(BaseModel):
             if not isinstance(old, str) or not isinstance(new, str):
                 raise ValueError("font_remap keys and values must be font name strings")
             normalized[old.strip().lower()] = new.strip()
+        return normalized
+
+    @field_validator("section_chapters", mode="before")
+    @classmethod
+    def _normalize_section_chapters(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        normalized: dict[str, str] = {}
+        for section, chapter in value.items():
+            if not isinstance(section, str) or not isinstance(chapter, str):
+                raise ValueError("section_chapters keys and values must be strings")
+            key = unicodedata.normalize("NFC", section).strip().casefold()
+            normalized[key] = chapter
         return normalized
 
 

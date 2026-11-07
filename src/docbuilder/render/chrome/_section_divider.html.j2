@@ -2,6 +2,9 @@
 
 {% block content %}
 <section class="cover">
-  <h1 class="recipe-title">{{ section_name }}</h1>
+  {% if chapter_name %}
+  <div class="divider-chapter" style="{{ chapter_style }}; margin-bottom: 6pt;">{{ chapter_name }}</div>
+  {% endif %}
+  <h1 class="recipe-title" style="{{ section_style }}">{{ section_name }}</h1>
 </section>
 {% endblock %}

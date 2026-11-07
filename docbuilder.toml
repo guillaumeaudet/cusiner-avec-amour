@@ -63,6 +63,20 @@ size_pt = 18
 color = "#F75D5D"
 bold = true
 
+# Section divider slides: the big section name ("Porc", "Gâteaux"…) and
+# the smaller chapter line shown above it when the section has a parent
+# group ("Plats principaux" over "Porc").
+[styles.divider_section]
+font_family = "Arial"
+size_pt = 28
+color = "#FF0000"
+
+[styles.divider_chapter]
+font_family = "Arial"
+size_pt = 20
+color = "#FF0000"
+bold = true
+
 [styles.body]
 font_family = "Arial"
 size_pt = 11
@@ -86,6 +100,16 @@ color = "#222222"
 # explicit font are not touched. Matching is case-insensitive.
 [font_remap]
 "Georgia" = "Arial"
+
+# Section divider slides: which main group ("Plats principaux", "Desserts")
+# sits above each section name. Inferred automatically from the INDEX (the
+# most recent heading with no recipes directly under it); entries here
+# override the inference — "" removes the chapter line so the section name
+# shows alone. Keys match section names case-insensitively. BONUS would
+# otherwise inherit DESSERTS (it follows the last Desserts group without a
+# chapter heading of its own), so it is pinned here to stand alone.
+[section_chapters]
+"Bonus" = ""
 
 # Override a token for a specific template. Fields are merged field-by-field.
 [template_overrides.simple.title]

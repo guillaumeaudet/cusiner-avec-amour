@@ -78,10 +78,12 @@ def _load_template_dir(directory: Path) -> Template:
     if not hasattr(pptx_module, "render_pptx"):
         raise TemplateLoadError(manifest.name, f"{pptx_path} must export render_pptx")
 
-    # Curry the template's declared margins into each renderer so templates can
-    # be configured per-side without hardcoding values in the renderer code.
-    # For backward compatibility with user templates that predate margins, only
-    # pass the keyword argument when the renderer's signature accepts it.
+    # Curry the template's declared margins and the divider chapter into each
+    # renderer so templates can be configured per-side without hardcoding
+    # values in the renderer code.
+    # For backward compatibility with user templates that predate margins or
+    # the divider chapter, only pass a argument when the renderer's signature
+    # accepts it.
     margins = manifest.margins
     _html_params = inspect.signature(html_module.render_html).parameters
     _pptx_params = inspect.signature(pptx_module.render_pptx).parameters
@@ -89,11 +91,15 @@ def _load_template_dir(directory: Path) -> Template:
     def _html_render(*args: object, **kwargs: object) -> object:
         if "margins" in _html_params:
             kwargs["margins"] = margins
+        if "chapter_name" in _html_params:
+            kwargs["chapter_name"] = kwargs.get("chapter_name", "")
         return html_module.render_html(*args, **kwargs)
 
     def _pptx_render(*args: object, **kwargs: object) -> object:
         if "margins" in _pptx_params:
             kwargs["margins"] = margins
+        if "chapter_name" in _pptx_params:
+            kwargs["chapter_name"] = kwargs.get("chapter_name", "")
         return pptx_module.render_pptx(*args, **kwargs)
 
     page_counter: Callable[..., object] | None = None

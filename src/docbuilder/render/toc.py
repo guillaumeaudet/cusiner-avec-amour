@@ -19,6 +19,9 @@ class TocEntry:
     section_name: str
     recipe_ids: list[str]
     is_legacy: bool
+    # The group shown above the section name on its divider slide ("" when
+    # the section answers to no chapter).
+    chapter_name: str = ""
 
 
 # TOC typography (chrome): one section line + N indented recipe lines per
@@ -166,6 +169,7 @@ def build_toc_tree(tree: BookTree, recipes: list[Recipe]) -> list[TocEntry]:
                 section_name=section.name,
                 recipe_ids=ids,
                 is_legacy=section.is_legacy,
+                chapter_name=section.chapter_name,
             )
         )
     return entries

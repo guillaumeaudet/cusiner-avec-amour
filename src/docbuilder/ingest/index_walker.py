@@ -4,7 +4,8 @@ The index document drives sections and recipe order instead of the folder
 hierarchy. Section headings are 16pt paragraphs; entries are 12pt bold
 paragraphs (often numbered "1."). A document title (>=30pt) is skipped, and a
 heading with no direct entries ("DESSERTS") is a chapter above the following
-headings and produces no section of its own.
+headings: it produces no section of its own, but is carried as the ``chapter``
+of the sections that follow (divider slides show it above the section name).
 
 Recipe entries are matched to source .docx files by fuzzy title matching
 (``title_match``). A recipe file not claimed by any index entry is skipped.
@@ -14,14 +15,14 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from docx import Document
 from docx.oxml.ns import qn
 
 from docbuilder.config import Config
 from docbuilder.docx_util import paragraph_mark_size_pt
-from docbuilder.ingest.book_tree import BookTree, RecipeStub, Section
+from docbuilder.ingest.book_tree import BookTree, RecipeStub, Section, chapter_override
 from docbuilder.ingest.folder_walker import _is_junk
 from docbuilder.ingest.title_match import MIN_SCORE, pair_score
 from docbuilder.ir.font_remap import normalize_font_key
@@ -33,7 +34,18 @@ _HEADING_PT = 16.0
 _DOC_TITLE_PT = 30.0
 _NUMBERING_RE = re.compile(r"^\s*\d+\s*[.\)\-]?\s*")
 
-SectionTitle = tuple[str, list[str]]
+
+class SectionTitle(NamedTuple):
+    """One parsed INDEX section, in document order.
+
+    ``chapter`` is the chapter heading above it ("" when the section
+    answers to no chapter) — the most recent heading that carried no
+    direct entries. ``entries`` are the entry titles in index order.
+    """
+
+    chapter: str
+    name: str
+    entries: list[str]
 
 
 @dataclass(frozen=True)
@@ -254,17 +266,29 @@ def read_index_flow(
     pending: list[tuple[object, list[tuple[IndexFlowLine, int]]]] = []
     current_key: object | None = None
     current_entries: list[tuple[IndexFlowLine, int]] = []
+    # The most recent entry-free heading: the chapter the following sections
+    # sit under ("" before any). It persists across sibling sections —
+    # BOEUF, PORC... all sit under PLATS PRINCIPAUX — until the next
+    # entry-free heading (DESSERTS) replaces it. ``[section_chapters]`` can
+    # override it per section when the source groups things wrongly
+    # (e.g. BONUS would inherit DESSERTS).
+    chapter = ""
 
     def flush() -> None:
-        nonlocal current_key, current_entries
-        if current_key is not None and current_entries:
+        nonlocal current_key, current_entries, chapter
+        if current_key is not None:
             name = _section_name_of(current_key)
-            titles = [
-                _NUMBERING_RE.sub("", re.sub(r"\s+", " ", line.text).strip())
-                for line, _ in current_entries
-            ]
-            sections.append((name, titles))
-            pending.append((current_key, current_entries))
+            if current_entries:
+                titles = [
+                    _NUMBERING_RE.sub("", re.sub(r"\s+", " ", line.text).strip())
+                    for line, _ in current_entries
+                ]
+                sections.append(SectionTitle(chapter=chapter, name=name, entries=titles))
+                pending.append((current_key, current_entries))
+            else:
+                # Entry-free heading: a chapter above the sections that
+                # follow, and no section of its own.
+                chapter = name
         current_key = None
         current_entries = []
 
@@ -409,20 +433,22 @@ def _candidate_files(root: Path) -> list[Path]:
     return files
 
 
-def _build_book_tree(root: Path, sections: list[SectionTitle]) -> BookTree:
+def _build_book_tree(root: Path, sections: list[SectionTitle], config: Config) -> BookTree:
     """Match index entries to files (globally, score-first) and assemble.
 
     Greedy over all ``(score, stem, entry)`` pairs sorted by score: a file is
     consumed only once; an entry falls back to its next-best candidate when
     an earlier pair was already claimed. Entries with no qualifying match are
-    skipped with a WARNING so missing recipes stay visible.
+    skipped with a WARNING so missing recipes stay visible. ``Chapter_name``
+    comes from the parsed section (the most recent entry-free heading),
+    overridden by ``[section_chapters]``.
     """
     files = _candidate_files(root)
     stems = {path: unicodedata.normalize("NFC", path.stem) for path in files}
 
     pairs: list[tuple[float, str, int, int]] = []
-    for s_idx, (_, entries) in enumerate(sections):
-        for e_idx, title in enumerate(entries):
+    for s_idx, section in enumerate(sections):
+        for e_idx, title in enumerate(section.entries):
             for path, stem in stems.items():
                 score = pair_score(title, stem)
                 if score >= MIN_SCORE:
@@ -445,7 +471,11 @@ def _build_book_tree(root: Path, sections: list[SectionTitle]) -> BookTree:
                 break
 
     out_sections: list[Section] = []
-    for s_idx, (name, entries) in enumerate(sections):
+    for s_idx, section in enumerate(sections):
+        entries = section.entries
+        chapter = chapter_override(section.name, config)
+        if chapter is None:
+            chapter = section.chapter
         stubs: list[RecipeStub] = []
         entry_stubs: list[RecipeStub | None] = []
         for e_idx in range(len(entries)):
@@ -454,23 +484,24 @@ def _build_book_tree(root: Path, sections: list[SectionTitle]) -> BookTree:
                 logger.warning(
                     "INDEX: no recipe file for '%s' (section %s) — skipped",
                     entries[e_idx],
-                    name,
+                    section.name,
                 )
                 entry_stubs.append(None)
                 continue
             stub = RecipeStub(
                 recipe_id=stems[matched],
                 source_path=matched,
-                section_name=name,
+                section_name=section.name,
                 is_legacy=_is_legacy(matched),
             )
             stubs.append(stub)
             entry_stubs.append(stub)
         out_sections.append(
             Section(
-                name=name,
+                name=section.name,
                 path=root,
                 is_legacy=False,
+                chapter_name=chapter,
                 recipes=stubs,
                 entry_stubs=entry_stubs,
             )
@@ -487,4 +518,4 @@ def walk_index(root: Path, index_path: Path, config: Config) -> BookTree:
         return walk_source_folder(root, config)
 
     sections = read_index(index_path)
-    return _build_book_tree(root, sections)
+    return _build_book_tree(root, sections, config)

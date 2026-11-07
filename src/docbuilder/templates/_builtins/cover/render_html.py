@@ -4,13 +4,35 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from docbuilder.config import StyleToken
 from docbuilder.context import BuildContext
 from docbuilder.render.faithful import page_relative_dir
 from docbuilder.templates.manifest import Margins
 
 
+def _inline_style(token: StyleToken) -> str:
+    """The token's typography as an inline CSS declaration (dividers are
+    chrome: no source formatting to reproduce, so the config tokens rule)."""
+    rules: list[str] = []
+    if token.font_family:
+        rules.append(f"font-family: '{token.font_family}', serif")
+    if token.size_pt:
+        rules.append(f"font-size: {token.size_pt}pt")
+    if token.color:
+        rules.append(f"color: {token.color}")
+    if token.bold:
+        rules.append("font-weight: bold")
+    if token.italic:
+        rules.append("font-style: italic")
+    return "; ".join(rules)
+
+
 def render_html(
-    section_name: str, ctx: BuildContext, out_dir: Path, margins: Margins | None = None
+    section_name: str,
+    ctx: BuildContext,
+    out_dir: Path,
+    margins: Margins | None = None,
+    chapter_name: str = "",
 ) -> None:
     """Render a section divider page."""
     margins = margins or Margins()
@@ -22,6 +44,9 @@ def render_html(
     base_path = page_relative_dir(out_dir, ctx.paths.staging)
     html = template.render(
         section_name=section_name,
+        chapter_name=chapter_name,
+        chapter_style=_inline_style(ctx.style_set.resolve("divider_chapter", template="cover")),
+        section_style=_inline_style(ctx.style_set.resolve("divider_section", template="cover")),
         base_path=base_path,
         margin_top=margins.top,
         margin_bottom=margins.bottom,

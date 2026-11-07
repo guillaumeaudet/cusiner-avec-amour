@@ -53,18 +53,78 @@ def _make_corpus_and_index(tmp_path: Path):
 def test_read_index_tracks_sections_in_order(tmp_path: Path) -> None:
     _, index = _make_corpus_and_index(tmp_path)
     sections = read_index(index)
-    names = [name for name, _ in sections]
+    names = [section.name for section in sections]
     # Entry-free headings (EMPTY) are chapters and produce no section.
     assert names == ["PLATS", "DOUCEURS"]
     # Numbering prefixes are stripped; entries stay in index order.
-    assert sections[0][1] == ["POULET RÔTI", "BOEUF"]
-    assert sections[1][1] == ["MOUSSE", "TARTE", "GATEAU FANTOME"]
+    assert sections[0].entries == ["POULET RÔTI", "BOEUF"]
+    assert sections[1].entries == ["MOUSSE", "TARTE", "GATEAU FANTOME"]
+    # No chapter heading (an entry-free heading) precedes either section.
+    assert [section.chapter for section in sections] == ["", ""]
 
 
 def test_read_index_ignores_document_title(tmp_path: Path) -> None:
     _, index = _make_corpus_and_index(tmp_path)
-    all_titles = [t for _, entries in read_index(index) for t in entries]
+    all_titles = [t for section in read_index(index) for t in section.entries]
     assert not any("INDEX DES RECETTES" in t for t in all_titles)
+
+
+def test_read_index_carries_chapters(tmp_path: Path) -> None:
+    """An entry-free heading becomes the chapter of the sections after it.
+
+    The chapter persists across sibling sections (PÂTES… POULET all sit
+    under PLATS PRINCIPAUX) until the next entry-free heading (DESSERTS)
+    replaces it — and a section that follows the last chapter keeps
+    inheriting it (BONUS under DOUCEURS), which ``[section_chapters]``
+    overrides.
+    """
+    index = tmp_path / "INDEX.docx"
+    recettes = tmp_path / "Recettes"
+    recettes.mkdir()
+    for stem, title in [("Roti", "POULET RÔTI"), ("Mousse", "MOUSSE"), ("Crepes", "CRÊPES")]:
+        _write_docx(recettes / f"{stem}.docx", title.title(), [], [])
+    write_index_docx(
+        index,
+        [
+            ("PLATS PRINCIPAUX", []),
+            ("PÂTES", ["POULET RÔTI"]),
+            ("DESSERTS", []),
+            ("BISCUIT", ["MOUSSE"]),
+            ("BONUS", ["CRÊPES"]),
+        ],
+    )
+
+    sections = read_index(index)
+    assert [(section.chapter, section.name) for section in sections] == [
+        ("PLATS PRINCIPAUX", "PÂTES"),
+        ("DESSERTS", "BISCUIT"),
+        ("DESSERTS", "BONUS"),
+    ]
+
+    # A chapter heading immediately followed by another chapter heading
+    # does not leave a stale chapter on the sections after the second one.
+    write_index_docx(
+        index,
+        [("VIEUX", []), ("NOUVEAU", []), ("PÂTES", ["POULET RÔTI"])],
+    )
+    assert [(s.chapter, s.name) for s in read_index(index)] == [("NOUVEAU", "PÂTES")]
+
+
+def test_build_book_tree_applies_chapter_override(tmp_path: Path) -> None:
+    recettes = tmp_path / "Recettes"
+    recettes.mkdir(parents=True)
+    _write_docx(recettes / "Mousse.docx", "Mousse", [], [])
+    index = tmp_path / "INDEX.docx"
+    write_index_docx(index, [("DOUCEURS", []), ("BONUS", ["MOUSSE"])])
+
+    config = Config(source=SourceConfig(root=recettes))
+    inferred = _build_book_tree(recettes, read_index(index), config)
+    # The most recent entry-free heading is the chapter.
+    assert inferred.sections[0].chapter_name == "DOUCEURS"
+
+    overridden = Config(source=SourceConfig(root=recettes), section_chapters={"bonus": ""})
+    tree = _build_book_tree(recettes, read_index(index), overridden)
+    assert tree.sections[0].chapter_name == ""
 
 
 def test_read_index_flow_resolves_inherited_fonts(tmp_path: Path) -> None:
@@ -129,7 +189,7 @@ def test_read_index_flow_classifies_and_tags_lines(tmp_path: Path) -> None:
 
 def test_build_book_tree_matches_files_and_skips_unknown(tmp_path: Path) -> None:
     recettes, index = _make_corpus_and_index(tmp_path)
-    tree = _build_book_tree(recettes, read_index(index))
+    tree = _build_book_tree(recettes, read_index(index), Config(source=SourceConfig(root=recettes)))
     assert [s.name for s in tree.sections] == ["PLATS", "DOUCEURS"]
     assert [r.source_path.stem for r in tree.sections[0].recipes] == ["Poulet roti", "Boeuf"]
     # TARTE matched; GATEAU FANTOME has no file and is skipped.
