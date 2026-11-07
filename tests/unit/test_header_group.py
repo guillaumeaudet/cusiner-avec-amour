@@ -258,11 +258,10 @@ def test_color_remap_reaches_provenance_in_one_paragraph_header() -> None:
         "Pâté chinois ",
         "aux lentilles",
     ]
-    assert [
-        (run.text, run.color) for block in provenance for run in block.runs
-    ] == [("RECETTE DE GUILLAUME", "#02b0b0")]
-    assert [(run.text, run.color) for block in notes for run in block.runs
-            if run.text.strip()] == [
+    assert [(run.text, run.color) for block in provenance for run in block.runs] == [
+        ("RECETTE DE GUILLAUME", "#02b0b0")
+    ]
+    assert [(run.text, run.color) for block in notes for run in block.runs if run.text.strip()] == [
         ("Excellente alternative au ", "#000000"),
         ("pâté chinois traditionnel!", "#000000"),
     ]

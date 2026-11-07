@@ -629,9 +629,7 @@ def _clean_title_label(text: str) -> str:
     it is the attribution, not part of the title.
     """
     return " ".join(
-        line.strip()
-        for line in text.split("\n")
-        if line.strip() and not is_provenance_line(line)
+        line.strip() for line in text.split("\n") if line.strip() and not is_provenance_line(line)
     )
 
 

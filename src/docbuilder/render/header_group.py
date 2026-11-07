@@ -16,13 +16,14 @@ source's own colors).
 """
 
 from docbuilder.ir.models import Block, TextRun
-from docbuilder.ir.section_role import contains_provenance_line, fold_accent, is_provenance_line
+from docbuilder.ir.section_role import is_provenance_line
 
 # Height of the blank line inserted between header sections (12pt).
 _HEADER_BLANK_PT = 12.0
 
 # Provenance lines may be typed in the title style with variants the shared
 # prefix list misses — see ``section_role.is_provenance_line``.
+
 
 def _is_provenance(text: str) -> bool:
     return is_provenance_line(text)
@@ -98,13 +99,10 @@ def _split_inline_provenance(blocks: list[Block]) -> list[Block]:
             continue
         lines = _split_run_lines(block.runs)
         non_empty = [
-            index
-            for index, line in enumerate(lines)
-            if any(run.text.strip() for run in line)
+            index for index, line in enumerate(lines) if any(run.text.strip() for run in line)
         ]
         later_provenance = any(
-            _is_provenance("".join(run.text for run in lines[index]))
-            for index in non_empty[1:]
+            _is_provenance("".join(run.text for run in lines[index])) for index in non_empty[1:]
         )
         if len(non_empty) < 2 or not later_provenance:
             out.append(block)
@@ -112,7 +110,9 @@ def _split_inline_provenance(blocks: list[Block]) -> list[Block]:
         for runs in lines:
             if not any(run.text.strip() for run in runs):
                 continue
-            out.append(block.model_copy(update={"runs": runs, "text": "".join(run.text for run in runs)}))
+            out.append(
+                block.model_copy(update={"runs": runs, "text": "".join(run.text for run in runs)})
+            )
     return out
 
 

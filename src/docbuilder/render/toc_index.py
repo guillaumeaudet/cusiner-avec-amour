@@ -88,7 +88,7 @@ _NUMBER_CLEAR_IN = 0.45
 # entry text whatever the bullet's rendered width.
 _SECTION_MARL_IN = 0.8
 _ENTRY_MARL_IN = 1.2
-_ENTRY_HANG_IN = 0.3# Entries keep the pointers that structure the book (their source colour):
+_ENTRY_HANG_IN = 0.3  # Entries keep the pointers that structure the book (their source colour):
 # the bullet run, then a tab snapping the text to the entry margin.
 _ENTRY_BULLET = "\u2022"
 _ENTRY_BLACK = "000000"

@@ -42,10 +42,17 @@ def test_ingredients_anchor_below_deep_header() -> None:
             kind="text",
             style_name="Title",
             text="Truite entière farcie aux herbes du potager et citron confit",
-            runs=[TextRun(text="Truite entière farcie aux herbes du potager et citron confit", font_size_pt=32.0)],
+            runs=[
+                TextRun(
+                    text="Truite entière farcie aux herbes du potager et citron confit",
+                    font_size_pt=32.0,
+                )
+            ],
         ),
         Block(role="body", kind="text", text="RECETTE DE FLORENCE"),
-        Block(role="body", kind="text", text="Une anecdote assez longue pour garder le titre haut."),
+        Block(
+            role="body", kind="text", text="Une anecdote assez longue pour garder le titre haut."
+        ),
         Block(role="ingredients", kind="text", text="Ingrédients"),
         Block(role="ingredients", kind="list", text="une truite", is_ordered_list=False),
         Block(role="steps", kind="text", text="Préparation"),
