@@ -140,9 +140,9 @@ def test_toc_keeps_source_style_and_numbers(tmp_path: Path) -> None:
     assert pPr.get("indent") == str(-int(_ENTRY_HANG_IN * 914400))
     assert pPr.get("marR") == str(int(_NUMBER_CLEAR_IN * 914400))
     tabs = pPr.find(qn("a:tabLst"))
-    # The right tab sits just inside the text area (box minus the default
-    # 0.1" insets, minus the 0.05" tab inset).
-    tab_r = toc_slide.shapes[0].width - int(0.25 * 914400)
+    # The right tab sits flush with the text area (box minus the default
+    # 0.1" insets): a page number right-aligned at the right margin.
+    tab_r = toc_slide.shapes[0].width - int(2 * 0.1 * 914400)
     assert [(int(t.get("pos")), t.get("algn")) for t in tabs.findall(qn("a:tab"))] == [
         (int(_ENTRY_MARL_IN * 914400), "l"),
         (tab_r, "r"),

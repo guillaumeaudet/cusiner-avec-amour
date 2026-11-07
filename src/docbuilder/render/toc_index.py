@@ -69,12 +69,18 @@ FontPairEm = Callable[[str | None], tuple[float, float]]
 # area — the box narrowed by one inset per side — and a:tab positions are
 # measured from the text area's left edge.
 _TEXT_INSET_IN = 0.1
-_TAB_INSET_IN = 0.05  # number tab sits just inside the text area's right edge
+# The number's right tab sits flush with the text area's right edge — the
+# Word/PowerPoint TOC convention (a page number right-aligned at the right
+# margin). Going *past* that edge is not a leaver: tab stops beyond the text
+# area either collapse or wrap the number onto its own line.
+_TAB_INSET_IN = 0.0
 # The page-number column's clear zone: text wraps this far short of the
-# text area's right edge (marR), so even the longest entry line leaves the
-# number room. The number's right tab sits just inside the text area's
-# edge — beyond the wrap boundary, in the reserved zone.
-_NUMBER_CLEAR_IN = 0.5
+# text area's right edge (marR). With PowerPoint's clamp (right tab lands on
+# the right indent), this same value also IS the number column's width: the
+# number's right edge sits marR short of the text area's edge, and the air
+# between a line's last word and the number is what remains inside the
+# reserve beyond the number itself (up to 3 digits ≈ 0.23" at 10pt).
+_NUMBER_CLEAR_IN = 0.45
 # Fixed indent levels (inches): the source's hand-typed staggered indentation
 # is levelled to real paragraph indents. Sections sit at one margin; entries
 # hang their bullet _ENTRY_HANG_IN left of the entry text margin, and a left
@@ -82,8 +88,7 @@ _NUMBER_CLEAR_IN = 0.5
 # entry text whatever the bullet's rendered width.
 _SECTION_MARL_IN = 0.8
 _ENTRY_MARL_IN = 1.2
-_ENTRY_HANG_IN = 0.3
-# Entries keep the pointers that structure the book (their source colour):
+_ENTRY_HANG_IN = 0.3# Entries keep the pointers that structure the book (their source colour):
 # the bullet run, then a tab snapping the text to the entry margin.
 _ENTRY_BULLET = "\u2022"
 _ENTRY_BLACK = "000000"
@@ -135,18 +140,25 @@ _TWO_COLUMN_CHAR_EM = 0.70
 _TWO_COLUMN_SECTION_GAP_PT = 8.0
 # And just after each heading: the pause between it and its first entry.
 _TWO_COLUMN_SECTION_AFTER_PT = 6.0
+# PowerPoint (verified against a real export) clamps a right-tab stop to the
+# paragraph's right indent: the number's right edge lands exactly on the wrap
+# boundary (textarea - marR), never on the tab's own position. So marR plays
+# two roles: it is both the wrap reserve AND the number column's position.
+# The user's lever trio: entries sit closer to the left (marL), the number
+# column hugs further right (smaller marR), and the whole thing keeps an air
+# gap from the wrap boundary for typical line ends.
 _TWO_COLUMN_GEOMETRY = _Geometry(
     0.2,
-    0.4,
-    0.15,
     0.3,
+    0.15,
+    0.4,
     _TWO_COLUMN_SECTION_GAP_PT,
     _TWO_COLUMN_SECTION_AFTER_PT,
     _TWO_COLUMN_CHAR_EM,
 )
 TWO_COLUMN_HEADER_GAP_PT = 18.0
 # The gutter between the two TOC columns on one slide.
-_TWO_COLUMN_GUTTER_IN = 0.3
+_TWO_COLUMN_GUTTER_IN = 0.15
 # Column-budget safety factor. Wrap widths are a *coarse* 0.62em-per-glyph
 # estimate calibrated for the source's Georgia; after a font remap to Arial
 # bold — wider caps — a line planned as one physical line sometimes renders
