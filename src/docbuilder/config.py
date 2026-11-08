@@ -142,6 +142,31 @@ class StyleToken(BaseModel):
     italic: bool | None = None
 
 
+class DividerRuleConfig(BaseModel):
+    """Horizontal rule drawn between the chapter line and the section name
+    on section dividers (only when the divider has a chapter line).
+
+    Absent from the config = no rule is drawn.
+    """
+
+    color: str = "#F75D5D"
+    # Line weight in points.
+    thickness_pt: float = 1.0
+    # Rule length as a percentage of the content-box width, centered.
+    width_pct: float = 40.0
+    # Vertical breathing room: gap under the chapter line and above the
+    # section name.
+    space_above_pt: float = 8.0
+    space_below_pt: float = 8.0
+
+    @field_validator("color", mode="before")
+    @classmethod
+    def _normalize_color(cls, value: object) -> object:
+        if isinstance(value, str):
+            return normalize_hex_color(value)
+        return value
+
+
 class StyleConfig(BaseModel):
     """Global typography configuration for all structural roles."""
 
@@ -153,6 +178,9 @@ class StyleConfig(BaseModel):
     ingredients: StyleToken = StyleToken()
     steps: StyleToken = StyleToken()
     notes: StyleToken = StyleToken()
+    # Optional horizontal rule between the chapter line and the section
+    # name on dividers; None (no [styles.divider_rule] table) = no rule.
+    divider_rule: DividerRuleConfig | None = None
 
 
 class EnhanceConfig(BaseModel):

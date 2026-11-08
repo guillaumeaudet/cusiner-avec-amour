@@ -442,8 +442,53 @@ def _source_page_geometry(doc: _Document) -> SourcePage | None:
     return best[1] if best is not None else None
 
 
-def _list_kind(paragraph: Paragraph) -> tuple[bool, bool]:
-    """Best-effort list detection: (is_list, is_ordered)."""
+def _parse_numbering_refs(blob: bytes) -> dict[str, str]:
+    """Parse numbering.xml into ``{numId: effective identity}`` mappings."""
+    try:
+        root = etree.fromstring(blob)
+    except Exception:
+        return {}
+    refs: dict[str, str] = {}
+    for num in root.findall(f"{{{_W_NS}}}num"):
+        num_id = num.get(f"{{{_W_NS}}}numId")
+        abstract = num.find(f"{{{_W_NS}}}abstractNumId")
+        if num_id is None or abstract is None:
+            continue
+        identity = f"abs:{abstract.get(f'{{{_W_NS}}}val')}"
+        for override in num.findall(f"{{{_W_NS}}}lvlOverride/{{{_W_NS}}}startOverride"):
+            # A startOverride gives this num a counter of its own.
+            identity = f"num:{num_id}"
+            break
+        refs[num_id] = identity
+    return refs
+
+
+def _effective_numbering_refs(doc: Any) -> dict[str, str]:
+    """Map ``w:numId`` values to their effective numbering identity.
+
+    Word keeps one ordered-list counter per ``w:abstractNum``: two ``w:num``
+    entries referencing the same abstract (what Word produces when auto-
+    numbered lists share the "List Number" machinery) keep counting
+    together across the document. A ``w:startOverride`` on the num's level
+    begins a fresh counter instead. The identity returned — the abstract id,
+    or the numId itself when restart-overridden — is what renderers compare
+    to continue or restart the step numbering 1:1 with the source.
+    """
+    blob: bytes | None = None
+    try:
+        for part in doc.part.package.parts:
+            if str(part.partname).endswith("numbering.xml"):
+                blob = part.blob
+                break
+    except Exception:
+        return {}
+    return _parse_numbering_refs(blob) if blob else {}
+
+
+def _list_kind(
+    paragraph: Paragraph, numbering_refs: dict[str, str] | None = None
+) -> tuple[bool, bool, str | None]:
+    """Best-effort list detection: (is_list, is_ordered, numbering_ref)."""
     pPr = paragraph._element.pPr
     name = _style_name(paragraph)
     style_lower = name.lower() if name else ""
@@ -451,14 +496,25 @@ def _list_kind(paragraph: Paragraph) -> tuple[bool, bool]:
     if pPr is not None and pPr.find(qn("w:numPr")) is not None:
         # Numbered lists usually use style names like "List Number".
         is_ordered = style_lower.startswith("list number")
-        return True, is_ordered
+        # The paragraph's own w:numPr carries the source list's numId.
+        num_id: str | None = None
+        try:
+            num_ids = paragraph._element.xpath("w:pPr/w:numPr/w:numId")
+            if num_ids:
+                num_id = num_ids[0].get(qn("w:val"))
+        except Exception:
+            num_id = None
+        if num_id is None:
+            return True, is_ordered, None
+        ref = (numbering_refs or {}).get(num_id, f"num:{num_id}")
+        return True, is_ordered, ref
 
     if style_lower.startswith("list number"):
-        return True, True
+        return True, True, None
     if style_lower.startswith("list bullet"):
-        return True, False
+        return True, False, None
 
-    return False, False
+    return False, False, None
 
 
 def _page_break_before(paragraph: Paragraph) -> bool:
@@ -643,6 +699,7 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
     """
     doc = Document(str(stub.source_path))
     resolver = _FormatResolver(doc)
+    numbering_refs = _effective_numbering_refs(doc)
     blocks: list[Block] = []
     active_role: Role = "body"
     SECTION_ROLES: set[Role] = {"title", "heading_1", "heading_2", "ingredients", "steps", "notes"}
@@ -676,10 +733,11 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
             line_spacing_exact_pt=para_props.get("line_spacing_exact_pt"),
         )
 
-        is_list, is_ordered = _list_kind(paragraph)
+        is_list, is_ordered, numbering_ref = _list_kind(paragraph, numbering_refs)
         if is_list:
             block.kind = "list"
             block.is_ordered_list = is_ordered
+            block.numbering_ref = numbering_ref
             # List items inherit the current section role (e.g. ingredients/steps).
             if inferred == "body" and active_role in {"ingredients", "steps", "notes"}:
                 block.role = active_role

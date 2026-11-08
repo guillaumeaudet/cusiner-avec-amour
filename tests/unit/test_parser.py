@@ -698,3 +698,78 @@ def test_parse_ignores_color_remap(tmp_path: Path) -> None:
     recipe = _parse_with_config(tmp_path, doc, config)
     title_block = next(b for b in recipe.blocks if b.role == "title")
     assert title_block.runs[0].color == "#F75D5D"
+
+
+def _add_numbered_paragraph(doc: Document, text: str, num_id: int) -> None:
+    """Add a plain paragraph carrying a direct ``w:numPr`` (numId only)."""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    p = doc.add_paragraph(text)
+    pPr = p._p.get_or_add_pPr()
+    numPr = OxmlElement("w:numPr")
+    numId = OxmlElement("w:numId")
+    numId.set(qn("w:val"), str(num_id))
+    numPr.append(numId)
+    pPr.append(numPr)
+
+
+def test_parse_numbering_refs_parses_abstract_sharing_and_override() -> None:
+    """numIds sharing an abstractNum share the counter; startOverride isolates."""
+    from docbuilder.ir.parser import _parse_numbering_refs
+
+    blob = (
+        '<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:num w:numId="1"><w:abstractNumId w:val="5"/></w:num>'
+        '<w:num w:numId="2"><w:abstractNumId w:val="5"/>'
+        '<w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num>'
+        '<w:num w:numId="3"><w:abstractNumId w:val="7"/></w:num>'
+        "</w:numbering>"
+    ).encode()
+    refs = _parse_numbering_refs(blob)
+    assert refs["1"] == "abs:5"
+    assert refs["2"] == "num:2"  # startOverride: a counter of its own
+    assert refs["3"] == "abs:7"
+
+
+def test_list_kind_captures_effective_numbering_ref() -> None:
+    """A direct w:numPr resolves its abstract (with a per-num fallback)."""
+    from docbuilder.ir.parser import _list_kind
+
+    doc = Document()
+    _add_numbered_paragraph(doc, "étape une", 7)
+
+    is_list, is_ordered, ref = _list_kind(doc.paragraphs[0], {"7": "abs:2"})
+    assert (is_list, is_ordered, ref) == (True, False, "abs:2")
+
+    # Unknown numId (numbering.xml absent or trimmed): the numId itself.
+    is_list, is_ordered, ref = _list_kind(doc.paragraphs[0], {})
+    assert (is_list, is_ordered, ref) == (True, False, "num:7")
+
+    # Style-only lists keep the None fallback (one running sequence).
+    doc.add_paragraph("étape deux", style="List Number")
+    is_list, is_ordered, ref = _list_kind(doc.paragraphs[1], {})
+    assert (is_list, is_ordered, ref) == (True, True, None)
+
+
+def test_parse_recipe_captures_distinct_source_sub_lists(tmp_path: Path) -> None:
+    """A salade-shaped recipe keeps one ref per preparation sub-list."""
+    doc = Document()
+    doc.add_paragraph("Salade du jardin")
+    doc.add_paragraph("Préparation")
+    doc.add_paragraph("Les noix")  # plain sub-heading inherits the steps role
+    _add_numbered_paragraph(doc, "Tapisser la plaque.", 2)
+    _add_numbered_paragraph(doc, "Porter à ébullition.", 2)
+    doc.add_paragraph("La vinaigrette")
+    _add_numbered_paragraph(doc, "Mélanger le tout.", 3)
+    doc.add_paragraph("Le montage")
+    _add_numbered_paragraph(doc, "Laver la salade.", 4)
+    _add_numbered_paragraph(doc, "Parsemer de noix.", 4)
+
+    recipe = _parse_with_config(tmp_path, doc, None)
+    ordered = [b for b in recipe.blocks if b.role == "steps" and b.is_ordered_list]
+    refs = [b.numbering_ref for b in ordered]
+    assert len(refs) == 5 and all(refs)
+    # Same source list ⟹ same identity; each new sub-list has its own.
+    assert refs[0] == refs[1] and refs[3] == refs[4]
+    assert len({refs[0], refs[2], refs[3]}) == 3

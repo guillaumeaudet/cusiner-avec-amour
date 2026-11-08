@@ -61,10 +61,11 @@ def test_html_blocks_wraps_lists() -> None:
 
 
 def test_html_blocks_ordered_numbering_continues_across_text() -> None:
-    """A sub-heading between ordered steps keeps the numbering running.
+    """A sub-heading between same-list ordered steps keeps the numbering.
 
-    Mirrors ``pptx_add_blocks``: only a bullet group restarts the count;
-    a text block between two ordered groups does not.
+    Mirrors ``pptx_add_blocks``: only a bullet group or a new source list
+    restarts the count; a text block between two ordered groups does not
+    (steps carry no ``numbering_ref`` here — one running sequence).
     """
     steps = [
         Block(kind="list", role="steps", text=f"étape {i}", is_ordered_list=True) for i in (1, 2)
@@ -401,3 +402,136 @@ def test_html_block_image_negative_crop_is_clamped(tmp_path: Path, fixtures_dir:
     # vis_w = 1 - 0 (clamped) - 0.2 = 0.8 → source shown at 125%, offset 0.
     assert "width:125.0000%" in html
     assert "left:-0.0000%" in html
+
+
+def _numbered(text: str, ref: str | None = None) -> Block:
+    """An ordered steps block owned by source list ``ref`` (None: legacy)."""
+    return Block(
+        kind="list",
+        role="steps",
+        text=text,
+        runs=[TextRun(text=text)],
+        is_ordered_list=True,
+        numbering_ref=ref,
+    )
+
+
+def test_html_blocks_ordered_numbering_restarts_on_new_source_list() -> None:
+    """Ordered steps from a different source sub-list restart at 1.
+
+    The salade-shaped case: each preparation section owns its decimal
+    list, so the sub-heading between them resets the counter.
+    """
+    steps_a = [_numbered("étape a", "abs:2"), _numbered("étape b", "abs:2")]
+    subheading = Block(kind="text", role="steps", text="Vinaigrette")
+    steps_b = [_numbered("étape c", "abs:3")]
+    html = html_blocks([*steps_a, subheading, *steps_b])
+    assert html.count("<ol>") == 2
+    assert "start=" not in html
+
+
+def test_html_blocks_adjacent_new_source_list_restarts() -> None:
+    """Two back-to-back lists with distinct refs form two <ol> elements."""
+    blocks = [*[_numbered("one", "num:2"), _numbered("two", "num:2")], _numbered("three", "num:3")]
+    html = html_blocks(blocks)
+    assert "</ol>\n<ol>" in html
+    assert "start=" not in html
+
+
+def test_html_blocks_empty_text_between_same_list_continues() -> None:
+    """Blank paragraphs inside one source list never restart the count.
+
+    The list splits around the empty paragraph, but the reopened ``<ol>``
+    keeps counting (``start="2"``) instead of restarting at 1.
+    """
+    blocks = [
+        _numbered("one", "abs:4"),
+        Block(kind="text", role="steps", text=""),
+        _numbered("two", "abs:4"),
+    ]
+    html = html_blocks(blocks)
+    assert '<ol start="2">' in html
+
+
+def test_html_blocks_ordered_start_continues_matching_ref() -> None:
+    """A page-split list keeps counting when the carried ref matches."""
+    steps = [_numbered("étape 6", "abs:2"), _numbered("étape 7", "abs:2")]
+    html = html_blocks(steps, ordered_start=5, ordered_start_ref="abs:2")
+    assert '<ol start="6">' in html
+
+
+def test_html_blocks_ordered_start_discarded_for_mismatched_ref() -> None:
+    """A page opening a different source list restarts at 1."""
+    steps = [_numbered("étape 1", "abs:7"), _numbered("étape 2", "abs:7")]
+    html = html_blocks(steps, ordered_start=5, ordered_start_ref="abs:2")
+    assert "start=" not in html
+
+
+def _pptx_block_texts(tf) -> list[str]:
+    prefix: list[str] = []
+    for paragraph in tf.paragraphs:
+        text = paragraph.text
+        if text:
+            prefix.append(text)
+    return prefix
+
+
+def test_pptx_add_blocks_restarts_on_new_source_list(tmp_path: Path) -> None:
+    """Numbered PPTX steps restart at 1 for each source sub-list."""
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    box = slide.shapes.add_textbox(Inches(0.5), Inches(0.5), Inches(5), Inches(5))
+    blocks = [
+        _numbered("1-a", "abs:2"),
+        _numbered("1-b", "abs:2"),
+        Block(kind="text", role="steps", text="Vinaigrette"),
+        _numbered("2-a", "abs:3"),
+        Block(kind="text", role="steps", text="Salade"),
+        _numbered("3-a", "abs:4"),
+        _numbered("3-b", "abs:4"),
+    ]
+    pptx_add_blocks(box.text_frame, blocks)
+    texts = _pptx_block_texts(box.text_frame)
+    ordered = [t[:3] for t in texts if t[:2].strip(".").isdigit()]
+    assert ordered == ["1. ", "2. ", "1. ", "1. ", "2. "]
+
+
+def test_pptx_add_blocks_numbering_continues_for_matching_ref(tmp_path: Path) -> None:
+    """``ordered_start`` carries across the split while the ref matches."""
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    box = slide.shapes.add_textbox(Inches(0.5), Inches(0.5), Inches(5), Inches(5))
+    pptx_add_blocks(
+        box.text_frame,
+        [_numbered("étape 6", "abs:2"), _numbered("étape 7", "abs:2")],
+        ordered_start=5,
+        ordered_start_ref="abs:2",
+    )
+    texts = _pptx_block_texts(box.text_frame)
+    assert texts[0].startswith("6. ")
+    assert texts[1].startswith("7. ")
+
+
+def test_pptx_add_blocks_numbering_discarded_for_mismatched_ref(tmp_path: Path) -> None:
+    """A continuation page opening a different source list restarts at 1."""
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    box = slide.shapes.add_textbox(Inches(0.5), Inches(0.5), Inches(5), Inches(5))
+    pptx_add_blocks(
+        box.text_frame,
+        [_numbered("étape 1", "abs:7"), _numbered("étape 2", "abs:7")],
+        ordered_start=5,
+        ordered_start_ref="abs:2",
+    )
+    texts = _pptx_block_texts(box.text_frame)
+    assert texts[0].startswith("1. ")
+    assert texts[1].startswith("2. ")

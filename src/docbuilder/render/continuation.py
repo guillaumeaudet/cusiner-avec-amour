@@ -21,7 +21,12 @@ from pptx.util import Inches, Pt
 
 from docbuilder.context import BuildContext
 from docbuilder.ir.models import Block, Recipe
-from docbuilder.render.faithful import html_blocks, page_relative_dir, pptx_add_blocks
+from docbuilder.render.faithful import (
+    OrderedNumbering,
+    html_blocks,
+    page_relative_dir,
+    pptx_add_blocks,
+)
 from docbuilder.render.simple_pages import (
     _ING_COL_GAP_IN,
     _ING_COL_PAD_IN,
@@ -87,20 +92,25 @@ def continuation_segments(blocks: list[Block]) -> list[ContinuationSegment]:
     return segments
 
 
-def _ordered_prefix_count(segments: list[ContinuationSegment], upto: int) -> int:
-    """Ordered-list blocks in flow segments before index ``upto``.
+def _flow_starts(
+    plan: ContinuationPagePlan, segments: list[ContinuationSegment]
+) -> list[tuple[int, str | None]]:
+    """``(ordered_start, ordered_start_ref)`` for each flow segment.
 
     Numbered steps continue across every flow segment (and across pages),
-    so each segment renders with the count of ordered blocks rendered
-    before it.
+    so each segment renders with the numbering state accumulated before
+    it (\`\`OrderedNumbering`` restarts a segment whose ordered blocks open
+    a different source list — a recipe's second preparation section).
+    Ingredient segments advance the state too: their bullet items
+    interrupt the numbered steps like any other list.
     """
-    return sum(
-        1
-        for segment in segments[:upto]
-        if not segment.is_ingredients
-        for block in segment.blocks
-        if block.kind == "list" and block.is_ordered_list
-    )
+    state = OrderedNumbering(plan.ordered_start, plan.ordered_start_ref)
+    starts: list[tuple[int, str | None]] = []
+    for segment in segments:
+        starts.append(state.carried_start())
+        for block in segment.blocks:
+            state.next(block)
+    return starts
 
 
 def html_continuation_flow(plan: ContinuationPagePlan, image_base: str = "../images/") -> str:
@@ -112,14 +122,17 @@ def html_continuation_flow(plan: ContinuationPagePlan, image_base: str = "../ima
     with numbered steps continuing across flow segments.
     """
     segments = continuation_segments(plan.blocks)
+    starts = _flow_starts(plan, segments)
     parts: list[str] = []
     for s_idx, segment in enumerate(segments):
         if not segment.is_ingredients:
+            ordered_start, ordered_start_ref = starts[s_idx]
             parts.append(
                 html_blocks(
                     segment.blocks,
                     image_base=image_base,
-                    ordered_start=plan.ordered_start + _ordered_prefix_count(segments, s_idx),
+                    ordered_start=ordered_start,
+                    ordered_start_ref=ordered_start_ref,
                 ).strip()
             )
             continue
@@ -165,6 +178,7 @@ def pptx_continuation_slide(
     run.font.size = Pt(_SUITE_TITLE_PT)
 
     segments = continuation_segments(plan.blocks)
+    starts = _flow_starts(plan, segments)
     y = cy + _SUITE_HEADER_IN
     for s_idx, segment in enumerate(segments):
         if not segment.is_ingredients:
@@ -175,8 +189,13 @@ def pptx_continuation_slide(
             tf = box.text_frame
             tf.word_wrap = True
             tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
-            ordered_start = plan.ordered_start + _ordered_prefix_count(segments, s_idx)
-            pptx_add_blocks(tf, segment.blocks, ordered_start=ordered_start)
+            ordered_start, ordered_start_ref = starts[s_idx]
+            pptx_add_blocks(
+                tf,
+                segment.blocks,
+                ordered_start=ordered_start,
+                ordered_start_ref=ordered_start_ref,
+            )
             y += height
             continue
 

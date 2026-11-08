@@ -3,8 +3,13 @@
 {% block content %}
 <section class="cover">
   {% if chapter_name %}
-  <div class="divider-chapter" style="{{ chapter_style }}; margin-bottom: 6pt;">{{ chapter_name }}</div>
+  {# When the rule is on it owns the spacing via its own margins; the
+     chapter div's bottom margin is dropped so the rule sits in a clean
+     gap, and the h1's stylesheet margin-top is overridden with 0 so it
+     cannot collapse past the rule's bottom margin. #}
+  <div class="divider-chapter" style="{{ chapter_style }}; margin-bottom: {{ '0' if rule_css else '6pt' }};">{{ chapter_name }}</div>
+  {% if rule_css %}<hr class="divider-rule" style="{{ rule_css }}">{% endif %}
   {% endif %}
-  <h1 class="recipe-title" style="{{ section_style }}">{{ section_name }}</h1>
+  <h1 class="recipe-title" style="{{ section_style }}{{ '; margin-top: 0' if rule_css else '' }}">{{ section_name }}</h1>
 </section>
 {% endblock %}

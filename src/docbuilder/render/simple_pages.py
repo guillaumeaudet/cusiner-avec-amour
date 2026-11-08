@@ -32,6 +32,7 @@ from dataclasses import dataclass
 
 from docbuilder.ir.models import Block, Recipe, TextRun
 from docbuilder.ir.section_role import infer_role
+from docbuilder.render.faithful import OrderedNumbering
 from docbuilder.templates.manifest import Margins
 
 _HEIGHT_BASE_PT = 11.0  # body text size the constants below are calibrated for
@@ -192,8 +193,12 @@ class ContinuationPagePlan:
 
     blocks: list[Block]
     # Number of ordered-list steps rendered on earlier pages of the same
-    # recipe, so numbered steps continue (not restart) on this page.
+    # recipe, and the ``numbering_ref`` of the source list running across
+    # the break. Numbered steps continue (not restart) on this page only
+    # while its flow runs that same list (``OrderedNumbering``); a
+    # continuation page opening a different source sub-list restarts at 1.
     ordered_start: int = 0
+    ordered_start_ref: str | None = None
     # 1-based continuation index (2..N overall page: first continuation is
     # page 2 of the recipe).
     page_index: int = 1
@@ -207,11 +212,6 @@ class SimplePagePlan:
     @property
     def page_count(self) -> int:
         return 1 + len(self.continuations)
-
-
-def _ordered_count(blocks: list[Block]) -> int:
-    """Number of ordered-list blocks in a page's steps flow."""
-    return sum(1 for b in blocks if b.kind == "list" and b.is_ordered_list)
 
 
 def _segment_recipe(
@@ -285,16 +285,31 @@ def _assemble(
     """Build the final plan: page 1 plus one continuation per chunk.
 
     Notes always ride on the last continuation page's flow (they are the
-    tail of a recipe); ordered-step numbering continues across pages.
+    tail of a recipe); ordered-step numbering continues across pages with
+    the count and ref of the list running across each break — a page that
+    opens a new source sub-list makes its steps restart at 1.
     """
-    ordered = _ordered_count(page1_steps)
+    numbering = OrderedNumbering()
+    for block in page1_steps:
+        numbering.next(block)
+    ordered, ordered_ref = numbering.carried_start()
     plans: list[ContinuationPagePlan] = []
     for i, chunk in enumerate(chunks):
         blocks = list(chunk)
         if i == len(chunks) - 1:
             blocks = blocks + list(notes_blocks)
-        plans.append(ContinuationPagePlan(blocks=blocks, ordered_start=ordered, page_index=i + 1))
-        ordered += _ordered_count(chunk)
+        plans.append(
+            ContinuationPagePlan(
+                blocks=blocks,
+                ordered_start=ordered,
+                ordered_start_ref=ordered_ref,
+                page_index=i + 1,
+            )
+        )
+        chunk_numbering = OrderedNumbering(ordered, ordered_ref)
+        for block in chunk:
+            chunk_numbering.next(block)
+        ordered, ordered_ref = chunk_numbering.carried_start()
     first = FirstPagePlan(
         header_blocks=header_blocks,
         image_block=image_block,

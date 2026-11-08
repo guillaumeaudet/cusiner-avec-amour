@@ -468,3 +468,30 @@ def test_page_break_mid_steps_splits_the_flow() -> None:
     assert [b.text for b in plan.first.steps_blocks] == ["Préparation", "Étape 1.", "Étape 2."]
     assert [b.text for b in plan.continuations[0].blocks] == [f"Étape {i}." for i in range(3, 7)]
     assert plan.continuations[0].ordered_start == 2
+
+
+def test_split_carries_the_count_and_ref_of_the_running_list() -> None:
+    """A "(2 pages)" split carries (count, ref) — not just a number.
+
+    Steps 1–2 belong to source list abs:1, step 3 to list abs:2: page 2
+    must learn both how many steps ran before the break and which list
+    was running, so its flow can restart when the refs differ.
+    """
+    steps = [
+        Block(role="steps", kind="text", text="Préparation"),
+        *(
+            Block(
+                role="steps",
+                kind="list",
+                text=f"Couper les légumes en morceaux réguliers puis étape {i} "
+                "au chaudron avant le service final dans Rainbowbillow",
+                is_ordered_list=True,
+                numbering_ref="abs:1" if i <= 2 else "abs:2",
+            )
+            for i in range(1, 4)
+        ),
+    ]
+    plan = plan_simple_pages(_recipe(steps, page_hint=2), margins=Margins(), page_size=_PAGE)
+    cont = plan.continuations[0]
+    assert cont.ordered_start == 2
+    assert cont.ordered_start_ref == "abs:1"

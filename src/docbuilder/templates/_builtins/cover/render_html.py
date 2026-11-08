@@ -42,11 +42,25 @@ def render_html(
     )
     template = env.get_template("_section_divider.html.j2")
     base_path = page_relative_dir(out_dir, ctx.paths.staging)
+
+    # Optional horizontal rule between the chapter line and the section
+    # name; only configured dividers with a chapter line show it.
+    rule = ctx.style_set.config.divider_rule if chapter_name else None
+    rule_css = ""
+    if rule is not None:
+        rule_css = (
+            f"width: {rule.width_pct}%;"
+            f" border: none;"
+            f" border-top: {rule.thickness_pt}pt solid {rule.color};"
+            f" margin: {rule.space_above_pt}pt auto {rule.space_below_pt}pt auto;"
+        )
+
     html = template.render(
         section_name=section_name,
         chapter_name=chapter_name,
         chapter_style=_inline_style(ctx.style_set.resolve("divider_chapter", template="cover")),
         section_style=_inline_style(ctx.style_set.resolve("divider_section", template="cover")),
+        rule_css=rule_css,
         base_path=base_path,
         margin_top=margins.top,
         margin_bottom=margins.bottom,

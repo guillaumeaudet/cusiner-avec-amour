@@ -136,6 +136,47 @@ def build_shared_image_b() -> None:
     doc.save(str(FIXTURES_DIR / "shared_image_b.docx"))
 
 
+def _add_numbered_paragraph(doc: Document, text: str, num_id: int) -> None:
+    """Add a plain paragraph carrying a direct ``w:numPr`` (numId only)."""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    p = doc.add_paragraph(text)
+    pPr = p._p.get_or_add_pPr()
+    numPr = OxmlElement("w:numPr")
+    numId = OxmlElement("w:numId")
+    numId.set(qn("w:val"), str(num_id))
+    numPr.append(numId)
+    pPr.append(numPr)
+
+
+def build_multi_preparation_recipe() -> None:
+    """A recipe whose preparation is three numbered sub-lists (salade-like).
+
+    Each preparation sub-section ("Les noix", "La vinaigrette", "Le
+    montage") owns its decimal list (distinct numId, distinct abstractNum
+    in the default numbering part): the step numbering must restart at 1
+    in every sub-section instead of running 1..N across the recipe.
+    """
+    doc = Document()
+    doc.add_paragraph("Salade composée du jardin")
+    ing = doc.add_paragraph("Ingrédients")
+    ing.runs[0].bold = True
+    doc.add_paragraph("Une pomme", style="List Bullet")
+    doc.add_paragraph("Salade verte", style="List Bullet")
+    prep = doc.add_paragraph("Préparation")
+    prep.runs[0].bold = True
+    for heading, items, first_num in (
+        ("Les noix", ["Tapisser la plaque.", "Porter à ébullition.", "Verser et étaler."], 2),
+        ("La vinaigrette", ["Mélanger tous les ingrédients."], 3),
+        ("Le montage", ["Laver et essorer la salade.", "Parsemer de noix."], 4),
+    ):
+        doc.add_paragraph(heading)
+        for item in items:
+            _add_numbered_paragraph(doc, item, first_num)
+    doc.save(str(FIXTURES_DIR / "multi_preparation_recipe.docx"))
+
+
 def main() -> int:
     build_pure_text()
     build_standard_recipe()
@@ -146,6 +187,7 @@ def main() -> int:
     build_table_recipe()
     build_shared_image_a()
     build_shared_image_b()
+    build_multi_preparation_recipe()
     print("Fixtures generated.")
     return 0
 

@@ -64,6 +64,13 @@ class Block(BaseModel):
     runs: list[TextRun] = Field(default_factory=list)
     image: Image | None = None
     is_ordered_list: bool = False
+    # Identity of the source numbering sequence this ordered item belongs
+    # to: the ``w:abstractNumId`` its ``w:numId`` resolves to (or the
+    # ``w:numId`` itself when that num carries a ``w:startOverride``).
+    # Renderers restart the step counter exactly where the source defines
+    # a new list; None (style-only or no direct numbering) behaves as one
+    # running sequence.
+    numbering_ref: str | None = None
     style_name: str | None = None
     outline_level: int | None = None
     alignment: Alignment | None = None

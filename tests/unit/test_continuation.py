@@ -121,3 +121,54 @@ def test_pptx_step_numbering_continues_across_flow_segments() -> None:
         if shape.has_text_frame and "10. étape 1" in shape.text_frame.text
     )
     assert "12. étape 3" in steps_box.text_frame.text
+
+
+def test_html_flow_restarts_for_a_new_source_list_on_the_page() -> None:
+    """A segment opening a different source list numbers from 1 again."""
+    heading = Block(kind="text", role="ingredients", text="Ingrédients")
+    items = [Block(kind="list", role="ingredients", text="item 1")]
+    steps_heading = Block(kind="text", role="steps", text="Préparation")
+    old_list = [
+        Block(
+            kind="list", role="steps", text="étape 6", is_ordered_list=True, numbering_ref="abs:2"
+        )
+    ]
+    new_list = [
+        Block(
+            kind="list", role="steps", text="étape 1", is_ordered_list=True, numbering_ref="abs:3"
+        )
+    ]
+    plan = ContinuationPagePlan(
+        blocks=[heading, *items, steps_heading, *old_list, *new_list],
+        ordered_start=5,
+        ordered_start_ref="abs:2",
+        page_index=1,
+    )
+    html = html_continuation_flow(plan)
+    assert '<ol start="6">' in html  # the split list's tail keeps counting
+    assert html.count("<ol>") == 1  # ...while the new sub-list restarts: no start attr
+
+
+def test_html_flow_carries_start_ref_to_the_next_segment() -> None:
+    """Ordered steps continue across an ingredient group of the same list."""
+    steps_a = [
+        Block(
+            kind="list", role="steps", text="étape 6", is_ordered_list=True, numbering_ref="abs:2"
+        )
+    ]
+    heading = Block(kind="text", role="ingredients", text="Ingrédients")
+    items = [Block(kind="list", role="ingredients", text="sel")]
+    steps_b = [
+        Block(
+            kind="list", role="steps", text="étape 7", is_ordered_list=True, numbering_ref="abs:2"
+        )
+    ]
+    plan = ContinuationPagePlan(
+        blocks=[step for step in steps_a] + [heading, *items, *steps_b],
+        ordered_start=5,
+        ordered_start_ref="abs:2",
+        page_index=1,
+    )
+    html = html_continuation_flow(plan)
+    assert '<ol start="6">' in html
+    assert '<ol start="7">' in html

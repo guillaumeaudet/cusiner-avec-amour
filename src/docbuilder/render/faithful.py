@@ -162,6 +162,74 @@ def html_title(recipe: Recipe, css_class: str = "recipe-title") -> str:
     return f"{open_tag}{inner}{close_tag}"
 
 
+class OrderedNumbering:
+    """Word-faithful ordered-step numbering across one rendered flow.
+
+    An ordered-list block keeps the running number while it belongs to the
+    same source numbering sequence as the previous ordered block
+    (``Block.numbering_ref``; ``None`` behaves as one running sequence for
+    legacy unnumbered steps). It restarts at 1 when the source defines a
+    new list (a different ref) or when a bullet group followed an ordered
+    step (established rendering: ingredient bullets interrupting numbered
+    steps read as separate sub-lists).
+
+    ``start``/``start_ref`` carry the counter of the list running across a
+    page split from earlier pages: they are honored only while the flow's
+    ordered blocks carry that same ref, so a page (or flow segment)
+    opening a different source sub-list — a recipe's second "Préparation"
+    section, say — restarts at 1 instead of eating the split list's tail.
+    """
+
+    def __init__(self, start: int = 0, start_ref: str | None = None) -> None:
+        self._count = start
+        self._start_ref = start_ref
+        self._last_ref: str | None = None
+        self._ordered_seen = False
+        self._bullets = False
+
+    def restarts(self, block: Block) -> bool:
+        """True when an ordered ``block`` begins a fresh count at 1."""
+        ref = block.numbering_ref
+        if self._ordered_seen:
+            if self._bullets:
+                return True
+            return ref != self._last_ref
+        # First ordered block of the flow: it continues an earlier page's
+        # count only when it belongs to the ref that count tracks.
+        return ref != self._start_ref
+
+    def advance(self, block: Block) -> int:
+        """Record an ordered ``block`` and return its 1-based number."""
+        if self.restarts(block):
+            self._count = 0
+        self._count += 1
+        self._last_ref = block.numbering_ref
+        self._ordered_seen = True
+        self._bullets = False
+        return self._count
+
+    def note_bullet(self) -> None:
+        """Record a bullet-list block in the flow."""
+        self._bullets = True
+
+    def next(self, block: Block) -> None:
+        """Advance the state across ``block`` without emitting a prefix."""
+        if block.kind != "list":
+            return
+        if block.is_ordered_list:
+            self.advance(block)
+        else:
+            self.note_bullet()
+
+    def carried_start(self) -> tuple[int, str | None]:
+        """``(ordered_start, ordered_start_ref)`` for the next flow.
+
+        The count and ref of the list running at the end of this flow, so
+        the renderer of a following page (or flow segment) can continue it.
+        """
+        return self._count, (self._last_ref if self._ordered_seen else self._start_ref)
+
+
 def html_blocks(
     blocks: list[Block],
     *,
@@ -169,21 +237,21 @@ def html_blocks(
     image_base: str = "../images/",
     force_style: bool = False,
     ordered_start: int = 0,
+    ordered_start_ref: str | None = None,
 ) -> str:
     """Render ``blocks`` as faithful HTML.
 
     List items are grouped into ``<ul>`` / ``<ol>`` automatically.
-    Ordered numbering mirrors ``pptx_add_blocks``: ``ordered_start`` is
-    the number of ordered items rendered before this flow (continuation
-    pages of a split recipe); numbering continues across text blocks and
-    images that interrupt the list, and restarts after a bullet group.
+    Ordered numbering mirrors ``pptx_add_blocks`` (see
+    ``OrderedNumbering``): steps continue across text blocks and images
+    interrupting the list, restart at 1 where the source defines a new
+    list (a different ``numbering_ref``) or after a bullet group, and keep
+    counting across a page split only while this flow continues the list
+    running across it (``ordered_start`` + ``ordered_start_ref``).
     """
     parts: list[str] = []
     current_list_tag: str | None = None
-    # Ordered items rendered in this flow so far, and whether a bullet
-    # group intervened (that restarts the numbering, as in the PPTX).
-    ordered_consumed = 0
-    bullets_intervened = False
+    numbering = OrderedNumbering(ordered_start, ordered_start_ref)
 
     for block in blocks:
         if block.kind == "image":
@@ -200,26 +268,26 @@ def html_blocks(
 
         if block.kind == "list":
             desired_tag = "ol" if block.is_ordered_list else "ul"
-            if current_list_tag != desired_tag:
-                if current_list_tag:
-                    parts.append(f"</{current_list_tag}>")
-                effective = ordered_start + ordered_consumed
-                if desired_tag == "ol":
-                    if bullets_intervened:
-                        effective = 0  # a bullet group restarts the numbering
-                    bullets_intervened = False
-                    if effective:
-                        parts.append(f'<ol start="{effective + 1}">')
-                    else:
-                        parts.append("<ol>")
+            if desired_tag == "ol":
+                # Decide before advancing: a restart closes a running <ol>
+                # even though the tag is unchanged (the next item is "1.").
+                fresh = numbering.restarts(block)
+                number = numbering.advance(block)
+                if fresh and current_list_tag == "ol":
+                    parts.append("</ol>")
+                    current_list_tag = None
+                if current_list_tag != "ol":
+                    if current_list_tag:
+                        parts.append(f"</{current_list_tag}>")
+                    parts.append(f'<ol start="{number}">' if number > 1 else "<ol>")
                     current_list_tag = "ol"
-                    bullets_intervened = False
-                else:
+            else:
+                if current_list_tag != "ul":
+                    if current_list_tag:
+                        parts.append(f"</{current_list_tag}>")
                     parts.append("<ul>")
                     current_list_tag = "ul"
-                    bullets_intervened = True
-            if block.is_ordered_list:
-                ordered_consumed += 1
+                numbering.note_bullet()
             parts.append(html_block(block, image_base=image_base, force_style=force_style))
         else:
             if current_list_tag:
@@ -341,30 +409,30 @@ def pptx_add_block(text_frame: _TextFrame, block: Block, bullet_prefix: str | No
         paragraph.level = 0
 
 
-def pptx_add_blocks(text_frame: _TextFrame, blocks: list[Block], ordered_start: int = 0) -> None:
+def pptx_add_blocks(
+    text_frame: _TextFrame,
+    blocks: list[Block],
+    ordered_start: int = 0,
+    ordered_start_ref: str | None = None,
+) -> None:
     """Add all blocks to a text frame, preserving formatting.
 
     List items receive a bullet or number prefix because python-pptx does not
-    expose bullet-style controls in its public API. ``ordered_start`` is the
-    number of ordered items rendered before this flow (continuation pages of
-    a split recipe), so numbered steps continue across pages.
+    expose bullet-style controls in its public API. ``ordered_start`` plus
+    ``ordered_start_ref`` carry the ordered count (and the source list ref it
+    belongs to) rendered before this flow, so numbered steps continue across
+    a page split while the flow runs the same source list — and restart at 1
+    where the source defines a new one (``OrderedNumbering``).
     """
-    ordered_counter = ordered_start
-    prev_ordered: bool | None = None
+    numbering = OrderedNumbering(ordered_start, ordered_start_ref)
     for block in blocks:
         bullet_prefix: str | None = None
         if block.kind == "list":
-            current_ordered = block.is_ordered_list
-            # Reset the numbering only on a bullet↔number transition
-            # between items of this flow — not at the first list item,
-            # where ``ordered_start`` must survive page splits.
-            if prev_ordered is not None and current_ordered != prev_ordered:
-                ordered_counter = 0
-                prev_ordered = current_ordered
-            ordered_counter += 1
-            bullet_prefix = f"{ordered_counter}. " if current_ordered else "• "
-        else:
-            prev_ordered = None
+            if block.is_ordered_list:
+                bullet_prefix = f"{numbering.advance(block)}. "
+            else:
+                numbering.note_bullet()
+                bullet_prefix = "• "
         pptx_add_block(text_frame, block, bullet_prefix=bullet_prefix)
 
 

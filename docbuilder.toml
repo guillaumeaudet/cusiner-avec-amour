@@ -67,15 +67,23 @@ bold = true
 # the smaller chapter line shown above it when the section has a parent
 # group ("Plats principaux" over "Porc").
 [styles.divider_section]
-font_family = "Arial"
+font_family = "Bad Script"
 size_pt = 28
-color = "#FF0000"
+color = "#000000"
 
 [styles.divider_chapter]
-font_family = "Arial"
+font_family = "Bad Script"
 size_pt = 20
-color = "#FF0000"
+color = "#000000"
 bold = true
+
+# Horizontal rule drawn between the chapter line and the section name on
+# section dividers (only when the divider has a chapter line). Remove this
+# table to render dividers without the rule.
+[styles.divider_rule]
+color = "#000000"
+thickness_pt = 1.0
+width_pct = 40.0
 
 [styles.body]
 font_family = "Arial"

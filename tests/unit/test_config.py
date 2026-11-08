@@ -181,6 +181,31 @@ bold = false
     assert config.styles.divider_section.font_family == "Arial"
     assert config.styles.divider_chapter.size_pt == 20.0
     assert config.styles.divider_chapter.bold is False
+    # No [styles.divider_rule] table = no rule drawn on dividers.
+    assert config.styles.divider_rule is None
+
+
+def test_divider_rule_parses(tmp_path: Path) -> None:
+    """[styles.divider_rule] loads with color normalization and defaults."""
+    config_text = """
+[source]
+root = "data/Recettes"
+
+[styles.divider_rule]
+color = "F75D5D"
+thickness_pt = 2
+width_pct = 50
+"""
+    path = tmp_path / "rule_config.toml"
+    path.write_text(config_text, encoding="utf-8")
+    config = load_docbuilder_toml(path)
+    rule = config.styles.divider_rule
+    assert rule is not None
+    assert rule.color == "#f75d5d"
+    assert rule.thickness_pt == 2.0
+    assert rule.width_pct == 50.0
+    assert rule.space_above_pt == 8.0
+    assert rule.space_below_pt == 8.0
 
 
 def test_section_chapters_table_parses(tmp_path: Path) -> None:
