@@ -186,7 +186,13 @@ order = ["Entrées"]
 
 
 def test_simple_template_fallback_section_headings(tmp_path: Path) -> None:
-    """Recipes whose source lacks section headers get plain fallback headings."""
+    """Sections with no content on the page render no orphan headings.
+
+    A source with no recognized ingredient/steps sections (everything sits
+    in the header column, as the slide layout renders it) shows no empty
+    "Ingrédients"/"Préparation" heading pair — the preview must not shape
+    a layout the book never had.
+    """
     recettes = tmp_path / "Recettes"
     section = recettes / "Entrées"
     section.mkdir(parents=True)
@@ -220,8 +226,13 @@ order = ["Entrées"]
     page = tmp_path / ".build/book/pages/entrees/noheadings.html"
     assert page.exists()
     text = page.read_text(encoding="utf-8")
-    assert '<h2 class="recipe-section-heading">Ingrédients</h2>' in text
-    assert '<h2 class="recipe-section-heading">Préparation</h2>' in text
+    # Everything sits in the header stack (title blocks + source text); the
+    # empty ingredients/steps sections render no orphan fallback headings.
+    assert "Carottes" in text
+    assert "Cuire 20 minutes." in text
+    assert "<h2 class=" not in text
+    assert '<div class="recipe-ingredients">' not in text
+    assert '<div class="recipe-steps">' not in text
 
 
 def test_html_page_uses_template_margins(tmp_path: Path) -> None:
@@ -337,3 +348,61 @@ order = ["Entrées"]
     page = tmp_path / ".build/book/pages/entrees/sample.html"
     text = page.read_text(encoding="utf-8")
     assert "MARGINS:1.5,1.5,1.0,2.0" in text
+
+
+def test_ingredient_groups_keep_their_own_heading_and_list(tmp_path: Path) -> None:
+    """Several ingredient groups never merge into one anonymous list.
+
+    A "Ingrédients Gâteau" / "Ingrédients Glace" recipe renders each
+    group's heading above its own list box in the preview — the glaze
+    heading must not vanish and its items must not join the cake list
+    (mirroring the slide layout and the source document).
+    """
+    from docx.shared import Pt as DocxPt
+
+    recettes = tmp_path / "Recettes"
+    section = recettes / "Entrées"
+    section.mkdir(parents=True)
+    doc = Document()
+    title = doc.add_paragraph("Gâteau aux carottes et ananas")
+    title.runs[0].font.size = DocxPt(32)
+    heading = doc.add_paragraph("Ingrédients Gâteau")
+    heading.runs[0].font.size = DocxPt(16)
+    doc.add_paragraph("2 tasses de farine", style="List Bullet")
+    heading = doc.add_paragraph("Ingrédients Glace")
+    heading.runs[0].font.size = DocxPt(16)
+    doc.add_paragraph("¼ tasse de beurre mou", style="List Bullet")
+    doc.add_paragraph("Préparation")
+    doc.add_paragraph("Glacer le gâteau refroidi.", style="List Number")
+    doc.save(str(section / "multi_groups.docx"))
+
+    config = tmp_path / "docbuilder.toml"
+    config.write_text(
+        f"""
+[source]
+root = "{recettes}"
+
+[output]
+dir = "{tmp_path / ".build/book"}"
+
+[templates]
+default = "simple"
+
+[toc]
+order = ["Entrées"]
+""",
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    page = tmp_path / ".build/book/pages/entrees/multi_groups.html"
+    assert page.exists()
+    text = page.read_text(encoding="utf-8")
+    assert text.count('<div class="recipe-ingredients">') == 2
+    assert "Ingrédients Gâteau" in text
+    assert "Ingrédients Glace" in text
+    cake_block = text.split('class="recipe-ingredients"')[1]
+    glaze_block = text.split('class="recipe-ingredients"')[2]
+    assert "farine" in cake_block and "beurre" not in cake_block
+    assert "beurre" in glaze_block and "farine" not in glaze_block

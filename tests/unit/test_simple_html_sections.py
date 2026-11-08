@@ -1,0 +1,61 @@
+"""Unit tests for the simple-layout HTML page-1 section markup."""
+
+from pathlib import Path
+
+from docbuilder.ir.models import Block, Recipe
+from docbuilder.templates._builtins.simple.render_html import (
+    _ingredients_html,
+    _steps_heading_html,
+)
+
+
+def _recipe(blocks: list[Block]) -> Recipe:
+    return Recipe(recipe_id="r", source_path=Path("/tmp/r.docx"), title="Ma recette", blocks=blocks)
+
+
+def test_headingless_group_gets_fallback_heading() -> None:
+    """List items before any heading render under a plain fallback heading."""
+    items = [Block(role="ingredients", kind="list", text="beurre", is_ordered_list=False)]
+    html = _ingredients_html([(None, items)])
+    assert '<h2 class="recipe-section-heading">Ingrédients</h2>' in html
+    assert '<div class="recipe-ingredients">' in html
+    assert "beurre" in html
+
+
+def test_no_groups_renders_nothing() -> None:
+    """A page with no ingredient groups renders no orphan fallback heading."""
+    assert _ingredients_html([]) == ""
+    assert _ingredients_html([(None, [])]) == ""
+    assert _ingredients_html([(None, [])]) == ""
+
+
+def test_each_group_keeps_its_own_heading_and_box() -> None:
+    """Several groups render one heading + one list box each, in order."""
+    cake = [Block(role="ingredients", kind="list", text="farine", is_ordered_list=False)]
+    glaze = [Block(role="ingredients", kind="list", text="beurre", is_ordered_list=False)]
+    html = _ingredients_html(
+        [
+            (
+                Block(role="ingredients", kind="text", text="Ingrédients Gâteau"),
+                cake,
+            ),
+            (
+                Block(role="ingredients", kind="text", text="Ingrédients Glace"),
+                glaze,
+            ),
+        ]
+    )
+    assert html.count('<div class="recipe-ingredients">') == 2
+    cake_zone, glaze_zone = html.split('class="recipe-ingredients"')[1:]
+    assert "farine" in cake_zone and "beurre" not in cake_zone
+    assert "beurre" in glaze_zone and "farine" not in glaze_zone
+    assert html.index("Ingrédients Gâteau") < html.index("Ingrédients Glace")
+    assert "farine" in html[html.index("Ingrédients Gâteau") : html.index("Ingrédients Glace")]
+
+
+def test_steps_fallback_heading() -> None:
+    """Step flow without a source heading gets a plain fallback heading."""
+    steps = [Block(role="steps", kind="list", text="Cuire.", is_ordered_list=True)]
+    assert _steps_heading_html(steps, "Préparation") == (
+        '<h2 class="recipe-section-heading">Préparation</h2>'
+    )

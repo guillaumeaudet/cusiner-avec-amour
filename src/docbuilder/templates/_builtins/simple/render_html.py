@@ -85,7 +85,11 @@ def render_html(
 
     page_size = (ctx.config.output.page_width_in, ctx.config.output.page_height_in)
     plan = plan_simple_pages(
-        recipe, margins=margins, page_size=page_size, split=ctx.config.templates.split
+        recipe,
+        margins=margins,
+        page_size=page_size,
+        split=ctx.config.templates.split,
+        split_overrides=dict(ctx.config.templates.split_overrides),
     )
 
     for continuation in plan.continuations:
@@ -120,9 +124,6 @@ def _render_first_page(
     groups = header_groups(list(first.header_blocks), dict(ctx.config.color_remap))
     title_group, provenance_group, note_group = (list(groups) + [[], [], []])[:3]
 
-    ingredients_blocks = [
-        block for _, items in first.ingredient_groups for block in items if block.kind == "list"
-    ]
     # Steps flow: every non-empty block except the section heading (which
     # renders above via `_steps_heading_html`) — sub-headings inside the
     # steps section ("En accompagnement") are source content, not noise.
@@ -154,8 +155,17 @@ def _render_first_page(
             image_base=image_base,
         )
 
-    ingredients_heading_html = _section_heading_html(first.ingredient_groups, "Ingrédients")
+    ingredients_html = _ingredients_html(first.ingredient_groups, image_base)
     steps_heading_html = _steps_heading_html(first.steps_blocks, "Préparation")
+    # An empty steps section renders nothing (a header-only page 1 shows no
+    # orphaned "Préparation" heading); a heading-only steps section keeps
+    # its heading with an empty list box, as before.
+    steps_section_html = (
+        f'{steps_heading_html}\n  <div class="recipe-steps">\n    '
+        f"{html_blocks(steps_blocks, image_base=image_base)}\n  </div>"
+        if first.steps_blocks
+        else ""
+    )
 
     intro_section = (
         f'  <section class="recipe-intro">\n    {intro_html}\n  </section>\n' if intro_html else ""
@@ -168,14 +178,8 @@ def _render_first_page(
     </div>
     {hero_html}
   </header>
-{intro_section}  {ingredients_heading_html}
-  <div class="recipe-ingredients">
-    {html_blocks(ingredients_blocks, image_base=image_base)}
-  </div>
-  {steps_heading_html}
-  <div class="recipe-steps">
-    {html_blocks(steps_blocks, image_base=image_base)}
-  </div>
+{intro_section}  {ingredients_html}
+  {steps_section_html}
   {f'<section class="recipe-notes">{html_blocks(notes_blocks, image_base=image_base)}</section>' if notes_blocks else ""}
 </div>"""
 
@@ -195,20 +199,42 @@ def _render_first_page(
     (out_dir / f"{recipe.recipe_id}.html").write_text(page_html, encoding="utf-8")
 
 
-def _section_heading_html(
-    ingredient_groups: list[tuple[Block | None, list[Block]]], fallback_text: str
+def _ingredients_html(
+    ingredient_groups: list[tuple[Block | None, list[Block]]],
+    image_base: str = "",
 ) -> str:
-    """Render the source heading block for the ingredients section, or a
-    plain fallback.
+    """Render every ingredient group as its heading plus its own list box.
 
-    The source's own heading paragraph is rendered with its formatting. When
-    the source has no heading for the section, a plain fallback label is
-    rendered (no template typography).
+    Mirrors the slide renderer's per-group geometry: each group keeps its
+    source heading paragraph (or a plain "Ingrédients" fallback for the
+    first headingless group) above its items in one
+    ``.recipe-ingredients`` box, the next group following below — several
+    source ingredient lists ("Ingrédients Gâteau" / "Ingrédients Glace")
+    never merge into one anonymous list whose sub-headings vanish.
     """
-    for heading, _items in ingredient_groups:
+    fallback_heading = f'<h2 class="recipe-section-heading">{html.escape("Ingrédients")}</h2>'
+    sections: list[str] = []
+    for g_idx, (heading, items) in enumerate(ingredient_groups):
         if heading is not None:
-            return html_blocks([heading]).strip()
-    return f'<h2 class="recipe-section-heading">{html.escape(fallback_text)}</h2>'
+            heading_html = html_blocks([heading]).strip()
+        else:
+            # A headingless group with no content renders nothing, like
+            # the slide layout skips it.
+            if not items:
+                continue
+            heading_html = fallback_heading if g_idx == 0 else ""
+        list_blocks = [block for block in items if block.kind == "list"]
+        if list_blocks:
+            sections.append(
+                f'{heading_html}\n  <div class="recipe-ingredients">\n    '
+                f"{html_blocks(list_blocks, image_base=image_base)}\n  </div>"
+            )
+        elif heading_html:
+            # A heading-only group keeps its heading (a source section with
+            # no items); a headingless empty group renders nothing, like the
+            # slide layout skips it.
+            sections.append(heading_html)
+    return "\n  ".join(sections)
 
 
 def _steps_heading_html(steps_blocks: list[Block], fallback_text: str) -> str:
