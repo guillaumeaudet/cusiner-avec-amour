@@ -189,7 +189,9 @@ def _parse_position(anchor: Any, tag: str) -> tuple[str, float] | None:
         return None
 
 
-def _collect_floating_images(doc: Any, doc_name: str, enhance_cfg=None) -> list[tuple[int, _FloatingImage]]:
+def _collect_floating_images(
+    doc: Any, doc_name: str, enhance_cfg=None
+) -> list[tuple[int, _FloatingImage]]:
     """Extract every anchored ``w:drawing`` as ``(anchor_paragraph_index, …)``.
 
     Blobs are taken verbatim (dedup happens inside python-pptx when the same

@@ -231,9 +231,7 @@ def _add_matter_pages(
     """
     embedded: list[EmbeddedFont] = []
     for doc_path in doc_paths:
-        render_front_matter_doc(
-            prs, doc_path, page_w_in, page_h_in, enhance_cfg=enhance_cfg
-        )
+        render_front_matter_doc(prs, doc_path, page_w_in, page_h_in, enhance_cfg=enhance_cfg)
         prs.slides.add_slide(prs.slide_layouts[6])
         blank_slide_ids.add(prs.slides[-1].slide_id)
         try:
