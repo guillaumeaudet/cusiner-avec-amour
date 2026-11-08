@@ -142,8 +142,8 @@ min_dpi = 300
 # Entry rows always keep their source fonts.
 
 doc_title_font = "Playfair Display"
-title_font = "Rastanty Cortez"
-section_font = "Rastanty Cortez"
+title_font = "Playfair Display"
+section_font = "Playfair Display"
 
 # Two-column compact TOC: the INDEX .docx re-flows into two full-height
 # columns per slide — the title pours full-width above the first slide's
