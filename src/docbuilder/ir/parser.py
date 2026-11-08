@@ -533,6 +533,27 @@ def _has_page_break_run(paragraph: Paragraph) -> bool:
         return False
 
 
+def _section_breaks_page(paragraph: Paragraph) -> bool:
+    """A section break ending at this paragraph turns the page.
+
+    An inline ``w:pPr/w:sectPr`` ends the section after this paragraph.
+    Word's default section-break type is "next page"; a ``w:type`` element
+    names it explicitly (nextPage/evenPage/oddPage turn the page,
+    ``continuous`` re-flows on the same page — the corpus's two-column
+    ingredient sections). Only page-turning section breaks count here,
+    mirroring how Word paginates the source.
+    """
+    try:
+        sect_prs = paragraph._element.xpath("./w:pPr/w:sectPr")
+        if not sect_prs:
+            return False
+        types = sect_prs[0].xpath("./w:type/@w:val")
+        val = types[0] if types else "nextPage"
+        return val in {"nextPage", "evenPage", "oddPage"}
+    except (AttributeError, TypeError, ValueError, IndexError):
+        return False
+
+
 def _blocks_from_tables(doc: Any) -> list[Block]:
     """Degrade every table cell to a plain text body block (D-14)."""
     blocks: list[Block] = []
@@ -750,12 +771,13 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
             block.role = active_role
 
         # Page breaks: the paragraph's own property, or one carried over
-        # from an earlier break-only paragraph.
+        # from an earlier break-only paragraph. A page-turning section
+        # break carries over the same way Word paginates the source.
         if _page_break_before(paragraph) or (pending_break and block.text.strip()):
             block.page_break_before = True
             pending_break = False
         blocks.append(block)
-        if _has_page_break_run(paragraph):
+        if _has_page_break_run(paragraph) or _section_breaks_page(paragraph):
             pending_break = True
 
     # Title resolution. Whitespace-only lines and source attributions

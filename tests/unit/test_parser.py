@@ -773,3 +773,103 @@ def test_parse_recipe_captures_distinct_source_sub_lists(tmp_path: Path) -> None
     # Same source list ⟹ same identity; each new sub-list has its own.
     assert refs[0] == refs[1] and refs[3] == refs[4]
     assert len({refs[0], refs[2], refs[3]}) == 3
+
+
+# ---------------------------------------------------------------------------
+# Section breaks (w:pPr/w:sectPr)
+# ---------------------------------------------------------------------------
+
+
+def _add_sect_pr(paragraph, type_val: str | None = None) -> None:
+    """Append an inline ``w:sectPr`` (ends a section) to a paragraph.
+
+    ``type_val=None`` reproduces Word's default: the break paginates like
+    Ctrl+Enter ("next page").
+    """
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    sect = OxmlElement("w:sectPr")
+    if type_val:
+        element = OxmlElement("w:type")
+        element.set(qn("w:val"), type_val)
+        sect.append(element)
+    page_sz = OxmlElement("w:pgSz")
+    page_sz.set(qn("w:w"), "12240")
+    page_sz.set(qn("w:h"), "15840")
+    sect.append(page_sz)
+    margins = OxmlElement("w:pgMar")
+    for attr, value in (
+        ("w:top", "1440"),
+        ("w:bottom", "1440"),
+        ("w:left", "1440"),
+        ("w:right", "1440"),
+        ("w:header", "720"),
+        ("w:footer", "720"),
+    ):
+        margins.set(qn(attr), value)
+    sect.append(margins)
+    cols = OxmlElement("w:cols")
+    cols.set(qn("w:num"), "1")
+    sect.append(cols)
+    paragraph._p.get_or_add_pPr().append(sect)
+
+
+def test_next_page_section_break_flags_next_block(tmp_path: Path) -> None:
+    """A next-page section break paginates the way Word does: the block
+    after it starts the new page (the corpus turns every recipe from its
+    title/photo header onto the content page exactly this way)."""
+    doc = Document()
+    doc.add_paragraph("Gâteau X")
+    doc.add_paragraph("RECETTE DE CAROLE")
+    doc.add_paragraph()  # empty paragraph closes the header section
+    _add_sect_pr(doc.paragraphs[-1], "nextPage")
+    doc.add_paragraph("Ingrédients")
+
+    recipe = _parse(tmp_path, doc)
+    by_text = {b.text: b for b in recipe.blocks if b.text}
+    assert by_text["Gâteau X"].page_break_before is False
+    assert by_text["RECETTE DE CAROLE"].page_break_before is False
+    assert by_text["Ingrédients"].page_break_before is True
+
+
+def test_section_break_type_default_is_a_page_turn(tmp_path: Path) -> None:
+    """A sectPr without w:type paginates (Word's nextPage default)."""
+    doc = Document()
+    doc.add_paragraph("Salade César")
+    doc.add_paragraph("Cuire.")
+    doc.add_paragraph()
+    _add_sect_pr(doc.paragraphs[-1])  # no w:type
+    doc.add_paragraph("Notes")
+
+    recipe = _parse(tmp_path, doc)
+    by_text = {b.text: b for b in recipe.blocks if b.text}
+    assert by_text["Notes"].page_break_before is True
+
+
+def test_continuous_section_break_is_not_a_page_turn(tmp_path: Path) -> None:
+    """A continuous section break only re-flows (two-column ingredient
+    sections): the flow keeps running on the same page."""
+    doc = Document()
+    doc.add_paragraph("Tarte au sucre")
+    doc.add_paragraph("Pâte", style="List Bullet")
+    doc.add_paragraph()  # section re-flow starts below (continuous)
+    _add_sect_pr(doc.paragraphs[-1], "continuous")
+    doc.add_paragraph("Sucre", style="List Bullet")
+    doc.add_paragraph("Cuire.", style="List Number")
+
+    recipe = _parse(tmp_path, doc)
+    assert not any(b.page_break_before for b in recipe.blocks)
+
+
+def test_even_page_section_break_turns_the_page(tmp_path: Path) -> None:
+    """everyPage/evenPage/oddPage section breaks paginate too."""
+    doc = Document()
+    doc.add_paragraph("Chapelier")
+    doc.add_paragraph()
+    _add_sect_pr(doc.paragraphs[-1], "evenPage")
+    doc.add_paragraph("La suite")
+
+    recipe = _parse(tmp_path, doc)
+    by_text = {b.text: b for b in recipe.blocks if b.text}
+    assert by_text["La suite"].page_break_before is True
