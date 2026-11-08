@@ -410,3 +410,47 @@ def test_shipped_font_remap_and_styles_parse() -> None:
     assert config.styles.title.font_family == "Arial"
     assert config.styles.section_heading.font_family == "Arial"
     assert config.styles.body.font_family == "Arial"
+
+
+def test_split_overrides_coercion_and_validation(tmp_path: Path) -> None:
+    """The [templates.split_overrides] table coerces counts, normalizes
+    keys NFC and rejects non-positive counts."""
+    path = tmp_path / "config.toml"
+    path.write_text(
+        """
+[source]
+root = "data"
+
+[templates.split_overrides]
+"Gâteau é" = 4
+""",
+        encoding="utf-8",
+    )
+    config = load_docbuilder_toml(path)
+    assert config.templates.split_overrides == {"Gâteau é": 4}
+
+    path.write_text(
+        """
+[source]
+root = "data"
+
+[templates.split_overrides]
+"recette" = "3"
+""",
+        encoding="utf-8",
+    )
+    config = load_docbuilder_toml(path)
+    assert config.templates.split_overrides["recette"] == 3
+
+    path.write_text(
+        """
+[source]
+root = "data"
+
+[templates.split_overrides]
+"recette" = 0
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError):
+        load_docbuilder_toml(path)

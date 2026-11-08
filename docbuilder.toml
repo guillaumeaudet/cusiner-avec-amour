@@ -46,6 +46,16 @@ title_spacing = "all"
 [templates.note_full_width]
 "Burger au poulet sur le BBQ" = true
 
+# Per-recipe original page-turn overrides: the printed original's page 1
+# ends after that many preparation steps. Used when the synced .docx no
+# longer carries the printed layout (Word/Docs re-flowed its section
+# breaks) — the split planner pins the split there: page 1 = header +
+# hero image + every ingredient group + "Préparation" + those first N
+# steps; the remaining steps flow onto the completion page with their
+# numbering continuing (4 → pages 2 starts at "no 5…").
+[templates.split_overrides]
+"Gâteau aux carotteset ananas (2 pages)" = 4
+
 # Typography tokens — chrome only.
 # These values override the built-in fallback defaults (Georgia in code).
 # They are applied ONLY to

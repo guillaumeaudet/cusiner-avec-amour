@@ -495,3 +495,292 @@ def test_split_carries_the_count_and_ref_of_the_running_list() -> None:
     cont = plan.continuations[0]
     assert cont.ordered_start == 2
     assert cont.ordered_start_ref == "abs:1"
+
+
+def test_next_page_section_break_reproduces_the_source_turn() -> None:
+    """A page-turning section break places every group and step on page 2.
+
+    "Gâteau aux carotteset ananas (2 pages)" turns the page right after
+    its title/attribution/photo header (a next-page section break in the
+    source .docx): page 1 is the header alone, and page 2 carries both
+    ingredient groups plus the complete steps flow — no orphaned last
+    step on a "(suite)" page, exactly the original print.
+    """
+    from docbuilder.ir.models import SourcePage
+
+    cake_items = [
+        Block(role="ingredients", kind="list", text=f"Ingrédient {i}") for i in range(1, 11)
+    ]
+    glaze_items = [
+        Block(role="ingredients", kind="list", text=f"Garniture {i}") for i in range(1, 5)
+    ]
+    steps_flow = [
+        Block(
+            role="steps",
+            kind="list",
+            text=f"Étape {i} : mélanger la pâte avec soin puis laisser refroidir "
+            "le gâteau une heure au froid avant de glacer à Rainbowbillow",
+            is_ordered_list=True,
+        )
+        for i in range(1, 11)
+    ]
+    blocks = [
+        Block(role="title", kind="text", text="Gâteau aux carottes et ananas"),
+        Block(role="body", kind="text", text="RECETTE DE CAROLE"),
+        # The break Word puts on the paragraph following the header zone.
+        Block(role="ingredients", kind="text", text="Ingrédients Gâteau", page_break_before=True),
+        *cake_items,
+        Block(role="ingredients", kind="text", text="Ingrédients Glace"),
+        *glaze_items,
+        Block(role="steps", kind="text", text="Préparation"),
+        *steps_flow,
+    ]
+    recipe = _recipe(blocks, page_hint=2).model_copy(
+        update={
+            "source_page": SourcePage(
+                page_w_in=8.5,
+                page_h_in=11.0,
+                top_in=1.0,
+                bottom_in=1.0,
+                left_in=1.0,
+                right_in=1.0,
+            )
+        }
+    )
+    plan = plan_simple_pages(recipe, margins=Margins(), page_size=_PAGE)
+    assert plan.page_count == 2
+    # Page 1: the header blocks only (the image rides along when present).
+    page1 = _page_blocks(plan)[0]
+    assert [b.text for b in page1] == ["Gâteau aux carottes et ananas", "RECETTE DE CAROLE"]
+    assert plan.first.ingredient_groups == []
+    assert plan.first.steps_blocks == []
+    # Page 2: everything after the source's turn, in source order.
+    texts = [b.text for b in plan.continuations[0].blocks]
+    assert texts[0] == "Ingrédients Gâteau"
+    assert texts == [
+        "Ingrédients Gâteau",
+        *[b.text for b in cake_items],
+        "Ingrédients Glace",
+        *[b.text for b in glaze_items],
+        "Préparation",
+        *[b.text for b in steps_flow],
+    ]
+
+
+def test_overcount_hint_packs_the_post_turn_flow_to_one_page() -> None:
+    """The estimate's overshoot never beats the printed page count.
+
+    Once the source's own turn drew the boundary (page 1 keeps no
+    break-flagged block, the chunks open on the flagged one), the
+    post-turn flow belongs to the original's later pages — when the
+    flow model's overshoot would spread a few lines onto a third page,
+    the "(2 pages)" marker wins and the flow packs whole.
+    """
+    from docbuilder.ir.models import SourcePage
+
+    heading = Block(role="ingredients", kind="text", text="Ingrédients", page_break_before=True)
+    items = [Block(role="ingredients", kind="list", text="Ingrédient court") for _ in range(10)]
+    steps_flow = [
+        Block(
+            role="steps",
+            kind="list",
+            text=f"Étape {i} : mélanger puis laisser reposer la pâte une heure "
+            "au froid avant de glacer le gâteau Rainbowbillow",
+            is_ordered_list=True,
+        )
+        for i in range(1, 12)
+    ]
+    blocks = [
+        Block(role="title", kind="text", text="Ma recette"),
+        Block(role="body", kind="text", text="RECETTE DE CAROLE"),
+        heading,
+        *items,
+        Block(role="steps", kind="text", text="Préparation"),
+        *steps_flow,
+    ]
+    recipe = _recipe(blocks, page_hint=2).model_copy(
+        update={
+            "source_page": SourcePage(
+                page_w_in=8.5,
+                page_h_in=11.0,
+                top_in=1.0,
+                bottom_in=1.0,
+                left_in=1.0,
+                right_in=1.0,
+            )
+        }
+    )
+    plan = plan_simple_pages(recipe, margins=Margins(), page_size=_PAGE)
+    assert plan.page_count == 2
+    assert [b.text for b in _page_blocks(plan)[0]] == ["Ma recette", "RECETTE DE CAROLE"]
+    # The whole post-turn flow rides one continuation page, in order.
+    planned = [b.text for b in plan.continuations[0].blocks]
+    assert planned == [
+        "Ingrédients",
+        *[b.text for b in items],
+        "Préparation",
+        *[b.text for b in steps_flow],
+    ]
+
+
+def test_second_flagged_block_keeps_natural_chunking() -> None:
+    """Another break-flagged block inside the post-turn flow is a further
+    source page turn: the natural chunking stays (no overpack)."""
+    from docbuilder.ir.models import SourcePage
+
+    heading = Block(role="ingredients", kind="text", text="Ingrédients", page_break_before=True)
+    items = [Block(role="ingredients", kind="list", text="Ingrédient court") for _ in range(10)]
+    steps_flow = [
+        Block(
+            role="steps",
+            kind="list",
+            text="Étape courte d'intro avant la suite",
+            is_ordered_list=True,
+        ),
+        Block(role="steps", kind="text", text="« Deuxième partie »", page_break_before=True),
+        *(
+            Block(
+                role="steps",
+                kind="list",
+                text=f"Étape {i} : mélanger puis laisser reposer la pâte au froid "
+                "avant de glacer le gâteau Rainbowbillow",
+                is_ordered_list=True,
+            )
+            for i in range(2, 12)
+        ),
+    ]
+    blocks = [
+        Block(role="title", kind="text", text="Ma recette"),
+        heading,
+        *items,
+        Block(role="steps", kind="text", text="Préparation"),
+        *steps_flow,
+    ]
+    recipe = _recipe(blocks, page_hint=2).model_copy(
+        update={
+            "source_page": SourcePage(
+                page_w_in=8.5,
+                page_h_in=11.0,
+                top_in=1.0,
+                bottom_in=1.0,
+                left_in=1.0,
+                right_in=1.0,
+            )
+        }
+    )
+    plan = plan_simple_pages(recipe, margins=Margins(), page_size=_PAGE)
+    # The estimator's chunking stands (3 pages: the second turn opens the
+    # third, overpacking would erase the source's own page turn).
+    flagged_pages = [page for page in _page_blocks(plan) if any(b.page_break_before for b in page)]
+    assert len(flagged_pages) >= 2
+    pages = _page_blocks(plan)
+    assert len(pages) >= 3
+
+
+def test_split_override_pins_the_original_page_turn() -> None:
+    """A printed-original override ends page 1 after the Nth step.
+
+    Page 1 keeps the reference layout (header, hero image, every
+    ingredient group, the steps heading and the override's first steps);
+    the remaining steps ride one completion page with their numbering
+    continuing — the synced .docx's own section breaks are irrelevant
+    for this recipe.
+    """
+    from docbuilder.ir.models import SourcePage
+
+    heading = Block(role="ingredients", kind="text", text="Ingrédients", page_break_before=True)
+    items = [Block(role="ingredients", kind="list", text=f"Ingrédient {i}") for i in range(1, 11)]
+    steps_flow = [
+        Block(
+            role="steps",
+            kind="list",
+            text=f"Étape {i} : bien battre la préparation puis verser dans un plat "
+            "beurré de pyrex et cuire au four à Rainbowbillow",
+            is_ordered_list=True,
+        )
+        for i in range(1, 11)
+    ]
+    blocks = [
+        Block(role="title", kind="text", text="Gâteau X"),
+        Block(role="body", kind="text", text="RECETTE DE CAROLE"),
+        heading,
+        *items,
+        Block(role="steps", kind="text", text="Préparation"),
+        *steps_flow,
+    ]
+    recipe = _recipe(blocks, page_hint=2).model_copy(
+        update={
+            "source_page": SourcePage(
+                page_w_in=8.5,
+                page_h_in=11.0,
+                top_in=1.0,
+                bottom_in=1.0,
+                left_in=1.0,
+                right_in=1.0,
+            )
+        }
+    )
+    plan = plan_simple_pages(
+        recipe,
+        margins=Margins(),
+        page_size=_PAGE,
+        split_overrides={"r": 4},
+    )
+    assert plan.page_count == 2
+    first = plan.first
+    assert [b.text for b in first.header_blocks] == ["Gâteau X", "RECETTE DE CAROLE"]
+    texts = [
+        b.text
+        for heading, items in first.ingredient_groups
+        for b in ([heading] if heading is not None else []) + list(items)
+    ] + [b.text for b in first.steps_blocks]
+    # Every ingredient group rides page 1, with the heading and the first
+    # four steps under it.
+    assert texts == [
+        "Ingrédients",
+        *[b.text for b in items],
+        "Préparation",
+        *[b.text for b in steps_flow[:4]],
+    ]
+    # The rest flows on page 2 (numbering continues: page 2 starts no 5).
+    cont = plan.continuations[0]
+    assert [b.text for b in steps_flow[4:]] == [b.text for b in cont.blocks]
+    assert cont.ordered_start == 4
+
+
+def test_split_override_needs_a_page_hint() -> None:
+    """Overrides only apply to a recipe the original print laid over pages."""
+    blocks = [
+        Block(role="title", kind="text", text="Velouté"),
+        Block(role="steps", kind="text", text="Préparation"),
+        Block(role="steps", kind="list", text="Cuire.", is_ordered_list=True),
+    ]
+    recipe = _recipe(blocks)
+    plan = plan_simple_pages(recipe, margins=Margins(), page_size=_PAGE, split_overrides={"r": 4})
+    assert plan.page_count == 1
+
+
+def test_split_override_beyond_the_ordered_steps_stays_natural() -> None:
+    """An override larger than the recipe's ordered steps falls back to
+    the natural planning (a warning, not a crash)."""
+    from docbuilder.ir.models import SourcePage
+
+    steps = _long_steps(14)
+    recipe = _recipe(steps, page_hint=2).model_copy(
+        update={
+            "source_page": SourcePage(
+                page_w_in=8.5,
+                page_h_in=11.0,
+                top_in=1.0,
+                bottom_in=1.0,
+                left_in=1.0,
+                right_in=1.0,
+            )
+        }
+    )
+    plan = plan_simple_pages(recipe, margins=Margins(), page_size=_PAGE, split_overrides={"r": 9})
+    # Same shape as the natural (estimator) planning for this recipe.
+    assert (
+        plan.page_count == plan_simple_pages(recipe, margins=Margins(), page_size=_PAGE).page_count
+    )
+    assert plan.page_count >= 2

@@ -27,6 +27,7 @@ sizes proportionally reduce the characters per line.
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
 
@@ -36,6 +37,8 @@ from docbuilder.render.faithful import OrderedNumbering
 from docbuilder.templates.manifest import Margins
 
 _HEIGHT_BASE_PT = 11.0  # body text size the constants below are calibrated for
+
+logger = logging.getLogger("docbuilder")
 _CHARS_PER_INCH = 9.44
 # Word's single-space leading ≈ 1.15–1.2× the font size (the source docs
 # render at this); blocks with explicit spacing override it below.
@@ -564,7 +567,15 @@ def _source_page_turns(
     current: list[Block] = []
     current_height = 0.0
     for _atomic, blocks in segments:
-        h = flow_height_in(blocks, est_w)
+        if _atomic:
+            # A moved group renders on the continuation page with the
+            # page-1 two-column look (heading full width, items split
+            # across two columns) — measured at that balanced height, not
+            # as a full-width flow.
+            heading = next((b for b in blocks if b.kind == "text"), None)
+            h = _source_group_height_in(heading, [b for b in blocks if b.kind == "list"], est_w)
+        else:
+            h = flow_height_in(blocks, est_w)
         starts_break = _has_break(blocks[0])
         if current and (current_height + h > capacity or starts_break):
             chunks.append(current)
@@ -678,6 +689,7 @@ def plan_simple_pages(
     margins: Margins,
     page_size: tuple[float, float],
     split: str = "auto",
+    split_overrides: dict[str, int] | None = None,
 ) -> SimplePagePlan:
     """Plan the slides/pages for ``recipe`` under the simple layout.
 
@@ -686,8 +698,16 @@ def plan_simple_pages(
     parsed ``recipe.page_hint``. A marked recipe splits at steps blocks /
     whole ingredient groups onto at least N pages; when the height
     estimate already packs the recipe onto more pages than the marker
-    asks for, the estimate wins (the hint never reduces the page count).
-    ``split="off"`` ignores the marker entirely.
+    asks for, the estimate wins — except when the source itself turned
+    the page (section/page break): the turn proves where the original's
+    later pages start, so the post-turn flow packs to exactly
+    ``hint`` - 1 pages, overshoot margins included.
+
+    ``split_overrides`` (build config ``[templates.split_overrides]``)
+    pins the split where the printed original put it when the synced
+    .docx no longer carries that layout: recipe_id → number of
+    preparation steps the original's page 1 carries. ``split="off"``
+    ignores the marker and the overrides entirely.
     """
     (_, _, content_w, content_h) = margins.content_box(page_size[0], page_size[1])
     header_blocks, image_block, groups, steps_blocks, notes_blocks = _segment_recipe(recipe)
@@ -696,6 +716,29 @@ def plan_simple_pages(
 
     if split != "auto":
         return _single_page_plan(header_blocks, image_block, groups, steps_blocks, notes_blocks)
+
+    override = (split_overrides or {}).get(recipe.recipe_id)
+    hint = recipe.page_hint
+
+    # Config-pinned page turn: the printed original's page 1 ends after
+    # the override's Nth preparation step. Page 1 keeps the reference
+    # layout (header, hero image, every ingredient group, the steps
+    # heading and those N steps); the remaining steps flow whole onto the
+    # completion page(s) with numbering continuing.
+    if override is not None and hint is not None and hint > 1:
+        ordered = [b for b in steps_blocks if b.kind == "list" and b.is_ordered_list]
+        if override <= len(ordered):
+            cut_point = ordered[override - 1]
+            prefix = steps_blocks[: steps_blocks.index(cut_point) + 1]
+            suffix = steps_blocks[len(prefix) :]
+            chunks = [list(suffix)] if suffix else []
+            return _assemble(header_blocks, image_block, groups, prefix, chunks, notes_blocks)
+        logger.warning(
+            "[split_override] recipe=%s wants %d steps on page 1 but only %d are ordered",
+            recipe.recipe_id,
+            override,
+            len(ordered),
+        )
 
     # Only an explicit "(N pages)" marker triggers a split; everything else
     # keeps the single-page shrink-to-fit layout, however long it is.
@@ -728,6 +771,37 @@ def plan_simple_pages(
         forced = _forced_chunks(hint, groups, steps_heading, steps_flow)
         if forced is not None:
             page1_groups, page1_steps, chunks = forced
+
+    # Mirror-image of the fallback above against the source's own page
+    # turn: when the turn itself drew the plan's boundary (page 1 carries
+    # no break-flagged block and the chunks open on the flagged block),
+    # the original's later pages contain exactly that post-turn flow.
+    # If the estimate spreads it across more "(suite)" pages than the
+    # "(N pages)" marker allows — the flow model overshoots Word's real
+    # layout by a few lines — the printed page count wins and the
+    # post-turn flow is packed onto exactly ``hint`` - 1 pages. Flagged
+    # blocks anywhere else in the flow keep the natural chunking (they
+    # are further source page turns the marker would contradict).
+    if chunks and 1 + len(chunks) > (recipe.page_hint or 0) > 1:
+        # Page-1 content (groups and steps, in plan order) at the boundary
+        # of the plan.
+        page1_blocks = [
+            block
+            for heading, items in page1_groups
+            for block in ([heading] if heading is not None else []) + list(items)
+        ] + list(page1_steps)
+        post_turn = [block for chunk in chunks for block in chunk]
+        boundary_clear = not any(_has_break(block) for block in page1_blocks)
+        single_turn = (
+            len(post_turn) > 0
+            and _has_break(post_turn[0])
+            and not any(_has_break(block) for block in post_turn[1:])
+        )
+        if boundary_clear and single_turn:
+            size = math.ceil(len(post_turn) / (hint - 1))
+            chunks = [post_turn[i : i + size] for i in range(0, len(post_turn), size)]
+            # The steps heading already rides inside the flow chunks (the
+            # wholesale move inserts it), so page 1 keeps no steps section.
 
     if not chunks:
         return _single_page_plan(header_blocks, image_block, groups, steps_blocks, notes_blocks)

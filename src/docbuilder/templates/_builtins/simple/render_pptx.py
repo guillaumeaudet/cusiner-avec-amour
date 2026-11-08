@@ -69,6 +69,7 @@ def render_pptx(
         margins=margins,
         page_size=_PAGE_SIZE,
         split=ctx.config.templates.split,
+        split_overrides=dict(ctx.config.templates.split_overrides),
     )
 
     _render_first_slide(
@@ -96,6 +97,7 @@ def count_pptx_pages(recipe: Recipe, ctx: BuildContext, margins: Margins | None 
         margins=margins,
         page_size=_PAGE_SIZE,
         split=ctx.config.templates.split,
+        split_overrides=dict(ctx.config.templates.split_overrides),
     )
     return plan.page_count
 

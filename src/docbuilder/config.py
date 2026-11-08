@@ -90,13 +90,43 @@ class TemplatesConfig(BaseModel):
     # file stem — same key style as ``templates.recipes``).
     title_spacing: Literal["off", "all", "allowlist"] = "off"
     title_spacing_recipes: list[str] = []
+    # Per-recipe original page-turn overrides. When the printed original's
+    # pagination is not reproducible from the synced .docx (a later
+    # Word/Docs edit re-flowed its section breaks), give the number of
+    # preparation steps the original's page 1 carries. The split planner
+    # pins the split there: page 1 = header stack + hero image + every
+    # ingredient group + the steps heading + those first N steps; the
+    # remaining steps flow onto the completion page(s) with their
+    # numbering continuing. Keys are recipe_ids (file stems),
+    # NFC-normalized.
+    split_overrides: dict[str, int] = {}
 
-    @field_validator("folders", "recipes", "note_full_width", mode="before")
+    @field_validator("folders", "recipes", "note_full_width", "split_overrides", mode="before")
     @classmethod
     def _normalize_keys(cls, value: object) -> object:
         if not isinstance(value, dict):
             return value
         return {unicodedata.normalize("NFC", k): v for k, v in value.items()}
+
+    @field_validator("split_overrides", mode="before")
+    @classmethod
+    def _coerce_split_overrides(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        coerced: dict[str, int] = {}
+        for key, entry in value.items():
+            try:
+                count = int(entry)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"split_overrides[{key!r}] must be a step count, got {entry!r}"
+                ) from exc
+            if count < 1:
+                raise ValueError(
+                    f"split_overrides[{key!r}] must be >= 1 (steps on original page 1)"
+                )
+            coerced[key] = count
+        return coerced
 
     @field_validator("title_spacing_recipes", mode="before")
     @classmethod
