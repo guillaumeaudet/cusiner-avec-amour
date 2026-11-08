@@ -7,7 +7,8 @@ split into three sections — title pieces, provenance ("RECETTE ..."), and
 the free-text note — and renderers put exactly one blank line of
 ``_HEADER_BLANK_PT`` height between adjacent sections. Spacing *inside* a
 section is normalized: paragraph gaps are zeroed and line spacing forced
-to single, so every recipe renders the header with identical spacing — the
+to single, and soft-break-only lines trimmed off the section edges, so every
+recipe renders the header with identical spacing — the
 only vertical gap is the ``_HEADER_BLANK_PT`` blank line between sections.
 
 When a ``color_remap`` table is passed in, run colors of the *provenance*
@@ -116,6 +117,72 @@ def _split_inline_provenance(blocks: list[Block]) -> list[Block]:
     return out
 
 
+def _trim_edge_run_texts(runs: list[TextRun], *, trailing: bool) -> list[TextRun] | None:
+    """Strip whitespace off one edge of ``runs``, dropping invisible run copies.
+
+    Walks from the trailing (or leading) edge: trailing/leading whitespace
+    renders nothing, so stripping it (and popping the runs it empties)
+    removes the blank visible line a soft break adds there. Returns ``None``
+    when no run keeps visible content.
+    """
+    out = list(runs)
+    while out:
+        index = -1 if trailing else 0
+        text = out[index].text
+        stripped = text.rstrip() if trailing else text.lstrip()
+        if stripped != text:
+            out[index] = out[index].model_copy(update={"text": stripped})
+        if not out[index].text.strip():
+            out.pop(index)
+            continue
+        return out
+    return None
+
+
+def _trim_edge_runs(block: Block, *, trailing: bool) -> Block | None:
+    """Trim one whitespace edge off ``block``; ``None`` when it holds no visible
+    content.
+
+    Blocks without runs (text-only fallbacks) pass through unchanged.
+    """
+    if not block.runs:
+        return block
+    runs = _trim_edge_run_texts(block.runs, trailing=trailing)
+    if runs is None:
+        return None
+    return block.model_copy(update={"runs": runs, "text": "".join(r.text for r in runs)})
+
+
+def _trim_edge_blank_lines(blocks: list[Block]) -> list[Block]:
+    """Drop soft-break-only lines at a section's outer edges.
+
+    Some headers type a ``<w:br/>`` soft break after the last title piece or
+    before the first provenance line — python-docx surfaces it as ``\\n``
+    inside run text, and the run then renders one blank visible line above
+    or below its block, adding an extra gap to the otherwise uniform
+    ``_HEADER_BLANK_PT`` section rhythm. Only the section's last block
+    (trailing) and first block (leading) are trimmed — and if they trim away
+    entirely, dropped; blank lines *between* blocks and soft breaks inside a
+    block carry content structure and stay. Inputs are never mutated.
+    """
+    out = list(blocks)
+    while out:
+        last = _trim_edge_runs(out[-1], trailing=True)
+        if last is None:
+            out.pop()
+            continue
+        out[-1] = last
+        break
+    while out:
+        first = _trim_edge_runs(out[0], trailing=False)
+        if first is None:
+            out.pop(0)
+            continue
+        out[0] = first
+        break
+    return out
+
+
 def _normalize_header_block(block: Block) -> Block:
     """Strip hand-typed spacing so header spacing is uniform across recipes.
 
@@ -191,9 +258,9 @@ def header_sections(
 
     provenance = _remap_run_colors(provenance, color_remap or {})
     return (
-        _normalize_header_blocks(titles),
-        _normalize_header_blocks(provenance),
-        _normalize_header_blocks(notes),
+        _normalize_header_blocks(_trim_edge_blank_lines(titles)),
+        _normalize_header_blocks(_trim_edge_blank_lines(provenance)),
+        _normalize_header_blocks(_trim_edge_blank_lines(notes)),
     )
 
 

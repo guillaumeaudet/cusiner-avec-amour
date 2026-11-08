@@ -283,3 +283,88 @@ def test_inline_split_only_touches_blocks_hiding_a_provenance_line() -> None:
     assert [b.text for b in titles] == ["Crêpe à\nl'ancienne"]
     assert provenance == []
     assert notes == []
+
+
+def test_trailing_soft_break_after_title_piece_is_trimmed() -> None:
+    """A ``<w:br/>`` typed after the last title piece renders no blank line.
+
+    The soft break surfaces as ``\\n`` in the run text; left alone it adds
+    one blank visible line between the title and the provenance section,
+    breaking the uniform 12pt section rhythm. The trimmed run keeps its
+    own formatting.
+    """
+    blocks = [
+        Block(
+            role="title",
+            text="LA TARTE\n",
+            runs=[TextRun(text="LA TARTE\n", font_size_pt=28.0, color="#F75D5D")],
+        ),
+        Block(role="heading_1", text="RECETTE DE FLORENCE"),
+    ]
+    (titles, provenance) = header_groups(blocks)
+    assert [b.text for b in titles] == ["LA TARTE"]
+    assert titles[0].runs[0].text == "LA TARTE"
+    assert titles[0].runs[0].font_size_pt == 28.0
+    assert titles[0].runs[0].color == "#F75D5D"
+    assert [b.text for b in provenance] == ["RECETTE DE FLORENCE"]
+
+
+def test_leading_soft_break_before_provenance_is_trimmed() -> None:
+    """A soft break at the head of the provenance block adds no blank line."""
+    blocks = [
+        Block(role="title", text="Fudge"),
+        Block(
+            role="body",
+            text="\nRECETTE DE MA MÈRE",
+            runs=[
+                TextRun(text="\n", bold=True),
+                TextRun(text="RECETTE DE MA MÈRE", bold=True),
+            ],
+        ),
+    ]
+    (_titles, provenance) = header_groups(blocks)
+    assert provenance[0].text == "RECETTE DE MA MÈRE"
+    assert [(r.text, r.bold) for r in provenance[0].runs] == [("RECETTE DE MA MÈRE", True)]
+
+
+def test_edge_soft_break_only_blocks_are_dropped() -> None:
+    """A block holding only soft-break lines at a section edge disappears."""
+    blocks = [
+        Block(role="title", text="Fudge"),
+        Block(role="body", text="Note."),
+        Block(role="body", text="\n\n", runs=[TextRun(text="\n"), TextRun(text="\n")]),
+    ]
+    (titles, notes) = header_groups(blocks)
+    assert [b.text for b in titles] == ["Fudge"]
+    assert [b.text for b in notes] == ["Note."]
+
+
+def test_soft_breaks_inside_a_section_are_kept() -> None:
+    """Trailing soft breaks between two title pieces are content, not noise
+    at the section edge — only the section's outer edges are trimmed."""
+    blocks = [
+        Block(
+            role="title",
+            text="LA TARTE\n",
+            runs=[TextRun(text="LA TARTE\n")],
+        ),
+        Block(role="title", text="AUX POMMES", runs=[TextRun(text="AUX POMMES")]),
+    ]
+    (titles,) = header_groups(blocks)
+    assert [(b.text, b.runs[0].text) for b in titles] == [
+        ("LA TARTE\n", "LA TARTE\n"),
+        ("AUX POMMES", "AUX POMMES"),
+    ]
+
+
+def test_edge_trimming_does_not_mutate_input_blocks() -> None:
+    """Trimmed copies never mutate the caller's blocks."""
+    original = Block(
+        role="title",
+        text="LA TARTE\n",
+        runs=[TextRun(text="LA TARTE\n")],
+    )
+    (titles,) = header_groups([original])
+    assert titles[0].text == "LA TARTE"
+    assert original.text == "LA TARTE\n"
+    assert original.runs[0].text == "LA TARTE\n"
