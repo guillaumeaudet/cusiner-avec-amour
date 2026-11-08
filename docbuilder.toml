@@ -67,12 +67,12 @@ bold = true
 # the smaller chapter line shown above it when the section has a parent
 # group ("Plats principaux" over "Porc").
 [styles.divider_section]
-font_family = "Bad Script"
+font_family = "Arial"
 size_pt = 28
 color = "#000000"
 
 [styles.divider_chapter]
-font_family = "Bad Script"
+font_family = "Arial"
 size_pt = 20
 color = "#000000"
 bold = true
@@ -134,6 +134,17 @@ min_dpi = 300
 # Example: bold = true
 
 [toc]
+# Font-family overrides for the TOC's own chrome lines (index mode only).
+# doc_title_font targets the document-title line ("INDEX DES RECETTES")
+# poured full-width above the columns; it wins over title_font when both
+# are set. section_font targets the section headings. Leave unset to keep
+# the source document's fonts (after the [font_remap] find/replace above).
+# Entry rows always keep their source fonts.
+
+doc_title_font = "Playfair Display"
+title_font = "Rastanty Cortez"
+section_font = "Rastanty Cortez"
+
 # Two-column compact TOC: the INDEX .docx re-flows into two full-height
 # columns per slide — the title pours full-width above the first slide's
 # columns, blank spacers and manual page breaks are dropped, the indents
