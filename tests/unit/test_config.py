@@ -39,6 +39,36 @@ def test_title_spacing_default_off() -> None:
         path.unlink(missing_ok=True)
 
 
+def test_toc_font_overrides_default_none() -> None:
+    """Without [toc] font keys, the TOC keeps the source document's fonts."""
+    config_text = "[source]\nroot = 'data'\n"
+    path = Path("toc_fonts_default.toml")
+    path.write_text(config_text, encoding="utf-8")
+    try:
+        config = load_docbuilder_toml(path)
+        assert config.toc.doc_title_font is None
+        assert config.toc.title_font is None
+        assert config.toc.section_font is None
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_toc_font_overrides_parse() -> None:
+    config_text = (
+        "[source]\nroot = 'data'\n\n[toc]\ntitle_font = 'Bodoni 72'\n"
+        "section_font = 'Helvetica Neue'\ndoc_title_font = 'Playfair Display'\n"
+    )
+    path = Path("toc_fonts.toml")
+    path.write_text(config_text, encoding="utf-8")
+    try:
+        config = load_docbuilder_toml(path)
+        assert config.toc.title_font == "Bodoni 72"
+        assert config.toc.section_font == "Helvetica Neue"
+        assert config.toc.doc_title_font == "Playfair Display"
+    finally:
+        path.unlink(missing_ok=True)
+
+
 def test_title_spacing_invalid_value_raises() -> None:
     config_text = "[source]\nroot = 'data'\n\n[templates]\ntitle_spacing = 'sometimes'\n"
     path = Path("title_spacing_invalid.toml")

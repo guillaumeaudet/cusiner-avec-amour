@@ -195,6 +195,45 @@ def split_header_lines(
     return header, lines[len(header) :]
 
 
+def override_line_fonts(
+    lines: list[IndexFlowLine],
+    title_font: str | None = None,
+    section_font: str | None = None,
+    doc_title_font: str | None = None,
+) -> list[IndexFlowLine]:
+    """``[toc]`` font-family overrides for the TOC's chrome lines.
+
+    ``title_font`` renames the font of every run on ``kind='title'`` lines
+    (the full-width header poured above the columns); ``doc_title_font``
+    targets the same lines but wins when both are set — a separate lever for
+    the document title ("INDEX DES RECETTES") itself. ``section_font`` does
+    the same for ``kind='section'`` headings. Each line's paragraph-mark font
+    is renamed too — empty runs and line heights render in it, so a mark in
+    the old face would skew the vertical model. ``None`` (any argument)
+    leaves that kind untouched, and entries/blanks/``other`` lines always
+    keep their source fonts. New line instances carry the renamed fonts, so
+    a height estimate and a render poured from the result agree: callers
+    must plan *and* render from the returned flow.
+    """
+    wanted: dict[str, str] = {}
+    title = doc_title_font or title_font
+    if title:
+        wanted["title"] = title
+    if section_font:
+        wanted["section"] = section_font
+    if not wanted:
+        return lines
+    flow: list[IndexFlowLine] = []
+    for line in lines:
+        font = wanted.get(line.kind)
+        if font is None:
+            flow.append(line)
+            continue
+        runs = tuple(replace(run, font=font) if run.font != font else run for run in line.runs)
+        flow.append(replace(line, runs=runs, mark_font=font))
+    return flow
+
+
 def shrink_entry_fonts(lines: list[IndexFlowLine], amount_pt: float, /) -> list[IndexFlowLine]:
     """Compact-mode text sizing: each entry line's runs drop ``amount_pt``.
 

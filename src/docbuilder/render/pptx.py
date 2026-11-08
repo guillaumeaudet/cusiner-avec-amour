@@ -37,14 +37,15 @@ from docbuilder.render.toc_index import (
     TWO_COLUMN_ENTRY_FONT_SHRINK_PT,
     TWO_COLUMN_HEADER_GAP_PT,
     TWO_COLUMN_SAFETY,
+    break_before_set,
     line_height_pt,
+    override_line_fonts,
     plan_index_pages,
     plan_two_column_pages,
     read_source_page_box,
     render_index_toc_pages,
     render_two_column_toc_pages,
     shrink_entry_fonts,
-    break_before_set,
     split_header_lines,
     toc_wrap_width_in,
     two_column_box,
@@ -334,6 +335,16 @@ def _add_index_toc_pages(
         ctx.config.source.index,
         dict(ctx.config.color_remap),
         dict(ctx.config.font_remap),
+    )
+    # ``[toc]`` font-family overrides on the TOC's own chrome lines (document
+    # title header, section headings). Applied before any planning so the
+    # vertical model — line heights are measured from the runs' fonts — sees
+    # the overridden faces; entries and blanks keep their source fonts.
+    lines = override_line_fonts(
+        lines,
+        title_font=ctx.config.toc.title_font,
+        section_font=ctx.config.toc.section_font,
+        doc_title_font=ctx.config.toc.doc_title_font,
     )
     page_w_in, page_h_in, left, top, right, bottom = read_source_page_box(ctx.config.source.index)
 

@@ -117,6 +117,18 @@ class TocConfig(BaseModel):
         "Déjeuners et collations",
         "Bonus",
     ]
+    # Index mode only: font-family overrides for the TOC's own chrome lines.
+    # ``doc_title_font`` targets the document-title line(s) — "INDEX DES
+    # RECETTES" — poured full-width above the columns, and wins over
+    # ``title_font`` when both are set (title lines are the only kind
+    # "title" carries, so the two keys overlap by design; ``title_font``
+    # remains for flows whose header is not the document title).
+    # ``section_font`` targets the section headings (kind "section").
+    # ``None`` keeps the source document's font (after ``[font_remap]``).
+    # Entry rows, blanks and "other" lines always keep their source fonts.
+    doc_title_font: str | None = None
+    title_font: str | None = None
+    section_font: str | None = None
     # Index mode only: re-flow the INDEX .docx into two full-height columns
     # per slide. Compact: the source's blank spacers and its manual page
     # breaks are dropped (they encode the document's own pagination), the

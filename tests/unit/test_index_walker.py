@@ -9,6 +9,7 @@ from docx.shared import RGBColor as DocxRGB
 
 from docbuilder.config import Config, SourceConfig
 from docbuilder.ingest.index_walker import (
+    IndexFlowLine,
     IndexRun,
     _build_book_tree,
     read_index,
@@ -22,6 +23,7 @@ from docbuilder.render.toc_index import (
     _bulletize_entry_runs,
     _normalize_entry_runs,
     _uniform_section_indent,
+    override_line_fonts,
 )
 from tests.integration import _write_docx, write_index_docx
 
@@ -365,3 +367,80 @@ def test_read_index_flow_remaps_colors(tmp_path: Path) -> None:
     lines, _ = read_index_flow(index)
     entry = next(line for line in lines if line.kind == "entry")
     assert [run.color for run in entry.runs if run.text.strip()] == ["F75D5D"]
+
+
+def test_override_line_fonts_renames_chrome_runs_and_mark(tmp_path: Path) -> None:
+    """``[toc]`` font overrides hit title/section lines (runs + mark font);
+    entries and blanks keep their source fonts."""
+    _, index = _make_corpus_and_index(tmp_path)
+    lines, _ = read_index_flow(index)
+    overridden = override_line_fonts(lines, title_font="Bodoni 72", section_font="Helvetica Neue")
+
+    for original, new in zip(lines, overridden):
+        if original.kind in ("title", "section"):
+            visible = [run for run in new.runs if run.text.strip()]
+            expected = "Bodoni 72" if original.kind == "title" else "Helvetica Neue"
+            assert visible, f"{original.kind} line carries a visible run"
+            assert all(run.font == expected for run in visible)
+            assert new.mark_font == expected
+        else:
+            assert new.runs == original.runs
+            assert new.mark_font == original.mark_font
+
+
+def test_override_line_fonts_partial_and_noop() -> None:
+    """A None argument leaves that kind's fonts untouched; a fully None call
+    returns the input lines unchanged."""
+    section = IndexFlowLine(
+        "section",
+        "PLATS",
+        (IndexRun("PLATS", 16.0, True, None, None, "Georgia"),),
+        12.0,
+        mark_font="Georgia",
+    )
+    entry = IndexFlowLine(
+        "entry",
+        "       1. POULET RÔTI",
+        (IndexRun("POULET RÔTI", 12.0, True, None, None, "Georgia"),),
+        12.0,
+        mark_font="Georgia",
+    )
+    lines = [section, entry]
+
+    # Section-only override: the entry keeps Georgia.
+    out = override_line_fonts(lines, section_font="Arial")
+    assert out[0].runs[0].font == "Arial" and out[0].mark_font == "Arial"
+    assert out[1] is entry
+
+    # Title-only override: the section keeps Georgia.
+    out = override_line_fonts(lines, title_font="Bodoni 72")
+    assert out[0] is section
+
+    # No overrides: identity.
+    assert override_line_fonts(lines) is lines
+
+
+def test_override_line_fonts_doc_title_wins_over_title() -> None:
+    """``doc_title_font`` targets the document-title line(s) and takes
+    precedence over ``title_font`` when both are set."""
+    title = IndexFlowLine(
+        "title",
+        "       INDEX DES RECETTES",
+        (IndexRun("       INDEX DES RECETTES", 32.0, None, None, None, "Playfair Display"),),
+        12.0,
+        mark_font="Arial",
+    )
+    lines = [title]
+
+    # doc_title_font alone.
+    out = override_line_fonts(lines, title_font="Arial", doc_title_font="Bodoni 72")
+    assert out[0].runs[0].font == "Bodoni 72"
+    assert out[0].mark_font == "Bodoni 72"
+
+    # Falls back to title_font when doc_title_font is None.
+    out = override_line_fonts(lines, title_font="Arial")
+    assert out[0].runs[0].font == "Arial"
+
+    # doc_title_font alone, no title_font.
+    out = override_line_fonts(lines, doc_title_font="Bodoni 72")
+    assert out[0].runs[0].font == "Bodoni 72"
