@@ -13,6 +13,7 @@ from rich.table import Table
 
 from docbuilder.config import ConfigError, load_docbuilder_toml
 from docbuilder.context import build_context
+from docbuilder.enhance import EnhanceError, apply_enhancements
 from docbuilder.ingest.book_tree import RecipeStub
 from docbuilder.ingest.folder_walker import walk_source_folder
 from docbuilder.ingest.index_walker import walk_index
@@ -111,6 +112,18 @@ def build(
         recipes_global.extend(recipes)
         assignment_map.clear()
         assignment_map.update(assignment_map_inner)
+
+        if config.enhance.enabled:
+            try:
+                enhanced = apply_enhancements(recipes, config)
+            except EnhanceError as exc:
+                console.print(f"[bold red]Enhancement error:[/bold red] {exc}")
+                raise typer.Exit(code=1) from exc
+            if enhanced:
+                console.print(
+                    f"[bold cyan]Enhanced[/bold cyan] {len(enhanced)} image(s) below "
+                    f"{config.enhance.min_dpi} dpi with Real-ESRGAN."
+                )
 
         write_html_book(inner_ctx, tree, recipes)
         write_pptx_book(inner_ctx, tree, recipes)

@@ -139,7 +139,12 @@ def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
     # Front matter: one page per configured .docx, then a blank verso so the
     # back side prints blank (the blank keeps its page number in the count).
     _add_matter_pages(
-        prs, _usable_paths(ctx.config.source.front_matter), page_w_in, page_h_in, blank_slide_ids
+        prs,
+        _usable_paths(ctx.config.source.front_matter),
+        page_w_in,
+        page_h_in,
+        blank_slide_ids,
+        enhance_cfg=ctx.config.enhance if ctx.config.enhance.enabled else None,
     )
 
     toc_entries = build_toc_tree(tree, recipes)
@@ -194,6 +199,7 @@ def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
         page_w_in,
         page_h_in,
         blank_slide_ids,
+        enhance_cfg=ctx.config.enhance if ctx.config.enhance.enabled else None,
     )
 
     if not index_mode:
@@ -210,6 +216,7 @@ def _add_matter_pages(
     page_w_in: float,
     page_h_in: float,
     blank_slide_ids: set[int],
+    enhance_cfg=None,
 ) -> None:
     """Append one rich-text slide per matter .docx, each with a blank verso.
 
@@ -223,7 +230,9 @@ def _add_matter_pages(
     """
     embedded: list[EmbeddedFont] = []
     for doc_path in doc_paths:
-        render_front_matter_doc(prs, doc_path, page_w_in, page_h_in)
+        render_front_matter_doc(
+            prs, doc_path, page_w_in, page_h_in, enhance_cfg=enhance_cfg
+        )
         prs.slides.add_slide(prs.slide_layouts[6])
         blank_slide_ids.add(prs.slides[-1].slide_id)
         try:

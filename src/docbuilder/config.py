@@ -155,6 +155,22 @@ class StyleConfig(BaseModel):
     notes: StyleToken = StyleToken()
 
 
+class EnhanceConfig(BaseModel):
+    """Offline image enhancement: upscale images that print below threshold.
+
+    Enabled explicitly; a build with enhancement never touches the network —
+    the Real-ESRGAN binary + models are fetched once by ``make models``.
+    """
+
+    enabled: bool = False
+    # Minimum acceptable effective dpi (native pixels ÷ placed inches).
+    min_dpi: int = 300
+    # Explicit binary path; default searches PATH then .cache/realesrgan/app/.
+    binary: Path | None = None
+    # Explicit models folder; default is ``models/`` next to the binary.
+    models_dir: Path | None = None
+
+
 class Config(BaseModel):
     source: SourceConfig
     output: OutputConfig = OutputConfig()
@@ -184,6 +200,9 @@ class Config(BaseModel):
     # section name shows alone. Keys are NFC-normalized and matched
     # case-insensitively against the section name; values stay verbatim.
     section_chapters: dict[str, str] = {}
+
+    # Offline image enhancement (Real-ESRGAN). See docbuilder.enhance.
+    enhance: EnhanceConfig = EnhanceConfig()
 
     @field_validator("color_remap", mode="before")
     @classmethod

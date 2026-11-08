@@ -189,7 +189,7 @@ def _parse_position(anchor: Any, tag: str) -> tuple[str, float] | None:
         return None
 
 
-def _collect_floating_images(doc: Any, doc_name: str) -> list[tuple[int, _FloatingImage]]:
+def _collect_floating_images(doc: Any, doc_name: str, enhance_cfg=None) -> list[tuple[int, _FloatingImage]]:
     """Extract every anchored ``w:drawing`` as ``(anchor_paragraph_index, …)``.
 
     Blobs are taken verbatim (dedup happens inside python-pptx when the same
@@ -253,7 +253,7 @@ def _collect_floating_images(doc: Any, doc_name: str) -> list[tuple[int, _Floati
                 (
                     idx,
                     _FloatingImage(
-                        blob=part.blob,
+                        blob=_maybe_enhance_blob(image, part.blob, enhance_cfg),
                         image=image,
                         behind=anchor.get("behindDoc") == "1",
                         pos_x=pos_x,
@@ -262,6 +262,20 @@ def _collect_floating_images(doc: Any, doc_name: str) -> list[tuple[int, _Floati
                 )
             )
     return floatings
+
+
+def _maybe_enhance_blob(image: Image, blob: bytes, enhance_cfg) -> bytes:
+    """Enhance a matter-page floating photo when enhancement is configured."""
+    if enhance_cfg is None:
+        return blob
+    from docbuilder.enhance import EnhanceError, enhance_blob
+
+    try:
+        enhanced = enhance_blob(image, blob, enhance_cfg.min_dpi)
+    except EnhanceError as exc:
+        logger.warning("[enhance] floating image left as-is: %s", exc)
+        return blob
+    return enhanced if enhanced is not None else blob
 
 
 def _spacing_attrs(sp_el: Any) -> tuple[float | None, float | None, float | None, str | None]:
@@ -617,6 +631,7 @@ def render_front_matter_doc(
     docx_path: Path,
     page_w_in: float,
     page_h_in: float,
+    enhance_cfg=None,
 ) -> Slide:
     """Render one matter .docx as a single rich-text slide."""
     from pptx.enum.text import PP_ALIGN
@@ -635,7 +650,7 @@ def render_front_matter_doc(
         )
 
     box_left_in, box_top_in, box_w_in, box_h_in = _content_box(doc, page_w_in, page_h_in, doc_name)
-    floatings = _collect_floating_images(doc, doc_name)
+    floatings = _collect_floating_images(doc, doc_name, enhance_cfg)
     # Faces embedded in the document (Word writes the exact faces into the
     # file when the family is not installed) drive everything: their real
     # metrics describe how Word laid the page out, while name lookups would

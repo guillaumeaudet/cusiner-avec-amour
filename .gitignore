@@ -1,5 +1,6 @@
 .build/
 data/
+.cache/
 __pycache__/
 *.egg-info/
 .mypy_cache/

@@ -111,6 +111,16 @@ color = "#222222"
 [section_chapters]
 "Bonus" = ""
 
+# Offline image enhancement: images whose effective print dpi (pixels ÷ the
+# size they are placed at) fall below min_dpi are upscaled with Real-ESRGAN
+# during the build (needs a one-time `make models` download into
+# .cache/realesrgan/). Source bytes are never modified; enhanced copies named
+# {sha256}.4x.{ext} are cached in .cache/enhanced/ keyed by content hash, so
+# builds stay offline, deterministic, and skip already-enhanced images.
+[enhance]
+enabled = true
+min_dpi = 300
+
 # Override a token for a specific template. Fields are merged field-by-field.
 [template_overrides.simple.title]
 # Example: bold = true
