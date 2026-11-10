@@ -22,6 +22,13 @@ from docbuilder.ir.section_role import is_provenance_line
 # Height of the blank line inserted between header sections (12pt).
 _HEADER_BLANK_PT = 12.0
 
+# A provenance *continuation* line must stay a plausible attribution: a
+# short "RECETTE ..." line (or an all-caps name line) right after one.
+# Anecdotes that open as prose ("Recette de Ricardo reconnue comme
+# familière…") count as the recipe's free-text note instead, so they keep
+# the note section's 12pt section gap and their source colors.
+_CONTINUATION_MAX_CHARS = 40
+
 # Provenance lines may be typed in the title style with variants the shared
 # prefix list misses — see ``section_role.is_provenance_line``.
 
@@ -239,15 +246,19 @@ def header_sections(
             phase = "provenance" if text.strip() and _is_provenance(text) else "note"
 
         if phase == "provenance":
-            continuation = text.strip() and (
-                (_is_provenance(text) if block.kind == "text" else False)
-                or (
-                    block.kind == "text"
-                    and block.role == "title"
-                    and text == text.upper()
-                    and len(text) <= 40
+            continuation = (
+                text.strip()
+                and len(text.strip()) <= _CONTINUATION_MAX_CHARS
+                and (
+                    (_is_provenance(text) if block.kind == "text" else False)
+                    or (
+                        block.kind == "text"
+                        and block.role == "title"
+                        and text == text.upper()
+                        and len(text) <= 40
+                    )
+                    or (text == text.upper() and len(text) <= 40)
                 )
-                or (text == text.upper() and len(text) <= 40)
             )
             if continuation:
                 provenance.append(block)
