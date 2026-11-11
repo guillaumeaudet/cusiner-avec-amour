@@ -788,6 +788,48 @@ def _normalize_degree_signs(blocks: list[Block]) -> None:
                 blocks[idx] = block.model_copy(update={"text": new_text})
 
 
+# Whitespace that can trail a block's visible content: typed alignment
+# spaces, tab tails, non-breaking and narrow non-breaking spaces. Line
+# breaks are excluded — a trailing soft break is a line, not padding.
+_TRAILING_WS = " \t\u00a0\u202f\u2007"
+
+
+def _strip_trailing_whitespace(blocks: list[Block]) -> None:
+    """Trim the trailing whitespace off each text block's tail.
+
+    The corpus pads lines with runs of alignment spaces ("¼ tasse de
+    beurre" + 33 spaces — the original two-column layout in Word). Word
+    never shows them at a line end, but they survive into the IR where
+    PowerPoint wraps them into invisible blank lines and layout
+    estimators count them as extra wrapped lines — the visible blank
+    band before a following section heading. Only the block's tail is
+    trimmed: a whitespace run between content runs is interior spacing
+    and stays. Pure-whitespace blocks collapse to empty text (renderers
+    already skip those). ``block.text`` is rebuilt from the runs.
+    """
+    for idx, block in enumerate(blocks):
+        if block.kind == "image":
+            continue
+        if block.runs:
+            runs = list(block.runs)
+            changed = False
+            for i in range(len(runs) - 1, -1, -1):
+                stripped = runs[i].text.rstrip(_TRAILING_WS)
+                if stripped != runs[i].text:
+                    runs[i] = runs[i].model_copy(update={"text": stripped})
+                    changed = True
+                if stripped:
+                    break  # last run with visible content: tail trimmed here
+            if changed:
+                blocks[idx] = block.model_copy(
+                    update={"runs": runs, "text": "".join(r.text for r in runs)}
+                )
+        else:
+            stripped = block.text.rstrip(_TRAILING_WS)
+            if stripped != block.text:
+                blocks[idx] = block.model_copy(update={"text": stripped})
+
+
 def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = None) -> Recipe:
     """Parse a single .docx into a ``Recipe``.
 
@@ -1020,6 +1062,10 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
     # Normalize Word's faked degree signs (superscript "o" runs, plain
     # "º"/"⁰") to the real "°" so every temperature renders identically.
     _normalize_degree_signs(blocks)
+
+    # Trim alignment-space padding off block tails so no renderer wraps it
+    # into invisible blank lines or counts it as extra wrapped lines.
+    _strip_trailing_whitespace(blocks)
 
     # Config-driven font substitution ([font_remap]): applied here — IR
     # level, after every layout-relevant pass — so the flow estimator, the

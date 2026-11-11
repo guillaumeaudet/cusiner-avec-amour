@@ -638,7 +638,12 @@ def test_title_spacing_attribution_stops_merge(tmp_path: Path) -> None:
 
 
 def test_title_spacing_off_keeps_split_pieces(tmp_path: Path) -> None:
-    """Faithful mode never merges: pieces flow from the source 1:1."""
+    """Faithful mode never merges: pieces flow from the source 1:1.
+
+    The pieces' own trailing alignment spaces are the one exception: the
+    IR whitespace pass trims block tails (they wrap into blank rendered
+    lines), so a piece ends at its last visible character.
+    """
     doc = Document()
     doc.add_paragraph("Vinaigrette ", style="Title")
     doc.add_paragraph("secrète pour ", style="Title")
@@ -647,7 +652,7 @@ def test_title_spacing_off_keeps_split_pieces(tmp_path: Path) -> None:
 
     recipe = _parse_with_config(tmp_path, doc, None)
     assert all(b.role == "title" for b in recipe.blocks[:3])
-    assert recipe.blocks[1].text == "secrète pour "
+    assert recipe.blocks[1].text == "secrète pour"
 
 
 def test_title_spacing_loose_attribution_stops_merge(tmp_path: Path) -> None:
@@ -981,3 +986,50 @@ def test_parse_subscript_run(tmp_path: Path) -> None:
     recipe = _parse(tmp_path, doc)
     runs = [r for block in recipe.blocks for r in block.runs]
     assert [r.vert_align for r in runs] == [None, "subscript", None]
+
+
+def test_parse_trailing_alignment_spaces_trimmed(tmp_path: Path) -> None:
+    """Alignment-space padding at a block tail is trimmed (Brownies shape).
+
+    The corpus pads ingredient lines with runs of spaces — the original
+    two-column layout in Word ("¼ tasse de beurre" + 33 spaces). Word
+    never shows them at a line end, but they wrap into blank rendered
+    lines and inflate the slide layout's line-count estimates — the
+    visible blank band before "Préparation". Only the block's tail is
+    trimmed; interior spaces between runs are content and stay.
+    """
+    doc = Document()
+    para = doc.add_paragraph()
+    para.add_run("¼ tasse de beurre")
+    para.add_run(" " * 33)
+    doc.add_paragraph("1 tasse de sucre")
+
+    recipe = _parse(tmp_path, doc)
+    assert [r.text for r in recipe.blocks[0].runs] == ["¼ tasse de beurre", ""]
+    assert recipe.blocks[0].text == "¼ tasse de beurre"
+    assert recipe.blocks[1].text == "1 tasse de sucre"
+
+
+def test_parse_interior_whitespace_runs_are_kept(tmp_path: Path) -> None:
+    """A whitespace run between content runs is interior spacing, not a tail."""
+    doc = Document()
+    para = doc.add_paragraph()
+    para.add_run("beurre")
+    para.add_run("   ")
+    para.add_run("2 oeufs")
+
+    recipe = _parse(tmp_path, doc)
+    assert [r.text for r in recipe.blocks[0].runs] == ["beurre", "   ", "2 oeufs"]
+    assert recipe.blocks[0].text == "beurre   2 oeufs"
+
+
+def test_parse_whitespace_only_block_collapses_to_empty(tmp_path: Path) -> None:
+    """A pure-whitespace paragraph collapses to empty text (render-skipped)."""
+    doc = Document()
+    para = doc.add_paragraph()
+    para.add_run("   ")
+    doc.add_paragraph("Sucre", style="List Bullet")
+
+    recipe = _parse(tmp_path, doc)
+    assert recipe.blocks[0].text == ""
+    assert [r.text for r in recipe.blocks[0].runs] == [""]
