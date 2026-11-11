@@ -26,7 +26,8 @@
           "underline": false,
           "font_name": "Cambria",
           "font_size_pt": 11.0,
-          "color": null
+          "color": null,
+          "vert_align": null
         }
       ],
       "image": null,
@@ -53,7 +54,8 @@
           "underline": false,
           "font_name": "Cambria",
           "font_size_pt": 11.0,
-          "color": null
+          "color": null,
+          "vert_align": null
         }
       ],
       "image": null,
@@ -80,7 +82,8 @@
           "underline": false,
           "font_name": "Cambria",
           "font_size_pt": 11.0,
-          "color": null
+          "color": null,
+          "vert_align": null
         }
       ],
       "image": null,

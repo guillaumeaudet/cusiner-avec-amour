@@ -59,6 +59,10 @@ def _html_run(run: TextRun, force_style: bool = False) -> str:
         text = f"<em>{text}</em>"
     if run.underline:
         text = f"<u>{text}</u>"
+    if run.vert_align == "superscript":
+        text = f"<sup>{text}</sup>"
+    elif run.vert_align == "subscript":
+        text = f"<sub>{text}</sub>"
     if style_parts:
         text = f'<span style="{"; ".join(style_parts)}">{text}</span>'
     return text
@@ -322,6 +326,11 @@ def _pptx_run(paragraph: _Paragraph, run: TextRun) -> None:
     p_run.font.bold = run.bold
     p_run.font.italic = run.italic
     p_run.font.underline = run.underline
+    if run.vert_align:
+        # DrawingML baseline is thousandths of a percent of the font size
+        # (PowerPoint's own convention for superscript/subscript runs).
+        offset = "30000" if run.vert_align == "superscript" else "-25000"
+        p_run._r.get_or_add_rPr().set("baseline", offset)
 
 
 def _pptx_block_alignment(block: Block) -> int:

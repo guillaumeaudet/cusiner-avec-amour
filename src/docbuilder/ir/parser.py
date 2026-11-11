@@ -303,6 +303,12 @@ class _FormatResolver:
             val = underline.get(qn("w:val"))
             props["underline"] = val is None or val not in _OFF_VALUES
 
+        vert_align = rPr.find(qn("w:vertAlign"))
+        if vert_align is not None:
+            val = vert_align.get(qn("w:val"))
+            if val in ("superscript", "subscript"):
+                props["vert_align"] = val
+
         return props
 
     def effective_run_props(self, run: Any, paragraph: Paragraph) -> dict[str, Any]:
@@ -395,6 +401,7 @@ def _runs(paragraph: Paragraph, resolver: _FormatResolver) -> list[TextRun]:
                 font_name=props.get("font_name"),
                 font_size_pt=props.get("font_size_pt"),
                 color=props.get("color"),
+                vert_align=props.get("vert_align"),
             )
         )
     return runs
@@ -739,6 +746,48 @@ def _clean_title_label(text: str) -> str:
     )
 
 
+_DEGREE_PLAIN_RE = re.compile(r"(?<=\d)\s*[º⁰](?=\s*[FC])")
+_DEGREE_LIKE_EXACT = {"o", "O", "º", "⁰"}
+
+
+def _normalize_degree_signs(blocks: list[Block]) -> None:
+    """Rewrite Word's faked degree signs to the real ``°`` (U+00B0).
+
+    The corpus fakes "350 °F" three ways: a superscript "o" run, the
+    ``º``/``⁰`` characters (superscripted or plain). Every degree-shaped
+    marker is a temperature (digit before, F/C after), so markers in that
+    shape normalize to one glyph — the book renders every temperature
+    identically. Non-temperature superscripts (``1er``, footnote markers)
+    keep their source look. ``block.text`` is rebuilt from the runs.
+    """
+    for idx, block in enumerate(blocks):
+        if block.kind == "image":
+            continue
+        changed = False
+        if block.runs:
+            runs = list(block.runs)
+            for i, run in enumerate(runs):
+                prev = runs[i - 1].text if i else ""
+                nxt = runs[i + 1].text if i + 1 < len(runs) else ""
+                shaped = re.search(r"\d\s*$", prev) and re.match(r"\s*[FC]", nxt)
+                if run.text in _DEGREE_LIKE_EXACT and shaped:
+                    runs[i] = run.model_copy(update={"text": "°", "vert_align": None})
+                    changed = True
+                    continue
+                new_text = _DEGREE_PLAIN_RE.sub("°", run.text)
+                if new_text != run.text:
+                    runs[i] = run.model_copy(update={"text": new_text})
+                    changed = True
+            if changed:
+                blocks[idx] = block.model_copy(
+                    update={"runs": runs, "text": "".join(r.text for r in runs)}
+                )
+        else:
+            new_text = _DEGREE_PLAIN_RE.sub("°", block.text)
+            if new_text != block.text:
+                blocks[idx] = block.model_copy(update={"text": new_text})
+
+
 def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = None) -> Recipe:
     """Parse a single .docx into a ``Recipe``.
 
@@ -967,6 +1016,10 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
 
     # Degrade tables to text.
     blocks.extend(_blocks_from_tables(doc))
+
+    # Normalize Word's faked degree signs (superscript "o" runs, plain
+    # "º"/"⁰") to the real "°" so every temperature renders identically.
+    _normalize_degree_signs(blocks)
 
     # Config-driven font substitution ([font_remap]): applied here — IR
     # level, after every layout-relevant pass — so the flow estimator, the

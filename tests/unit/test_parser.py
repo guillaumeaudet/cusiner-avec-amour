@@ -908,3 +908,76 @@ def test_even_page_section_break_turns_the_page(tmp_path: Path) -> None:
     recipe = _parse(tmp_path, doc)
     by_text = {b.text: b for b in recipe.blocks if b.text}
     assert by_text["La suite"].page_break_before is True
+
+
+def test_parse_superscript_degree_run_normalizes(tmp_path: Path) -> None:
+    """Word fakes "°" as "350 " + a superscript "o" run → real "°".
+
+    The corpus stores temperatures this way (59 runs in data/Recettes);
+    the temperature shape (digit before, F/C after) normalizes to the
+    real degree sign so every temperature renders identically. The run
+    keeps its own formatting; the superscript flag is dropped (° needs
+    no raise).
+    """
+    doc = Document()
+    para = doc.add_paragraph("Cuire à 350 ")
+    run = para.add_run("o")
+    run.font.superscript = True
+    para.add_run("F pendant 30 minutes.")
+
+    recipe = _parse(tmp_path, doc)
+    runs = [r for block in recipe.blocks for r in block.runs]
+    assert [r.text for r in runs] == ["Cuire à 350 ", "°", "F pendant 30 minutes."]
+    assert [r.vert_align for r in runs] == [None, None, None]
+    assert recipe.blocks[0].text == "Cuire à 350 °F pendant 30 minutes."
+
+
+def test_parse_superscript_o_not_a_temperature_is_kept(tmp_path: Path) -> None:
+    """A superscript "o" outside the temperature shape keeps its look."""
+    doc = Document()
+    para = doc.add_paragraph("Compter 3 ")
+    run = para.add_run("o")
+    run.font.superscript = True
+    para.add_run(" lieux distincts.")
+
+    recipe = _parse(tmp_path, doc)
+    runs = [r for block in recipe.blocks for r in block.runs]
+    assert [r.text for r in runs] == ["Compter 3 ", "o", " lieux distincts."]
+    assert [r.vert_align for r in runs] == [None, "superscript", None]
+
+
+def test_parse_plain_ordinal_runs_normalize(tmp_path: Path) -> None:
+    """Plain º runs between a digit and F/C become "°" (Tarte aux oeufs shape)."""
+    doc = Document()
+    para = doc.add_paragraph("Cuire au four préchauffé d’avance à 450 ")
+    para.add_run("º")
+    para.add_run("F  10 minutes puis réduire le four à 350 ")
+
+    recipe = _parse(tmp_path, doc)
+    runs = [r for block in recipe.blocks for r in block.runs]
+    assert runs[1].text == "°"
+    assert recipe.blocks[0].text.startswith(
+        "Cuire au four préchauffé d’avance à 450 °F  10 minutes"
+    )
+
+
+def test_parse_inline_degree_char_normalizes(tmp_path: Path) -> None:
+    """ "78ºF." inside one run → "78°F." (Fromage maison shape)."""
+    doc = Document()
+    doc.add_paragraph("Chauffer à 78ºF. avec un thermomètre.")
+
+    recipe = _parse(tmp_path, doc)
+    assert recipe.blocks[0].text == "Chauffer à 78°F. avec un thermomètre."
+
+
+def test_parse_subscript_run(tmp_path: Path) -> None:
+    """w:vertAlign="subscript" round-trips through the IR too."""
+    doc = Document()
+    para = doc.add_paragraph("H")
+    run = para.add_run("2")
+    run.font.subscript = True
+    para.add_run("O")
+
+    recipe = _parse(tmp_path, doc)
+    runs = [r for block in recipe.blocks for r in block.runs]
+    assert [r.vert_align for r in runs] == [None, "subscript", None]

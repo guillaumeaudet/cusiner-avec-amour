@@ -158,6 +158,59 @@ def test_pptx_add_blocks_preserves_formatting(tmp_path: Path) -> None:
     assert runs[1].font.name == "Arial"
 
 
+def test_html_run_renders_superscript_and_subscript() -> None:
+    """vert_align runs wrap in <sup>/<sub> (Word's faked "°" stays raised)."""
+    block = Block(
+        kind="text",
+        role="body",
+        text="Cuire à 350 oF",
+        runs=[
+            TextRun(text="Cuire à 350 "),
+            TextRun(text="o", vert_align="superscript"),
+            TextRun(text="F"),
+        ],
+    )
+    html = html_block(block)
+    assert "Cuire à 350 <sup>o</sup>F" in html
+
+    sub = Block(
+        kind="text",
+        role="body",
+        text="H2O",
+        runs=[TextRun(text="H"), TextRun(text="2", vert_align="subscript"), TextRun(text="O")],
+    )
+    assert "<sub>2</sub>" in html_block(sub)
+
+
+def test_pptx_run_sets_superscript_baseline() -> None:
+    """vert_align runs carry the DrawingML baseline offset on a:rPr."""
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    box = slide.shapes.add_textbox(Inches(0.5), Inches(0.5), Inches(5), Inches(5))
+
+    blocks = [
+        Block(
+            kind="text",
+            role="body",
+            text="Cuire à 350 oF",
+            runs=[
+                TextRun(text="Cuire à 350 "),
+                TextRun(text="o", vert_align="superscript"),
+                TextRun(text="F"),
+            ],
+        )
+    ]
+    pptx_add_blocks(box.text_frame, blocks)
+
+    runs = [r for p in box.text_frame.paragraphs for r in p.runs]
+    assert runs[0]._r.rPr is None or runs[0]._r.rPr.get("baseline") is None
+    assert runs[1]._r.rPr.get("baseline") == "30000"
+    assert runs[2]._r.rPr.get("baseline") is None
+
+
 def test_html_blocks_force_style_suppresses_font_styles() -> None:
     blocks = [
         Block(

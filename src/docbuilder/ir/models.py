@@ -20,6 +20,9 @@ class TextRun(BaseModel):
     font_name: str | None = None
     font_size_pt: float | None = None
     color: str | None = None
+    # Source ``w:vertAlign`` — how Word fakes "°" in temperatures ("350" +
+    # a superscript "o" run). Renderers raise/lower the run to match.
+    vert_align: Literal["superscript", "subscript"] | None = None
 
 
 class Image(BaseModel):
