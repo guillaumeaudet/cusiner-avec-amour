@@ -404,9 +404,9 @@ Georgia = 12
 
 
 def test_shipped_font_remap_and_styles_parse() -> None:
-    """The shipped docbuilder.toml maps Georgia→Arial and re-points the tokens."""
+    """The shipped docbuilder.toml maps the corpus fonts→Arial and re-points the tokens."""
     config = load_docbuilder_toml(Path("docbuilder.toml"))
-    assert config.font_remap == {"georgia": "Arial"}
+    assert config.font_remap == {"georgia": "Arial", "caudex": "Arial", "lato": "Arial"}
     assert config.styles.title.font_family == "Arial"
     assert config.styles.section_heading.font_family == "Arial"
     assert config.styles.body.font_family == "Arial"

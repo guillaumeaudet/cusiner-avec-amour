@@ -118,6 +118,8 @@ color = "#222222"
 # explicit font are not touched. Matching is case-insensitive.
 [font_remap]
 "Georgia" = "Arial"
+"Caudex" = "Arial"
+"Lato" = "Arial"
 
 # Section divider slides: which main group ("Plats principaux", "Desserts")
 # sits above each section name. Inferred automatically from the INDEX (the
