@@ -533,25 +533,54 @@ def _has_page_break_run(paragraph: Paragraph) -> bool:
         return False
 
 
-def _section_breaks_page(paragraph: Paragraph) -> bool:
-    """A section break ending at this paragraph turns the page.
+_PAGE_TURNING_SECTION_TYPES = {"nextPage", "evenPage", "oddPage"}
 
-    An inline ``w:pPr/w:sectPr`` ends the section after this paragraph.
-    Word's default section-break type is "next page"; a ``w:type`` element
-    names it explicitly (nextPage/evenPage/oddPage turn the page,
-    ``continuous`` re-flows on the same page — the corpus's two-column
-    ingredient sections). Only page-turning section breaks count here,
-    mirroring how Word paginates the source.
+
+def _section_starts_fresh_page(sect_pr: Any) -> bool:
+    """Does the section ended by ``sect_pr`` begin on a fresh page?
+
+    OOXML records how a section BEGINS in the sectPr that ends it: an
+    explicit ``w:type`` of nextPage/evenPage/oddPage paginates, a missing
+    ``w:type`` means Word's nextPage default, and ``continuous`` re-flows
+    on the same page (the corpus's two-column ingredient sections).
     """
     try:
-        sect_prs = paragraph._element.xpath("./w:pPr/w:sectPr")
-        if not sect_prs:
-            return False
-        types = sect_prs[0].xpath("./w:type/@w:val")
+        types = sect_pr.xpath("./w:type/@w:val")
         val = types[0] if types else "nextPage"
-        return val in {"nextPage", "evenPage", "oddPage"}
+        return val in _PAGE_TURNING_SECTION_TYPES
     except (AttributeError, TypeError, ValueError, IndexError):
         return False
+
+
+def _section_turns(doc: _Document) -> dict[Any, bool]:
+    """Map each sectPr-carrying paragraph to "the page turns right after it".
+
+    A section's start type lives in the sectPr that ENDS that section, so
+    the break at paragraph P (which ends section S) turns the page only
+    where the FOLLOWING section begins: the next sectPr in document order
+    — the one ending S+1, or the body-level one when S is the last
+    inline-bounded section — must start S+1 on a fresh page. Word
+    paginates the source this way, which is why a re-flow's
+    nextPage-default header-section boundary does NOT turn the page when
+    the section that follows (the two-column ingredient flow) is
+    explicitly continuous.
+    """
+    inline: list[tuple[Any, Any]] = []
+    for paragraph in doc.paragraphs:
+        p_pr = paragraph._element.find(qn("w:pPr"))
+        sect = p_pr.find(qn("w:sectPr")) if p_pr is not None else None
+        if sect is not None:
+            inline.append((paragraph._element, sect))
+    if not inline:
+        return {}
+    final = doc.element.body.find(qn("w:sectPr"))
+    ordered = [sect for _, sect in inline] + ([final] if final is not None else [])
+    turns: dict[Any, bool] = {}
+    for i, (element, _) in enumerate(inline):
+        following = ordered[i + 1] if i + 1 < len(ordered) else None
+        if following is not None and _section_starts_fresh_page(following):
+            turns[element] = True
+    return turns
 
 
 def _blocks_from_tables(doc: Any) -> list[Block]:
@@ -728,6 +757,7 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
     # visible block starts the new one. Kept pending across invisible
     # (whitespace) paragraphs so a break-only line still turns the page.
     pending_break = False
+    section_turns = _section_turns(doc)
 
     for paragraph in doc.paragraphs:
         text = paragraph.text
@@ -772,12 +802,13 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
 
         # Page breaks: the paragraph's own property, or one carried over
         # from an earlier break-only paragraph. A page-turning section
-        # break carries over the same way Word paginates the source.
+        # boundary (the section that starts after it is typed to begin a
+        # fresh page) carries over the same way Word paginates the source.
         if _page_break_before(paragraph) or (pending_break and block.text.strip()):
             block.page_break_before = True
             pending_break = False
         blocks.append(block)
-        if _has_page_break_run(paragraph) or _section_breaks_page(paragraph):
+        if _has_page_break_run(paragraph) or section_turns.get(paragraph._element):
             pending_break = True
 
     # Title resolution. Whitespace-only lines and source attributions

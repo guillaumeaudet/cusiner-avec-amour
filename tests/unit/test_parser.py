@@ -817,8 +817,9 @@ def _add_sect_pr(paragraph, type_val: str | None = None) -> None:
 
 def test_next_page_section_break_flags_next_block(tmp_path: Path) -> None:
     """A next-page section break paginates the way Word does: the block
-    after it starts the new page (the corpus turns every recipe from its
-    title/photo header onto the content page exactly this way)."""
+    after it starts the new page when the section that follows the break
+    is itself typed to begin a fresh page (here the final section, whose
+    missing w:type is Word's nextPage default)."""
     doc = Document()
     doc.add_paragraph("Gâteau X")
     doc.add_paragraph("RECETTE DE CAROLE")
@@ -833,8 +834,36 @@ def test_next_page_section_break_flags_next_block(tmp_path: Path) -> None:
     assert by_text["Ingrédients"].page_break_before is True
 
 
+def test_next_page_boundary_is_not_a_turn_when_next_section_is_continuous(
+    tmp_path: Path,
+) -> None:
+    """A nextPage-default header-section boundary does not turn the page
+    when the section that follows is explicitly continuous: a section's
+    start type lives in the sectPr that ENDS it, so the re-flowed
+    two-column ingredient flow proves the content keeps running on the
+    same page (Bavettes braisées à la bière et aux oignons pour
+    mijoteuse (2 pages).docx, Porc à la vietnamienne (2 pages).docx…)."""
+    doc = Document()
+    doc.add_paragraph("Gâteau X")
+    doc.add_paragraph("RECETTE DE CAROLE")
+    doc.add_paragraph()  # empty paragraph closes the header section
+    _add_sect_pr(doc.paragraphs[-1])  # no w:type → nextPage default
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("Sucre", style="List Bullet")
+    # The ingredient section ends with its own sectPr: continuous — the
+    # flow never left the page.
+    _add_sect_pr(doc.paragraphs[-1], "continuous")
+
+    recipe = _parse(tmp_path, doc)
+    by_text = {b.text: b for b in recipe.blocks if b.text}
+    assert by_text["Ingrédients"].page_break_before is False
+    assert by_text["Sucre"].page_break_before is False
+
+
 def test_section_break_type_default_is_a_page_turn(tmp_path: Path) -> None:
-    """A sectPr without w:type paginates (Word's nextPage default)."""
+    """A sectPr without w:type paginates (Word's nextPage default): the
+    section that follows the break is the final one here, whose own
+    missing w:type is also the nextPage default."""
     doc = Document()
     doc.add_paragraph("Salade César")
     doc.add_paragraph("Cuire.")
@@ -849,7 +878,9 @@ def test_section_break_type_default_is_a_page_turn(tmp_path: Path) -> None:
 
 def test_continuous_section_break_is_not_a_page_turn(tmp_path: Path) -> None:
     """A continuous section break only re-flows (two-column ingredient
-    sections): the flow keeps running on the same page."""
+    sections): the flow keeps running on the same page. The section after
+    the break ends with its own continuous sectPr — the corpus shape
+    (items … last item + sectPr continuous, cols=2)."""
     doc = Document()
     doc.add_paragraph("Tarte au sucre")
     doc.add_paragraph("Pâte", style="List Bullet")
@@ -857,18 +888,22 @@ def test_continuous_section_break_is_not_a_page_turn(tmp_path: Path) -> None:
     _add_sect_pr(doc.paragraphs[-1], "continuous")
     doc.add_paragraph("Sucre", style="List Bullet")
     doc.add_paragraph("Cuire.", style="List Number")
+    _add_sect_pr(doc.paragraphs[-1], "continuous")
 
     recipe = _parse(tmp_path, doc)
     assert not any(b.page_break_before for b in recipe.blocks)
 
 
 def test_even_page_section_break_turns_the_page(tmp_path: Path) -> None:
-    """everyPage/evenPage/oddPage section breaks paginate too."""
+    """everyPage/evenPage/oddPage section breaks paginate too: the section
+    that follows the boundary is typed evenPage in its own sectPr."""
     doc = Document()
     doc.add_paragraph("Chapelier")
     doc.add_paragraph()
-    _add_sect_pr(doc.paragraphs[-1], "evenPage")
+    _add_sect_pr(doc.paragraphs[-1], "continuous")  # boundary, not the turn
     doc.add_paragraph("La suite")
+    doc.add_paragraph()
+    _add_sect_pr(doc.paragraphs[-1], "evenPage")  # ends the "La suite" section
 
     recipe = _parse(tmp_path, doc)
     by_text = {b.text: b for b in recipe.blocks if b.text}
