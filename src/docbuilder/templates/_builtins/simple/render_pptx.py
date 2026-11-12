@@ -70,6 +70,7 @@ def render_pptx(
         page_size=_PAGE_SIZE,
         split=ctx.config.templates.split,
         split_overrides=dict(ctx.config.templates.split_overrides),
+        subrecipe_split=dict(ctx.config.templates.subrecipe_split),
     )
 
     _render_first_slide(
@@ -98,6 +99,7 @@ def count_pptx_pages(recipe: Recipe, ctx: BuildContext, margins: Margins | None 
         page_size=_PAGE_SIZE,
         split=ctx.config.templates.split,
         split_overrides=dict(ctx.config.templates.split_overrides),
+        subrecipe_split=dict(ctx.config.templates.subrecipe_split),
     )
     return plan.page_count
 
@@ -122,6 +124,9 @@ def _render_first_slide(
     section following it, instead of inside the narrow header column.
     ``color_remap`` (build config) find/replaces run colors on the
     provenance lines only.
+    ``first.unit_titles`` anchors sub-recipe titles ("Sauce du Diable" in
+    "Sauce pour fondue"): each renders as a full-width source-formatted
+    heading above its unit's first ingredient group.
     """
     cx, cy, cw, ch = _content_box(margins)
 
@@ -242,10 +247,17 @@ def _render_first_slide(
     # the source's two-column continuous section shows.
     groups = first.ingredient_groups
     pair_right_of = {left: right for left, right in first.side_by_side_pairs}
+    title_by_group = {g: t for g, t in first.unit_titles}
     y = ingredients_y
     if groups:
         g_idx = 0
         while g_idx < len(groups):
+            anchor = title_by_group.get(g_idx)
+            if anchor is not None:
+                # Sub-recipe title ("Sauce du Diable"): full-width heading
+                # in source formatting, above its unit's first group.
+                _section_heading(slide, anchor, anchor.text, y, cw, cx)
+                y += 0.5
             g_heading, g_items = groups[g_idx]
             if g_idx in pair_right_of:
                 r_heading, r_items = groups[pair_right_of[g_idx]]

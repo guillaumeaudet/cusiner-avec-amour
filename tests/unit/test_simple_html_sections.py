@@ -88,3 +88,17 @@ def test_side_by_side_pair_renders_two_half_width_groups() -> None:
     left, right = html.split("recipe-ingredient-group")[1:3]
     assert "PARTIE 1" in left and "eau tiède" in left and "farine" not in left
     assert "PARTIE 2" in right and "farine" in right and "eau tiède" not in right
+
+
+def test_subrecipe_title_renders_above_its_group() -> None:
+    """A sub-recipe unit title renders as a source-formatted heading
+    above the unit's first ingredient group."""
+    items = [Block(role="ingredients", kind="list", text="ail", is_ordered_list=False)]
+    title = Block(role="title", kind="text", text="Sauce du Diable")
+    html = _ingredients_html(
+        [(Block(role="ingredients", kind="text", text="Ingrédients"), items)],
+        unit_titles=((0, title),),
+    )
+    assert "<h1" in html
+    assert html.index("Sauce du Diable") < html.index("Ingrédients")
+    assert html.index("Sauce du Diable") < html.index("ail")

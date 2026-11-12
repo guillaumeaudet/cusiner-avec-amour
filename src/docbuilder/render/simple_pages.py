@@ -32,7 +32,11 @@ import math
 from dataclasses import dataclass
 
 from docbuilder.ir.models import Block, Recipe, TextRun
-from docbuilder.ir.section_role import infer_role, is_ingredient_part_heading
+from docbuilder.ir.section_role import (
+    infer_role,
+    is_ingredient_part_heading,
+    is_provenance_line,
+)
 from docbuilder.render.faithful import OrderedNumbering
 from docbuilder.templates.manifest import Margins
 
@@ -202,10 +206,10 @@ def _is_group_heading(block: Block) -> bool:
     return infer_role(block.text, None, None) != "body" or is_ingredient_part_heading(block.text)
 
 
-def ingredient_groups_for_recipe(
-    recipe: Recipe,
+def _group_ingredient_blocks(
+    blocks: list[Block],
 ) -> list[tuple[Block | None, list[Block]]]:
-    """Split ``ingredients`` blocks into (heading, items) groups.
+    """Split a slice of ingredient blocks into (heading, items) groups.
 
     A text block that itself reads as a section heading ("Ingrédients …",
     "Préparation …") or a "PARTIE n" sub-list title starts a new group;
@@ -219,7 +223,7 @@ def ingredient_groups_for_recipe(
     groups: list[tuple[Block | None, list[Block]]] = []
     heading: Block | None = None
     items: list[Block] = []
-    for block in recipe.blocks_for("ingredients"):
+    for block in blocks:
         if _is_empty_text_block(block):
             continue
         if block.kind == "text" and _is_group_heading(block):
@@ -254,6 +258,176 @@ def ingredient_groups_for_recipe(
     return groups
 
 
+def ingredient_groups_for_recipe(
+    recipe: Recipe,
+) -> list[tuple[Block | None, list[Block]]]:
+    """Split ``ingredients`` blocks into (heading, items) groups.
+
+    See :func:`_group_ingredient_blocks` for the group semantics.
+    """
+    return _group_ingredient_blocks(recipe.blocks_for("ingredients"))
+
+
+@dataclass(frozen=True)
+class SubRecipeUnit:
+    """One sub-recipe cycle inside a multi-recipe source document.
+
+    "Sauce pour fondue" is one recipe holding three sub-recipes ("Sauce du
+    Diable", "Sauce moutarde", "Sauce douce"), each with its own
+    Ingrédients/Préparation cycle. A unit carries the sub-recipe's title
+    block (``None`` for content sitting before the first title), its
+    ingredient groups and its steps flow, in source order.
+    """
+
+    title: Block | None
+    groups: list[tuple[Block | None, list[Block]]]
+    steps: list[Block]
+
+    @property
+    def blocks(self) -> list[Block]:
+        """The unit's blocks in source order (continuation-page flow)."""
+        out: list[Block] = [self.title] if self.title is not None else []
+        for heading, items in self.groups:
+            out.extend(
+                ([heading] if heading is not None else [])
+                + [b for b in items if not _is_empty_text_block(b)]
+            )
+        out.extend(b for b in self.steps if not _is_empty_text_block(b))
+        return out
+
+    def height_in(self, content_w: float) -> float:
+        """Estimated rendered height of the whole unit at ``content_w``.
+
+        Mirrors the continuation render: the title as a full-width flow
+        block, each ingredient group at its page-1 two-column height, the
+        steps flow full width.
+        """
+        height = 0.0
+        if self.title is not None:
+            height += block_height_in(self.title, content_w)
+        for heading, items in self.groups:
+            height += _source_group_height_in(heading, items, content_w) + _ING_GROUP_GAP_IN
+        steps = [b for b in self.steps if not _is_empty_text_block(b)]
+        if steps:
+            height += flow_height_in(steps, content_w) + _STEPS_HEAD_GAP_IN
+        return height
+
+
+def _next_content_index(blocks: list[Block], start: int) -> int | None:
+    """Index of the next content block at/after ``start`` (no empties/images)."""
+    for i in range(start, len(blocks)):
+        block = blocks[i]
+        if block.kind == "image":
+            continue
+        if block.kind == "text" and not block.text.strip():
+            continue
+        return i
+    return None
+
+
+def _is_subrecipe_title(blocks: list[Block], index: int) -> bool:
+    """True when ``blocks[index]`` starts a new sub-recipe unit.
+
+    A sub-recipe title is a source Title-styled line ("Sauce du Diable",
+    "Sauce moutarde", "Sauce douce") that is neither the recipe's own
+    title nor a provenance line: it carries header content before it
+    (the recipe title / provenance / note) and is followed by an
+    Ingrédients/Préparation section — the sub-recipe's own cycle.
+    """
+    block = blocks[index]
+    if block.kind != "text" or block.role != "title" or not block.text.strip():
+        return False
+    if is_provenance_line(block.text):
+        return False
+    following = _next_content_index(blocks, index + 1)
+    if following is None or blocks[following].role not in ("ingredients", "steps"):
+        return False
+    # Header content (provenance, note) must come before it, so the
+    # recipe's own leading title never matches.
+    return any(
+        blocks[i].kind != "image"
+        and not _is_empty_text_block(blocks[i])
+        and blocks[i].role != "title"
+        for i in range(index)
+    )
+
+
+def subrecipe_segmentation(
+    recipe: Recipe,
+) -> tuple[list[Block], Block | None, list[SubRecipeUnit], list[Block]]:
+    """Split a multi-recipe source into (header, hero, units, notes).
+
+    Mirrors :func:`_segment_recipe` for the header, hero image and notes;
+    the section content becomes one :class:`SubRecipeUnit` per sub-recipe
+    title, with the blocks before the first title forming a leading
+    title-less unit when the source opens with a plain section.
+    """
+    blocks = recipe.blocks
+    unit_starts = [i for i in range(len(blocks)) if _is_subrecipe_title(blocks, i)]
+
+    first_section = next(
+        (i for i, b in enumerate(blocks) if b.role in {"ingredients", "steps", "notes"}), None
+    )
+    if unit_starts:
+        header_end = unit_starts[0]
+    elif first_section is not None:
+        header_end = first_section
+    else:
+        header_end = len(blocks)
+    header_blocks = [
+        b
+        for i, b in enumerate(blocks)
+        if b.kind != "image" and i < header_end and not _is_empty_text_block(b)
+    ]
+    image_block = next((b for b in blocks if b.kind == "image"), None)
+
+    units: list[SubRecipeUnit] = []
+    notes_blocks: list[Block] = []
+    if not unit_starts:
+        # No sub-recipe titles: one title-less unit holds all the section
+        # content (the caller treats it as the plain segmentation).
+        units.append(
+            SubRecipeUnit(
+                title=None,
+                groups=_group_ingredient_blocks(
+                    [b for b in blocks[header_end:] if b.role == "ingredients"]
+                ),
+                steps=[b for b in blocks[header_end:] if b.role == "steps"],
+            )
+        )
+        notes_blocks = [b for b in blocks[header_end:] if b.role == "notes"]
+        return header_blocks, image_block, units, notes_blocks
+
+    if first_section is not None and first_section < unit_starts[0]:
+        # Content before the first sub-recipe title (a plain leading
+        # section) is the first, title-less unit.
+        units.append(
+            SubRecipeUnit(
+                title=None,
+                groups=_group_ingredient_blocks(
+                    [b for b in blocks[first_section : unit_starts[0]] if b.role == "ingredients"]
+                ),
+                steps=[b for b in blocks[first_section : unit_starts[0]] if b.role == "steps"],
+            )
+        )
+        notes_blocks = [b for b in blocks[first_section : unit_starts[0]] if b.role == "notes"]
+
+    for u_idx, start in enumerate(unit_starts):
+        end = unit_starts[u_idx + 1] if u_idx + 1 < len(unit_starts) else len(blocks)
+        slice_blocks = blocks[start + 1 : end]
+        title = blocks[start]
+        units.append(
+            SubRecipeUnit(
+                title=title,
+                groups=_group_ingredient_blocks(
+                    [b for b in slice_blocks if b.role == "ingredients"]
+                ),
+                steps=[b for b in slice_blocks if b.role in ("steps", "notes")],
+            )
+        )
+    return header_blocks, image_block, units, notes_blocks
+
+
 @dataclass(frozen=True)
 class FirstPagePlan:
     """Blocks rendered on page 1 with the full reference layout.
@@ -276,6 +450,12 @@ class FirstPagePlan:
     # maison"). Each pair renders as two half-width titled lists; every
     # other group keeps the stacked full-width layout.
     side_by_side_pairs: tuple[tuple[int, int], ...] = ()
+    # ``(group_index, title_block)`` anchors for sub-recipe titles
+    # ("Sauce du Diable" in "Sauce pour fondue"): each title renders as a
+    # full-width heading above the unit's first ingredient group. A unit
+    # with no groups on page 1 renders its title inside its steps flow
+    # instead (the planner folds it there).
+    unit_titles: tuple[tuple[int, Block], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -416,6 +596,93 @@ def _assemble(
         side_by_side_pairs=tuple(
             (left, right) for left, right in pairs if right < len(page1_groups)
         ),
+    )
+    return SimplePagePlan(first=first, continuations=plans)
+
+
+def _subrecipe_plan(
+    header_blocks: list[Block],
+    image_block: Block | None,
+    units: list[SubRecipeUnit],
+    unit_cut: int,
+    notes_blocks: list[Block],
+    content_w: float,
+    content_h: float,
+) -> SimplePagePlan:
+    """Plan a pinned sub-recipe split (config ``[templates.subrecipe_split]``).
+
+    The printed original puts the first ``unit_cut`` sub-recipe units on
+    page 1 ("Sauce pour fondue": header + Sauce du Diable complete) and
+    the rest whole on the continuation page(s) in source order (Sauce
+    moutarde, Sauce douce). Each unit renders with the reference layout
+    pieces the page-1 renderer already knows: its title as a full-width
+    heading above its first ingredient group (``unit_titles`` anchors),
+    its groups, and its steps after them.
+    """
+    page1_units = units[:unit_cut]
+    cont_units = units[unit_cut:]
+
+    page1_groups: list[tuple[Block | None, list[Block]]] = []
+    unit_titles: list[tuple[int, Block]] = []
+    page1_steps: list[Block] = []
+    for unit in page1_units:
+        if unit.title is not None and unit.groups:
+            # The title renders above the unit's first group on page 1.
+            unit_titles.append((len(page1_groups), unit.title))
+        elif unit.title is not None:
+            # No group to anchor the title to: it flows with the steps.
+            page1_steps.append(unit.title)
+        page1_groups.extend(unit.groups)
+        page1_steps.extend(b for b in unit.steps if not _is_empty_text_block(b))
+
+    pairs = ingredient_pair_rows(page1_groups)
+
+    # Continuation chunks: whole units, in source order, packed only when
+    # a unit fits the page left by the previous one (units never split).
+    capacity = max(0.0, content_h - _SUITE_HEADER_IN)
+    chunks: list[list[Block]] = []
+    current: list[Block] = []
+    current_height = 0.0
+    for unit in cont_units:
+        h = unit.height_in(content_w)
+        if current and current_height + h > capacity:
+            chunks.append(current)
+            current, current_height = [], 0.0
+        current.extend(unit.blocks)
+        current_height += h
+    if current:
+        chunks.append(current)
+
+    numbering = OrderedNumbering()
+    for block in page1_steps:
+        numbering.next(block)
+    ordered, ordered_ref = numbering.carried_start()
+    plans: list[ContinuationPagePlan] = []
+    for i, chunk in enumerate(chunks):
+        blocks = list(chunk)
+        if i == len(chunks) - 1:
+            blocks = blocks + list(notes_blocks)
+        plans.append(
+            ContinuationPagePlan(
+                blocks=blocks,
+                ordered_start=ordered,
+                ordered_start_ref=ordered_ref,
+                page_index=i + 1,
+            )
+        )
+        chunk_numbering = OrderedNumbering(ordered, ordered_ref)
+        for block in chunk:
+            chunk_numbering.next(block)
+        ordered, ordered_ref = chunk_numbering.carried_start()
+
+    first = FirstPagePlan(
+        header_blocks=header_blocks,
+        image_block=image_block,
+        ingredient_groups=page1_groups,
+        steps_blocks=page1_steps,
+        notes_blocks=[] if chunks else list(notes_blocks),
+        side_by_side_pairs=pairs,
+        unit_titles=tuple(unit_titles),
     )
     return SimplePagePlan(first=first, continuations=plans)
 
@@ -812,6 +1079,7 @@ def plan_simple_pages(
     page_size: tuple[float, float],
     split: str = "auto",
     split_overrides: dict[str, int] | None = None,
+    subrecipe_split: dict[str, int] | None = None,
 ) -> SimplePagePlan:
     """Plan the slides/pages for ``recipe`` under the simple layout.
 
@@ -830,6 +1098,12 @@ def plan_simple_pages(
     .docx no longer carries that layout: recipe_id → number of
     preparation steps the original's page 1 carries. ``split="off"``
     ignores the marker and the overrides entirely.
+
+    ``subrecipe_split`` (build config ``[templates.subrecipe_split]``)
+    handles sources holding several sub-recipes ("Sauce pour fondue"):
+    recipe_id → number of sub-recipe units the original's page 1 carries;
+    the rest moves whole to the continuation page(s). It takes
+    precedence over ``split_overrides`` for the same recipe.
     """
     (_, _, content_w, content_h) = margins.content_box(page_size[0], page_size[1])
     header_blocks, image_block, groups, steps_blocks, notes_blocks = _segment_recipe(recipe)
@@ -844,6 +1118,34 @@ def plan_simple_pages(
 
     override = (split_overrides or {}).get(recipe.recipe_id)
     hint = recipe.page_hint
+
+    # Config-pinned sub-recipe split: the printed original's page 1 ends
+    # after the pinned number of sub-recipe units (each an own
+    # Ingrédients/Préparation cycle). Page 1 keeps the reference layout
+    # (header, hero image, and the first units whole); the remaining
+    # units move whole to the continuation page(s) in source order.
+    unit_cut = (subrecipe_split or {}).get(recipe.recipe_id)
+    if unit_cut is not None and hint is not None and hint > 1:
+        sr_header, sr_image, sr_units, sr_notes = subrecipe_segmentation(recipe)
+        if len(sr_units) <= 1:
+            logger.warning(
+                "[subrecipe_split] recipe=%s pinned to %d unit(s) but the source "
+                "carries no sub-recipe titles; natural planning applies",
+                recipe.recipe_id,
+                unit_cut,
+            )
+        else:
+            if unit_cut >= len(sr_units):
+                logger.warning(
+                    "[subrecipe_split] recipe=%s pinned to %d unit(s) but the source "
+                    "carries only %d; everything plans onto page 1",
+                    recipe.recipe_id,
+                    unit_cut,
+                    len(sr_units),
+                )
+            return _subrecipe_plan(
+                sr_header, sr_image, sr_units, unit_cut, sr_notes, content_w, content_h
+            )
 
     # Config-pinned page turn: the printed original's page 1 ends after
     # the override's Nth preparation step. Page 1 keeps the reference

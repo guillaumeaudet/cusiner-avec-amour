@@ -454,3 +454,48 @@ root = "data"
     )
     with pytest.raises(ConfigError):
         load_docbuilder_toml(path)
+
+
+def test_subrecipe_split_coercion_and_validation(tmp_path: Path) -> None:
+    """The [templates.subrecipe_split] table coerces unit counts, normalizes
+    keys NFC and rejects non-positive counts — same rules as
+    split_overrides."""
+    path = tmp_path / "config.toml"
+    path.write_text(
+        """
+[source]
+root = "data"
+
+[templates.subrecipe_split]
+"Sauce pour fondue é" = 1
+""",
+        encoding="utf-8",
+    )
+    config = load_docbuilder_toml(path)
+    assert config.templates.subrecipe_split == {"Sauce pour fondue é": 1}
+
+    path.write_text(
+        """
+[source]
+root = "data"
+
+[templates.subrecipe_split]
+"recette" = "2"
+""",
+        encoding="utf-8",
+    )
+    config = load_docbuilder_toml(path)
+    assert config.templates.subrecipe_split["recette"] == 2
+
+    path.write_text(
+        """
+[source]
+root = "data"
+
+[templates.subrecipe_split]
+"recette" = 0
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError):
+        load_docbuilder_toml(path)

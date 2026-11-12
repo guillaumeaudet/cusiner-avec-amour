@@ -153,3 +153,60 @@ def test_side_by_side_pair_two_half_width_columns() -> None:
     assert "eau tiède" not in right.text_frame.text
     assert "PARTIE 1" in left.text_frame.text and "eau tiède" in left.text_frame.text
     assert "PARTIE 2" in right.text_frame.text and "farine" in right.text_frame.text
+
+
+def test_subrecipe_title_renders_full_width_above_its_group() -> None:
+    """A pinned sub-recipe plan renders each unit title as a full-width
+    heading above its unit's first group; page 1 carries only unit 1."""
+    from docbuilder.render.simple_pages import plan_simple_pages
+    from docbuilder.templates._builtins.simple.render_pptx import (
+        _PAGE_SIZE,
+        _render_first_slide,
+    )
+    from docbuilder.templates.manifest import Margins
+    from pptx import Presentation
+    from pptx.util import Emu, Inches
+
+    diable_items = [
+        Block(role="ingredients", kind="list", text=f"item diable {i}", is_ordered_list=False)
+        for i in range(1, 4)
+    ]
+    moutarde_items = [
+        Block(role="ingredients", kind="list", text=f"item moutarde {i}", is_ordered_list=False)
+        for i in range(1, 4)
+    ]
+    blocks = [
+        Block(role="title", kind="text", text="Sauce pour fondue"),
+        Block(role="body", kind="text", text="RECETTE DE CAROLE"),
+        Block(role="title", kind="text", text="Sauce du Diable"),
+        Block(role="ingredients", kind="text", text="Ingrédients"),
+        *diable_items,
+        Block(role="steps", kind="text", text="Préparation"),
+        Block(role="steps", kind="list", text="Cuire.", is_ordered_list=True),
+        Block(role="title", kind="text", text="Sauce moutarde"),
+        Block(role="ingredients", kind="text", text="Ingrédients"),
+        *moutarde_items,
+    ]
+    recipe = _recipe(blocks)
+    recipe = recipe.model_copy(update={"page_hint": 2})
+    plan = plan_simple_pages(
+        recipe, margins=Margins(), page_size=_PAGE_SIZE, subrecipe_split={"r": 1}
+    )
+    prs = Presentation()
+    prs.slide_width = Inches(8.5)
+    prs.slide_height = Inches(11)
+    _render_first_slide(prs, recipe, plan.first, Margins())
+    slide = prs.slides[0]
+
+    def box_with(text: str):
+        return next(sh for sh in slide.shapes if sh.has_text_frame and text in sh.text_frame.text)
+
+    title_box = box_with("Sauce du Diable")
+    group_heading = box_with("Ingrédients")
+    # Full width, anchored above the group heading it introduces.
+    assert Emu(title_box.width).inches > 6.9
+    assert Emu(title_box.top) < Emu(group_heading.top)
+    # Page 1 carries only unit 1: the later units' content stays off it.
+    slide_text = " ".join(sh.text_frame.text for sh in slide.shapes if sh.has_text_frame)
+    assert "moutarde" not in slide_text
+    assert "Cuire." in slide_text

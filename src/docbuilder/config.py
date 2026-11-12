@@ -100,15 +100,24 @@ class TemplatesConfig(BaseModel):
     # numbering continuing. Keys are recipe_ids (file stems),
     # NFC-normalized.
     split_overrides: dict[str, int] = {}
+    # Per-recipe sub-recipe split ("Sauce pour fondue": one .docx holding
+    # several sub-recipes, each with its own Ingrédients/Préparation).
+    # Value = how many sub-recipe units the printed original's page 1
+    # carries; the rest moves whole to the continuation page(s) in source
+    # order. Takes precedence over ``split_overrides`` for the same
+    # recipe. Keys are recipe_ids (file stems), NFC-normalized.
+    subrecipe_split: dict[str, int] = {}
 
-    @field_validator("folders", "recipes", "note_full_width", "split_overrides", mode="before")
+    @field_validator(
+        "folders", "recipes", "note_full_width", "split_overrides", "subrecipe_split", mode="before"
+    )
     @classmethod
     def _normalize_keys(cls, value: object) -> object:
         if not isinstance(value, dict):
             return value
         return {unicodedata.normalize("NFC", k): v for k, v in value.items()}
 
-    @field_validator("split_overrides", mode="before")
+    @field_validator("split_overrides", "subrecipe_split", mode="before")
     @classmethod
     def _coerce_split_overrides(cls, value: object) -> object:
         if not isinstance(value, dict):
@@ -124,6 +133,26 @@ class TemplatesConfig(BaseModel):
             if count < 1:
                 raise ValueError(
                     f"split_overrides[{key!r}] must be >= 1 (steps on original page 1)"
+                )
+            coerced[key] = count
+        return coerced
+
+    @field_validator("subrecipe_split", mode="before")
+    @classmethod
+    def _coerce_subrecipe_split(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        coerced: dict[str, int] = {}
+        for key, entry in value.items():
+            try:
+                count = int(entry)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"subrecipe_split[{key!r}] must be a unit count, got {entry!r}"
+                ) from exc
+            if count < 1:
+                raise ValueError(
+                    f"subrecipe_split[{key!r}] must be >= 1 (units on original page 1)"
                 )
             coerced[key] = count
         return coerced

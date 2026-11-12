@@ -56,6 +56,15 @@ title_spacing = "all"
 [templates.split_overrides]
 "Gâteau aux carotteset ananas (2 pages)" = 4
 
+# Per-recipe sub-recipe split: sources holding several sub-recipes, each
+# with its own Ingrédients/Préparation cycle ("Sauce pour fondue" holds
+# Sauce du Diable, Sauce moutarde and Sauce douce). Value = how many
+# sub-recipe units the printed original's page 1 carries; the rest moves
+# whole to the "(suite)" page(s) in source order. Takes precedence over
+# split_overrides for the same recipe.
+[templates.subrecipe_split]
+"Sauce pour fondue (2 pages)" = 1
+
 # Typography tokens — chrome only.
 # These values override the built-in fallback defaults (Georgia in code).
 # They are applied ONLY to

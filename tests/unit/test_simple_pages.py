@@ -902,3 +902,212 @@ def test_pair_row_keeps_both_groups_on_page_1() -> None:
     heads = [g[0].text if g[0] else None for g in plan.first.ingredient_groups]
     assert heads == ["Ingrédients", "PARTIE 1", "PARTIE 2"]
     assert plan.first.side_by_side_pairs == ((1, 2),)
+
+
+# ---------------------------------------------------------------------------
+# Sub-recipe units (one source holding several sub-recipes, each with its
+# own Ingrédients/Préparation cycle — "Sauce pour fondue")
+# ---------------------------------------------------------------------------
+
+
+def _fondue_blocks() -> list[Block]:
+    """The 'Sauce pour fondue' shape: one recipe, three sub-recipes."""
+    diable_items = [
+        Block(role="ingredients", kind="list", text=f"item diable {i}", is_ordered_list=False)
+        for i in range(1, 10)
+    ]
+    moutarde_items = [
+        Block(role="ingredients", kind="list", text=f"item moutarde {i}", is_ordered_list=False)
+        for i in range(1, 4)
+    ]
+    douce_items = [
+        Block(role="ingredients", kind="list", text=f"item douce {i}", is_ordered_list=False)
+        for i in range(1, 4)
+    ]
+    return [
+        Block(role="title", kind="text", text="Sauce pour fondue"),
+        Block(role="body", kind="text", text="RECETTE DE CAROLE"),
+        Block(role="body", kind="text", text="Les 3 sauces populaires que je fais toujours."),
+        Block(role="title", kind="text", text="Sauce du Diable"),
+        Block(role="ingredients", kind="text", text="Ingrédients"),
+        *diable_items,
+        Block(role="steps", kind="text", text="Préparation"),
+        *(
+            Block(
+                role="steps",
+                kind="list",
+                text=f"Étape diable {i}.",
+                is_ordered_list=True,
+                numbering_ref="abs:1",
+            )
+            for i in range(1, 4)
+        ),
+        Block(role="title", kind="text", text="Sauce moutarde"),
+        Block(role="ingredients", kind="text", text="Ingrédients"),
+        *moutarde_items,
+        Block(role="title", kind="text", text="Sauce douce"),
+        Block(role="ingredients", kind="text", text="Ingrédients"),
+        *douce_items,
+        Block(role="steps", kind="text", text="Préparation"),
+        Block(
+            role="steps",
+            kind="list",
+            text="Bien mélanger.",
+            is_ordered_list=True,
+            numbering_ref="abs:2",
+        ),
+    ]
+
+
+def test_subrecipe_titles_segment_three_cycles() -> None:
+    """Sub-recipe titles split the source into one unit per cycle; the
+    recipe's own title/provenance/note stay the header."""
+    from docbuilder.render.simple_pages import subrecipe_segmentation
+
+    header, image, units, notes = subrecipe_segmentation(_recipe(_fondue_blocks()))
+    assert [b.text for b in header] == [
+        "Sauce pour fondue",
+        "RECETTE DE CAROLE",
+        "Les 3 sauces populaires que je fais toujours.",
+    ]
+    assert image is None
+    assert notes == []
+    assert [u.title.text if u.title else None for u in units] == [
+        "Sauce du Diable",
+        "Sauce moutarde",
+        "Sauce douce",
+    ]
+    assert [len(u.groups) for u in units] == [1, 1, 1]
+    assert [b.text for b in units[0].steps] == [
+        "Préparation",
+        "Étape diable 1.",
+        "Étape diable 2.",
+        "Étape diable 3.",
+    ]
+    assert units[1].steps == []
+    assert [b.text for b in units[2].steps] == ["Préparation", "Bien mélanger."]
+
+
+def test_recipe_main_title_never_opens_a_unit() -> None:
+    """A source title followed directly by a section never counts as a
+    sub-recipe title (no header content precedes it)."""
+    from docbuilder.render.simple_pages import subrecipe_segmentation
+
+    blocks = [
+        Block(role="title", kind="text", text="Ma recette"),
+        Block(role="ingredients", kind="text", text="Ingrédients"),
+        Block(role="ingredients", kind="list", text="farine", is_ordered_list=False),
+    ]
+    header, image, units, notes = subrecipe_segmentation(_recipe(blocks))
+    assert [b.text for b in header] == ["Ma recette"]
+    assert len(units) == 1
+    assert units[0].title is None
+    assert [(g[0].text if g[0] else None, [b.text for b in g[1]]) for g in units[0].groups] == [
+        ("Ingrédients", ["farine"])
+    ]
+
+
+def test_subrecipe_split_pins_the_original_page_turn() -> None:
+    """The pinned cut moves whole units: page 1 = header + the first
+    sub-recipe complete (title, group, its own steps), page 2 = the
+    remaining units in source order under the "(suite)" header."""
+    recipe = _recipe(_fondue_blocks(), page_hint=2)
+    plan = plan_simple_pages(recipe, margins=Margins(), page_size=_PAGE, subrecipe_split={"r": 1})
+    assert plan.page_count == 2
+
+    # Page 1: header + unit 1 whole. The sub-recipe title anchors above
+    # the unit's first ingredient group.
+    assert [b.text for b in plan.first.header_blocks] == [
+        "Sauce pour fondue",
+        "RECETTE DE CAROLE",
+        "Les 3 sauces populaires que je fais toujours.",
+    ]
+    assert [(g, t.text) for g, t in plan.first.unit_titles] == [(0, "Sauce du Diable")]
+    heads = [g[0].text if g[0] else None for g in plan.first.ingredient_groups]
+    assert heads == ["Ingrédients"]
+    assert [b.text for b in plan.first.steps_blocks] == [
+        "Préparation",
+        "Étape diable 1.",
+        "Étape diable 2.",
+        "Étape diable 3.",
+    ]
+
+    # Page 2: the remaining units whole, in source order — each with its
+    # own title, group and preparation.
+    cont = [b.text for b in plan.continuations[0].blocks]
+    assert cont == [
+        "Sauce moutarde",
+        "Ingrédients",
+        "item moutarde 1",
+        "item moutarde 2",
+        "item moutarde 3",
+        "Sauce douce",
+        "Ingrédients",
+        "item douce 1",
+        "item douce 2",
+        "item douce 3",
+        "Préparation",
+        "Bien mélanger.",
+    ]
+    # Diable's count rides across the break, but its ref only matches its
+    # own list: the continuation's "Bien mélanger." restarts at 1.
+    assert plan.continuations[0].ordered_start == 3
+    assert plan.continuations[0].ordered_start_ref == "abs:1"
+
+
+def test_subrecipe_split_needs_a_page_hint() -> None:
+    """The pin only applies to a recipe the original print laid over
+    pages; without the "(N pages)" marker the single-page layout stands."""
+    recipe = _recipe(_fondue_blocks())
+    plan = plan_simple_pages(recipe, margins=Margins(), page_size=_PAGE, subrecipe_split={"r": 1})
+    assert plan.page_count == 1
+
+
+def test_subrecipe_split_without_subrecipe_titles_falls_back() -> None:
+    """A source with no sub-recipe titles ignores the pin (a warning, not
+    a crash): the natural planning stands."""
+    steps = _long_steps(6)
+    recipe = _recipe(steps, page_hint=2)
+    plan_pinned = plan_simple_pages(
+        recipe, margins=Margins(), page_size=_PAGE, subrecipe_split={"r": 1}
+    )
+    plan_natural = plan_simple_pages(recipe, margins=Margins(), page_size=_PAGE)
+    assert plan_pinned.page_count == plan_natural.page_count
+
+
+def test_subrecipe_split_takes_precedence_over_split_overrides() -> None:
+    """When both pins match a recipe, the sub-recipe cut wins: page 1
+    carries the whole first unit (all 3 of Diable's steps), not the
+    step-count override's cut."""
+    recipe = _recipe(_fondue_blocks(), page_hint=2)
+    plan = plan_simple_pages(
+        recipe,
+        margins=Margins(),
+        page_size=_PAGE,
+        split_overrides={"r": 2},
+        subrecipe_split={"r": 1},
+    )
+    assert [b.text for b in plan.first.steps_blocks if b.kind == "list"] == [
+        "Étape diable 1.",
+        "Étape diable 2.",
+        "Étape diable 3.",
+    ]
+    # Every planned page keeps whole units: moutarde/douce never split.
+    cont_texts = [b.text for b in plan.continuations[0].blocks]
+    assert cont_texts.index("Sauce moutarde") < cont_texts.index("Sauce douce")
+
+
+def test_subrecipe_split_beyond_the_units_warns_and_keeps_all() -> None:
+    """A cut larger than the unit count plans everything onto page 1
+    (the continuation list is empty, not a crash)."""
+    recipe = _recipe(_fondue_blocks(), page_hint=2)
+    plan = plan_simple_pages(recipe, margins=Margins(), page_size=_PAGE, subrecipe_split={"r": 9})
+    assert plan.page_count == 1
+    assert plan.continuations == []
+    heads = [g[0].text if g[0] else None for g in plan.first.ingredient_groups]
+    assert heads == ["Ingrédients", "Ingrédients", "Ingrédients"]
+    assert [(g, t.text) for g, t in plan.first.unit_titles] == [
+        (0, "Sauce du Diable"),
+        (1, "Sauce moutarde"),
+        (2, "Sauce douce"),
+    ]

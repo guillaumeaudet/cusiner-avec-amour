@@ -90,6 +90,7 @@ def render_html(
         page_size=page_size,
         split=ctx.config.templates.split,
         split_overrides=dict(ctx.config.templates.split_overrides),
+        subrecipe_split=dict(ctx.config.templates.subrecipe_split),
     )
 
     for continuation in plan.continuations:
@@ -156,7 +157,7 @@ def _render_first_page(
         )
 
     ingredients_html = _ingredients_html(
-        first.ingredient_groups, image_base, first.side_by_side_pairs
+        first.ingredient_groups, image_base, first.side_by_side_pairs, first.unit_titles
     )
     steps_heading_html = _steps_heading_html(first.steps_blocks, "Préparation")
     # An empty steps section renders nothing (a header-only page 1 shows no
@@ -205,6 +206,7 @@ def _ingredients_html(
     ingredient_groups: list[tuple[Block | None, list[Block]]],
     image_base: str = "",
     pairs: tuple[tuple[int, int], ...] = (),
+    unit_titles: tuple[tuple[int, Block], ...] = (),
 ) -> str:
     """Render every ingredient group as its heading plus its own list box.
 
@@ -220,9 +222,14 @@ def _ingredients_html(
     a ``.recipe-ingredient-pair`` flex row of two half-width
     ``.recipe-ingredient-group`` columns — heading on top, items in a
     single column (not the full-width re-flowed bullet split).
+
+    ``unit_titles`` anchors sub-recipe titles ("Sauce du Diable" in
+    "Sauce pour fondue"): each renders as a full-width source-formatted
+    heading above its unit's first ingredient group.
     """
     fallback_heading = f'<h2 class="recipe-section-heading">{html.escape("Ingrédients")}</h2>'
     pair_by_left = {left: right for left, right in pairs}
+    title_by_group = {g: t for g, t in unit_titles}
 
     def _group_html(heading: Block | None, items: list[Block], g_idx: int) -> str:
         if heading is not None:
@@ -242,6 +249,9 @@ def _ingredients_html(
     sections: list[str] = []
     g_idx = 0
     while g_idx < len(ingredient_groups):
+        anchor = title_by_group.get(g_idx)
+        if anchor is not None:
+            sections.append(html_blocks([anchor], image_base=image_base).strip())
         if g_idx in pair_by_left:
             heading, items = ingredient_groups[g_idx]
             r_heading, r_items = ingredient_groups[pair_by_left[g_idx]]
