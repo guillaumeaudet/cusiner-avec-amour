@@ -6,6 +6,7 @@ A continuation page keeps the page-1 look for moved ingredient groups
 
 from pathlib import Path
 
+import pytest
 from pptx.util import Emu
 
 from docbuilder.ir.models import Block, Recipe
@@ -172,3 +173,39 @@ def test_html_flow_carries_start_ref_to_the_next_segment() -> None:
     html = html_continuation_flow(plan)
     assert '<ol start="6">' in html
     assert '<ol start="7">' in html
+
+
+def test_pptx_subrecipe_title_gets_the_page1_row_gap() -> None:
+    """A sub-recipe title on a "(suite)" page renders as the page-1 title
+    row: the "Ingrédients" heading it introduces sits 0.5in below the
+    title's top — the same gap page 1 shows ("Sauce moutarde" and
+    "Sauce douce" in "Sauce pour fondue"), never butt against the text."""
+    from pptx import Presentation
+
+    blocks = [
+        Block(kind="text", role="title", text="Sauce moutarde"),
+        Block(kind="text", role="ingredients", text="Ingrédients"),
+        Block(kind="list", role="ingredients", text="mayonnaise"),
+        Block(kind="text", role="title", text="Sauce douce"),
+        Block(kind="text", role="ingredients", text="Ingrédients"),
+        Block(kind="list", role="ingredients", text="ketchup"),
+    ]
+    plan = ContinuationPagePlan(blocks=blocks, ordered_start=0, page_index=1)
+    prs = Presentation()
+    prs.slide_width = Emu(9144000)  # 10 in
+    prs.slide_height = Emu(9144000)
+    pptx_continuation_slide(_recipe(), plan, prs, Margins(), (10.0, 10.0))
+
+    boxes = [shape for shape in prs.slides[0].shapes if shape.has_text_frame]
+    texts = [shape.text_frame.text for shape in boxes]
+    moutarde = boxes[texts.index("Sauce moutarde")]
+    douce = boxes[texts.index("Sauce douce")]
+    ing_boxes = [boxes[i] for i, t in enumerate(texts) if t == "Ingrédients"]
+    ing1, ing2 = ing_boxes
+
+    # Both titles render as the fixed full-width row, with the heading
+    # exactly one row below the title's top (title box 0.35in + 0.15in gap).
+    row = 0.5
+    for title, following in ((moutarde, ing1), (douce, ing2)):
+        assert Emu(following.top).inches - Emu(title.top).inches == pytest.approx(row, abs=0.01)
+        assert Emu(title.width).inches > 6.0  # full width, like page 1

@@ -304,7 +304,9 @@ class SubRecipeUnit:
         """
         height = 0.0
         if self.title is not None:
-            height += block_height_in(self.title, content_w)
+            # The continuation renderer shows the title as a fixed
+            # full-width row (page-1 look), not the raw block estimate.
+            height += _ING_HEADING_ROW_IN + 0.05
         for heading, items in self.groups:
             height += _source_group_height_in(heading, items, content_w) + _ING_GROUP_GAP_IN
         steps = [b for b in self.steps if not _is_empty_text_block(b)]

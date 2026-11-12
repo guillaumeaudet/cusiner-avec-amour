@@ -182,6 +182,22 @@ def pptx_continuation_slide(
     y = cy + _SUITE_HEADER_IN
     for s_idx, segment in enumerate(segments):
         if not segment.is_ingredients:
+            # A sub-recipe title ("Sauce moutarde" in "Sauce pour fondue")
+            # renders as the page-1 title row: a full-width heading box
+            # advanced by the same 0.5in the page-1 renderer uses, so the
+            # gap between the title and the "Ingrédients" heading it
+            # introduces matches page 1 exactly (the plain flow box would
+            # butt the next segment against the title text, at whatever
+            # height the title block's own estimate gives).
+            if (
+                len(segment.blocks) == 1
+                and segment.blocks[0].role == "title"
+                and segment.blocks[0].text.strip()
+            ):
+                block = segment.blocks[0]
+                _section_heading_box(slide, block, block.text, y, cw, cx)
+                y += _ING_HEADING_ROW_IN + 0.05
+                continue
             height = flow_height_in(segment.blocks, cw)
             if height <= 0.0:
                 continue
