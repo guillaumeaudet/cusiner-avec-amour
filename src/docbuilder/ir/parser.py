@@ -590,6 +590,62 @@ def _section_turns(doc: _Document) -> dict[Any, bool]:
     return turns
 
 
+def _section_columns(sect_pr: Any) -> int:
+    """How many columns the section ended by ``sect_pr`` flows in.
+
+    OOXML records the count in ``w:cols/@w:num``; when Word omitted the
+    attribute (columns implied by ``w:col`` children alone) the child
+    count is the count. Anything unreadable falls back to one column.
+    """
+    try:
+        cols = sect_pr.find(qn("w:cols"))
+        if cols is None:
+            return 1
+        num = cols.get(qn("w:num"))
+        if num:
+            return int(num)
+        return max(1, len(cols.findall(qn("w:col"))))
+    except (AttributeError, TypeError, ValueError):
+        return 1
+
+
+def _paragraph_sections(doc: _Document) -> list[tuple[int, int]]:
+    """``(section index, column count)`` per paragraph, in document order.
+
+    A section's properties live in the sectPr that ENDS it: paragraphs up
+    through the first inline sectPr belong to section 0 (columns from that
+    sectPr), the next run of paragraphs to section 1, and the tail after
+    the last inline sectPr to the body-level final section. The corpus's
+    two-column ingredient sections are exactly such an inline
+    ``continuous`` sectPr, so this is where the parser can see which
+    blocks the source set in columns.
+    """
+    boundaries: list[Any] = []
+    for paragraph in doc.paragraphs:
+        p_pr = paragraph._element.find(qn("w:pPr"))
+        boundaries.append(p_pr.find(qn("w:sectPr")) if p_pr is not None else None)
+    final = doc.element.body.find(qn("w:sectPr"))
+    ordered = [sect for sect in boundaries if sect is not None] + (
+        [final] if final is not None else []
+    )
+    metas: list[tuple[int, int]] = []
+    section_idx = 0
+    for i, sect in enumerate(boundaries):
+        if sect is not None:
+            metas.append((section_idx, _section_columns(sect)))
+            section_idx += 1
+        else:
+            # Tail paragraphs after the last inline sectPr flow in the
+            # body-level final section (its columns, or one column when
+            # the document carries no sectPr at all).
+            if ordered:
+                tail = ordered[min(section_idx, len(ordered) - 1)]
+                metas.append((section_idx, _section_columns(tail)))
+            else:
+                metas.append((section_idx, 1))
+    return metas
+
+
 def _blocks_from_tables(doc: Any) -> list[Block]:
     """Degrade every table cell to a plain text body block (D-14)."""
     blocks: list[Block] = []
@@ -849,6 +905,7 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
     # (whitespace) paragraphs so a break-only line still turns the page.
     pending_break = False
     section_turns = _section_turns(doc)
+    paragraph_sections = _paragraph_sections(doc)
 
     for paragraph in doc.paragraphs:
         text = paragraph.text
@@ -861,6 +918,11 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
             active_role = inferred
 
         para_props = resolver.effective_paragraph_props(paragraph)
+        # Which source section laid this paragraph out, and in how many
+        # columns (blocks built later — images, table cells — carry the
+        # defaults). Render-side pairing of side-by-side ingredient groups
+        # reads these two fields off the IR.
+        para_section, para_columns = paragraph_sections[len(blocks)]
         block = Block(
             kind="text",
             role=inferred,
@@ -873,6 +935,8 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
             space_after_pt=para_props.get("space_after_pt"),
             line_spacing=para_props.get("line_spacing"),
             line_spacing_exact_pt=para_props.get("line_spacing_exact_pt"),
+            source_section=para_section,
+            source_columns=para_columns,
         )
 
         is_list, is_ordered, numbering_ref = _list_kind(paragraph, numbering_refs)

@@ -233,10 +233,36 @@ def _render_first_slide(
     # then "Ingrédients de la vinaigrette") renders each group with its own
     # heading centered across the full width, followed by its items in two
     # columns; the next group starts below the previous one.
+    #
+    # Side-by-side pairs (planner: groups whose heading AND items share one
+    # multi-column source section — "PARTIE 1" | "PARTIE 2" in "Pain blanc
+    # maison") render as one row of two half-width columns: each column
+    # carries its group's heading (source formatting, Word centers it in
+    # the half page) and its items in a single bullet column, exactly what
+    # the source's two-column continuous section shows.
     groups = first.ingredient_groups
+    pair_right_of = {left: right for left, right in first.side_by_side_pairs}
     y = ingredients_y
     if groups:
-        for g_idx, (g_heading, g_items) in enumerate(groups):
+        g_idx = 0
+        while g_idx < len(groups):
+            g_heading, g_items = groups[g_idx]
+            if g_idx in pair_right_of:
+                r_heading, r_items = groups[pair_right_of[g_idx]]
+                col_width = (cw - 0.3) / 2
+                columns = []
+                for heading, items in ((g_heading, g_items), (r_heading, r_items)):
+                    blocks = [b for b in items if not _is_empty_text_block(b)]
+                    if heading is not None:
+                        blocks.insert(0, heading)
+                    columns.append(blocks)
+                row_h = max(flow_height_in(blocks, col_width) for blocks in columns) + 0.15
+                for c_idx, blocks in enumerate(columns):
+                    x = cx + c_idx * (col_width + 0.3)
+                    _bullet_column(slide, x, y, col_width, row_h, blocks)
+                y += row_h + 0.2
+                g_idx += 2
+                continue
             if g_heading is not None or g_items:
                 if g_idx == 0:
                     # First heading is synthesized when the source has none.
@@ -255,6 +281,7 @@ def _render_first_slide(
                     _bullet_column(slide, cx + col_width + 0.3, y, col_width, col_h, right_items)
                     y += col_h
             y += 0.2
+            g_idx += 1
         steps_y = y + 0.05
     else:
         # No ingredient group: no reserved empty ingredient region —

@@ -104,3 +104,19 @@ def test_blocks_for_accessor() -> None:
     )
     assert len(recipe.blocks_for("ingredients")) == 1
     assert recipe.blocks_for("notes") == []
+
+
+def test_ingredient_part_heading() -> None:
+    """Standalone "PARTIE n" lines start an ingredient sub-list group."""
+    from docbuilder.ir.section_role import is_ingredient_part_heading
+
+    assert is_ingredient_part_heading("PARTIE 1")
+    assert is_ingredient_part_heading("PARTIE 2")
+    assert is_ingredient_part_heading("Partie 3")
+    assert is_ingredient_part_heading("  partie 1  ")
+    assert not is_ingredient_part_heading("Ingrédients")
+    assert not is_ingredient_part_heading("PARTIE")
+    assert not is_ingredient_part_heading("partie de nos beaux souvenirs")
+    assert not is_ingredient_part_heading("½ tasse d'eau tiède")
+    assert not is_ingredient_part_heading("")
+    assert not is_ingredient_part_heading(None)

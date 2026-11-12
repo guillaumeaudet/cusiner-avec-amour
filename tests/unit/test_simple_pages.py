@@ -784,3 +784,121 @@ def test_split_override_beyond_the_ordered_steps_stays_natural() -> None:
         plan.page_count == plan_simple_pages(recipe, margins=Margins(), page_size=_PAGE).page_count
     )
     assert plan.page_count >= 2
+
+
+# ---------------------------------------------------------------------------
+# Side-by-side ingredient pairs (one multi-column source section spanning
+# two titled lists — "PARTIE 1" | "PARTIE 2" in "Pain blanc maison")
+# ---------------------------------------------------------------------------
+
+
+def _partie_blocks(
+    part_headings: list[str],
+    items_per_part: list[int],
+    *,
+    section: int = 1,
+    columns: int = 2,
+) -> list[Block]:
+    """One ingredients section: a full-width heading, then the "PARTIE n"
+    groups — every PARTIE heading and item laid out by the same
+    ``columns``-column source section."""
+    blocks = [Block(role="ingredients", kind="text", text="Ingrédients")]
+    for heading, count in zip(part_headings, items_per_part):
+        blocks.append(
+            Block(
+                role="ingredients",
+                kind="text",
+                text=heading,
+                source_section=section,
+                source_columns=columns,
+            )
+        )
+        blocks.extend(
+            Block(
+                role="ingredients",
+                kind="list",
+                text=f"{heading.lower()} ingrédient {i}",
+                is_ordered_list=False,
+                source_section=section,
+                source_columns=columns,
+            )
+            for i in range(1, count + 1)
+        )
+    return blocks
+
+
+def test_partie_headings_split_groups_without_fusion() -> None:
+    """ "PARTIE n" titles start their own groups: "PARTIE 2" is never fused
+    into the previous list item, and neither title is dropped."""
+    from docbuilder.render.simple_pages import ingredient_groups_for_recipe
+
+    blocks = [
+        Block(role="ingredients", kind="text", text="Ingrédients"),
+        Block(role="ingredients", kind="text", text="PARTIE 1"),
+        Block(role="ingredients", kind="list", text="eau tiède", is_ordered_list=False),
+        Block(role="ingredients", kind="text", text="PARTIE 2"),
+        Block(role="ingredients", kind="list", text="farine", is_ordered_list=False),
+    ]
+    recipe = _recipe(blocks)
+    groups = ingredient_groups_for_recipe(recipe)
+    assert [(g[0].text if g[0] else None, [b.text for b in g[1]]) for g in groups] == [
+        ("Ingrédients", []),
+        ("PARTIE 1", ["eau tiède"]),
+        ("PARTIE 2", ["farine"]),
+    ]
+
+
+def test_pair_rows_pair_groups_sharing_one_multicolumn_section() -> None:
+    """Adjacent groups whose heading AND items share one multi-column
+    section pair up; groups in different multi-column sections (the
+    corpus's "Ingrédients Gâteau" / "Ingrédients Glace" shape) stack."""
+    from docbuilder.render.simple_pages import (
+        ingredient_groups_for_recipe,
+        ingredient_pair_rows,
+    )
+
+    recipe = _recipe(_partie_blocks(["PARTIE 1", "PARTIE 2"], [3, 6]))
+    groups = ingredient_groups_for_recipe(recipe)
+    assert ingredient_pair_rows(groups) == ((1, 2),)
+
+    # Same column count, but each group in its OWN section: no pair.
+    blocks = [
+        Block(role="ingredients", kind="text", text="Ingrédients Gâteau"),
+        Block(
+            role="ingredients",
+            kind="list",
+            text="farine",
+            is_ordered_list=False,
+            source_section=1,
+            source_columns=2,
+        ),
+        Block(role="ingredients", kind="text", text="Ingrédients Glace"),
+        Block(
+            role="ingredients",
+            kind="list",
+            text="beurre",
+            is_ordered_list=False,
+            source_section=2,
+            source_columns=2,
+        ),
+    ]
+    groups = ingredient_groups_for_recipe(_recipe(blocks))
+    assert ingredient_pair_rows(groups) == ()
+
+
+def test_pair_row_keeps_both_groups_on_page_1() -> None:
+    """A split plan moves the pair as one row: both groups stay on page 1
+    with their side-by-side indices, or neither does."""
+    recipe = _recipe(
+        [
+            Block(role="title", kind="text", text="Pain blanc maison"),
+            *_partie_blocks(["PARTIE 1", "PARTIE 2"], [3, 6]),
+            *_long_steps(16),
+        ],
+        page_hint=2,
+    )
+    plan = plan_simple_pages(recipe, margins=Margins(), page_size=_PAGE)
+    # Both groups rode on page 1 as one side-by-side row.
+    heads = [g[0].text if g[0] else None for g in plan.first.ingredient_groups]
+    assert heads == ["Ingrédients", "PARTIE 1", "PARTIE 2"]
+    assert plan.first.side_by_side_pairs == ((1, 2),)

@@ -91,3 +91,65 @@ def test_empty_spacer_text_blocks_are_ignored() -> None:
     groups = _ingredient_groups(recipe)
     assert len(groups) == 1
     assert [b.text for b in groups[0][1]] == ["sel"]
+
+
+def test_side_by_side_pair_two_half_width_columns() -> None:
+    """A planner pair renders as two half-width titled columns on one row:
+    each box carries its group's heading and its own items only."""
+    from docbuilder.render.simple_pages import plan_simple_pages
+    from docbuilder.templates._builtins.simple.render_pptx import (
+        _PAGE_SIZE,
+        _render_first_slide,
+    )
+    from docbuilder.templates.manifest import Margins
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    def col_blocks(section: int, columns: int = 2):
+        return dict(source_section=section, source_columns=columns)
+
+    blocks = [
+        Block(role="title", kind="text", text="Pain blanc maison", runs=[]),
+        Block(role="ingredients", kind="text", text="Ingrédients"),
+        Block(role="ingredients", kind="text", text="PARTIE 1", **col_blocks(1)),
+        Block(
+            role="ingredients",
+            kind="list",
+            text="eau tiède",
+            is_ordered_list=False,
+            **col_blocks(1),
+        ),
+        Block(role="ingredients", kind="text", text="PARTIE 2", **col_blocks(1)),
+        Block(
+            role="ingredients",
+            kind="list",
+            text="farine",
+            is_ordered_list=False,
+            **col_blocks(1),
+        ),
+        Block(role="steps", kind="text", text="Préparation"),
+        Block(role="steps", kind="list", text="mélanger", is_ordered_list=True),
+    ]
+    recipe = _recipe(blocks)
+    plan = plan_simple_pages(recipe, margins=Margins(), page_size=_PAGE_SIZE)
+    prs = Presentation()
+    prs.slide_width = Inches(8.5)
+    prs.slide_height = Inches(11)
+    _render_first_slide(prs, recipe, plan.first, Margins())
+    slide = prs.slides[0]
+
+    def box_with(text: str):
+        return next(sh for sh in slide.shapes if sh.has_text_frame and text in sh.text_frame.text)
+
+    left, right = box_with("PARTIE 1"), box_with("PARTIE 2")
+    # Same row (top), same half width, left column starts at the content edge.
+    from pptx.util import Emu
+
+    assert Emu(left.top) == Emu(right.top)
+    assert abs(Emu(left.width).inches - Emu(right.width).inches) < 0.01
+    assert Emu(left.width).inches < Emu(right.left - left.left).inches
+    # Each column carries only its own group.
+    assert "farine" not in left.text_frame.text
+    assert "eau tiède" not in right.text_frame.text
+    assert "PARTIE 1" in left.text_frame.text and "eau tiède" in left.text_frame.text
+    assert "PARTIE 2" in right.text_frame.text and "farine" in right.text_frame.text

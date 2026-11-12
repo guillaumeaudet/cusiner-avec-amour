@@ -86,6 +86,17 @@ class Block(BaseModel):
     # page-break run (Ctrl+Enter). The split planner turns the page here
     # when reproducing the source's own pagination.
     page_break_before: bool = False
+    # Source layout metadata: which OOXML section laid this block out, and
+    # in how many columns. Paragraph-derived blocks carry their section's
+    # index (the inline sectPr boundary order) and that section's
+    # ``w:cols`` count; images, degraded tables and synthetic blocks carry
+    # the defaults. The simple layout uses them to re-pair ingredient
+    # groups the source set side by side in one multi-column continuous
+    # section ("PARTIE 1" | "PARTIE 2" in "Pain blanc maison") — groups in
+    # DIFFERENT multi-column sections keep stacking, as the corpus's other
+    # multi-list recipes do.
+    source_section: int = -1
+    source_columns: int = 1
 
 
 class SourcePage(BaseModel, frozen=True):

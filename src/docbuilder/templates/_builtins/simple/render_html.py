@@ -155,7 +155,9 @@ def _render_first_page(
             image_base=image_base,
         )
 
-    ingredients_html = _ingredients_html(first.ingredient_groups, image_base)
+    ingredients_html = _ingredients_html(
+        first.ingredient_groups, image_base, first.side_by_side_pairs
+    )
     steps_heading_html = _steps_heading_html(first.steps_blocks, "Préparation")
     # An empty steps section renders nothing (a header-only page 1 shows no
     # orphaned "Préparation" heading); a heading-only steps section keeps
@@ -202,6 +204,7 @@ def _render_first_page(
 def _ingredients_html(
     ingredient_groups: list[tuple[Block | None, list[Block]]],
     image_base: str = "",
+    pairs: tuple[tuple[int, int], ...] = (),
 ) -> str:
     """Render every ingredient group as its heading plus its own list box.
 
@@ -211,16 +214,53 @@ def _ingredients_html(
     ``.recipe-ingredients`` box, the next group following below — several
     source ingredient lists ("Ingrédients Gâteau" / "Ingrédients Glace")
     never merge into one anonymous list whose sub-headings vanish.
+
+    ``pairs`` carries the groups the source set side by side in one
+    multi-column section ("PARTIE 1" | "PARTIE 2"): each pair renders as
+    a ``.recipe-ingredient-pair`` flex row of two half-width
+    ``.recipe-ingredient-group`` columns — heading on top, items in a
+    single column (not the full-width re-flowed bullet split).
     """
     fallback_heading = f'<h2 class="recipe-section-heading">{html.escape("Ingrédients")}</h2>'
+    pair_by_left = {left: right for left, right in pairs}
+
+    def _group_html(heading: Block | None, items: list[Block], g_idx: int) -> str:
+        if heading is not None:
+            heading_html = html_blocks([heading]).strip()
+        elif not items:
+            return ""
+        else:
+            heading_html = fallback_heading if g_idx == 0 else ""
+        list_blocks = [block for block in items if block.kind == "list" or block.text.strip()]
+        if list_blocks:
+            return (
+                f'{heading_html}\n  <div class="recipe-ingredients recipe-ingredients-column">\n    '
+                f"{html_blocks(list_blocks, image_base=image_base)}\n  </div>"
+            )
+        return heading_html
+
     sections: list[str] = []
-    for g_idx, (heading, items) in enumerate(ingredient_groups):
+    g_idx = 0
+    while g_idx < len(ingredient_groups):
+        if g_idx in pair_by_left:
+            heading, items = ingredient_groups[g_idx]
+            r_heading, r_items = ingredient_groups[pair_by_left[g_idx]]
+            left = _group_html(heading, items, g_idx)
+            right = _group_html(r_heading, r_items, pair_by_left[g_idx])
+            sections.append(
+                f'<div class="recipe-ingredient-pair">\n    <div class="recipe-ingredient-group">\n    '
+                f'{left}\n    </div>\n    <div class="recipe-ingredient-group">\n    {right}\n    </div>\n  </div>'
+            )
+            g_idx += 2
+            continue
+        heading, items = ingredient_groups[g_idx]
         if heading is not None:
             heading_html = html_blocks([heading]).strip()
         else:
             # A headingless group with no content renders nothing, like
             # the slide layout skips it.
             if not items:
+                g_idx += 1
                 continue
             heading_html = fallback_heading if g_idx == 0 else ""
         list_blocks = [block for block in items if block.kind == "list"]
@@ -234,6 +274,7 @@ def _ingredients_html(
             # no items); a headingless empty group renders nothing, like the
             # slide layout skips it.
             sections.append(heading_html)
+        g_idx += 1
     return "\n  ".join(sections)
 
 

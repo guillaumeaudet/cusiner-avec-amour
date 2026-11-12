@@ -125,6 +125,29 @@ def is_provenance_line(text: str | None) -> bool:
     return folded.startswith("recette") and len(stripped) < _PROVENANCE_MAX_CHARS
 
 
+# Standalone "PARTIE 1" / "PARTIE 2" lines: titles of sub-lists inside one
+# ingredients section. "Pain blanc maison" splits its ingredients into two
+# titled parts, which the source sets side by side in one two-column
+# continuous section — matched on accent-folded text like every other
+# heading in this module.
+_PART_HEADING_RE = re.compile(r"^partie\s*\d+$")
+
+
+def is_ingredient_part_heading(text: str | None) -> bool:
+    """True when ``text`` is a standalone "PARTIE n" ingredient sub-list title.
+
+    A "PARTIE n" line starts an ingredient group the same way an
+    "Ingrédients …" heading does, but matches nothing in
+    :func:`infer_role` (its leading token "partie" is not a section
+    synonym), so without this matcher the group splitter would treat the
+    line as body text — fusing "PARTIE 2" into the previous list item and
+    dropping "PARTIE 1" from the rendered lists.
+    """
+    if not text:
+        return False
+    return bool(_PART_HEADING_RE.match(_normalize(text)))
+
+
 def contains_provenance_line(text: str | None) -> bool:
     """True when any soft-break-separated line of ``text`` is provenance.
 

@@ -59,3 +59,32 @@ def test_steps_fallback_heading() -> None:
     assert _steps_heading_html(steps, "Préparation") == (
         '<h2 class="recipe-section-heading">Préparation</h2>'
     )
+
+
+def test_side_by_side_pair_renders_two_half_width_groups() -> None:
+    """A source pair ("PARTIE 1" | "PARTIE 2" in one two-column section)
+    renders as one flex row of two titled single-column groups."""
+    partie1 = [
+        Block(role="ingredients", kind="list", text="eau tiède", is_ordered_list=False),
+        Block(role="ingredients", kind="list", text="sucre", is_ordered_list=False),
+    ]
+    partie2 = [
+        Block(role="ingredients", kind="list", text="farine", is_ordered_list=False),
+    ]
+    html = _ingredients_html(
+        [
+            (Block(role="ingredients", kind="text", text="Ingrédients"), []),
+            (Block(role="ingredients", kind="text", text="PARTIE 1"), partie1),
+            (Block(role="ingredients", kind="text", text="PARTIE 2"), partie2),
+        ],
+        pairs=((1, 2),),
+    )
+    assert html.count('<div class="recipe-ingredient-pair">') == 1
+    assert html.count('<div class="recipe-ingredient-group">') == 2
+    # The pair's lists render single-column, not the full-width bullet split.
+    assert html.count('class="recipe-ingredients recipe-ingredients-column"') == 2
+    # The headingless "Ingrédients" group stays full width above the pair.
+    assert html.index("Ingrédients") < html.index("recipe-ingredient-pair")
+    left, right = html.split("recipe-ingredient-group")[1:3]
+    assert "PARTIE 1" in left and "eau tiède" in left and "farine" not in left
+    assert "PARTIE 2" in right and "farine" in right and "eau tiède" not in right

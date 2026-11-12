@@ -125,6 +125,25 @@ img.left {
   padding-left: 1.2rem;
 }
 
+/* Side-by-side ingredient pairs: the source set both lists in one
+   two-column Word section ("PARTIE 1" | "PARTIE 2"), each list with its
+   own title atop a half-width column — items stay in a single column
+   (no re-flowed bullet split) inside the half width. */
+.recipe-ingredient-pair {
+  display: flex;
+  gap: 1.5rem;
+  align-items: flex-start;
+}
+
+.recipe-ingredient-pair .recipe-ingredient-group {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.recipe-ingredient-pair .recipe-ingredients {
+  column-count: 1;
+}
+
 .recipe-steps ol,
 .recipe-steps ul {
   padding-left: 1.5rem;

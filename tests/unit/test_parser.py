@@ -1033,3 +1033,72 @@ def test_parse_whitespace_only_block_collapses_to_empty(tmp_path: Path) -> None:
     recipe = _parse(tmp_path, doc)
     assert recipe.blocks[0].text == ""
     assert [r.text for r in recipe.blocks[0].runs] == [""]
+
+
+def _add_two_col_sect_pr(paragraph, type_val: str = "continuous") -> None:
+    """Append an inline two-column ``w:sectPr`` (ends a 2-column section)."""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    sect = OxmlElement("w:sectPr")
+    element = OxmlElement("w:type")
+    element.set(qn("w:val"), type_val)
+    sect.append(element)
+    cols = OxmlElement("w:cols")
+    cols.set(qn("w:num"), "2")
+    sect.append(cols)
+    paragraph._p.get_or_add_pPr().append(sect)
+
+
+def test_source_section_metadata_tracks_columns(tmp_path: Path) -> None:
+    """Each block carries its source section's index and column count.
+
+    The corpus shape ("Pain blanc maison"): a single-column header section,
+    a continuous TWO-column ingredient section spanning both "PARTIE n"
+    lists, then the single-column steps tail.
+    """
+    doc = Document()
+    doc.add_paragraph("Pain blanc maison")
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph()  # empty paragraph closes the single-column header section
+    _add_sect_pr(doc.paragraphs[-1], "continuous")
+    doc.add_paragraph("PARTIE 1")
+    doc.add_paragraph("farine", style="List Bullet")
+    doc.add_paragraph("PARTIE 2")
+    doc.add_paragraph("sucre", style="List Bullet")
+    _add_two_col_sect_pr(doc.paragraphs[-1])
+    doc.add_paragraph("Préparation")
+    doc.add_paragraph("mélanger", style="List Bullet")
+
+    recipe = _parse(tmp_path, doc)
+    by_text = {b.text: b for b in recipe.blocks if b.text}
+    header = by_text["Pain blanc maison"]
+    ingredients = by_text["Ingrédients"]
+    partie_1 = by_text["PARTIE 1"]
+    partie_2 = by_text["PARTIE 2"]
+    farine = by_text["farine"]
+    sucre = by_text["sucre"]
+    preparation = by_text["Préparation"]
+
+    # Header + "Ingrédients" live in the first (single-column) section.
+    assert header.source_section == 0 and header.source_columns == 1
+    assert ingredients.source_section == 0 and ingredients.source_columns == 1
+    # Both PARTIE groups share the second section — two columns.
+    assert partie_1.source_section == 1 and partie_1.source_columns == 2
+    assert partie_2.source_section == 1 and partie_2.source_columns == 2
+    assert farine.source_section == 1 and farine.source_columns == 2
+    assert sucre.source_section == 1 and sucre.source_columns == 2
+    # The steps tail flows in the body-level final section again.
+    assert preparation.source_section == 2 and preparation.source_columns == 1
+
+
+def test_source_section_metadata_defaults_without_sections(tmp_path: Path) -> None:
+    """A document with no inline sectPr carries the defaults."""
+    doc = Document()
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("sel", style="List Bullet")
+
+    recipe = _parse(tmp_path, doc)
+    by_text = {b.text: b for b in recipe.blocks if b.text}
+    assert by_text["Ingrédients"].source_section == 0
+    assert by_text["Ingrédients"].source_columns == 1

@@ -40,7 +40,9 @@
       "space_after_pt": 10.0,
       "line_spacing": 1.15,
       "line_spacing_exact_pt": null,
-      "page_break_before": false
+      "page_break_before": false,
+      "source_section": 0,
+      "source_columns": 1
     },
     {
       "kind": "text",
@@ -68,7 +70,9 @@
       "space_after_pt": 10.0,
       "line_spacing": 1.15,
       "line_spacing_exact_pt": null,
-      "page_break_before": false
+      "page_break_before": false,
+      "source_section": 0,
+      "source_columns": 1
     },
     {
       "kind": "text",
@@ -96,7 +100,9 @@
       "space_after_pt": 10.0,
       "line_spacing": 1.15,
       "line_spacing_exact_pt": null,
-      "page_break_before": false
+      "page_break_before": false,
+      "source_section": 0,
+      "source_columns": 1
     },
     {
       "kind": "image",
@@ -127,7 +133,9 @@
       "space_after_pt": null,
       "line_spacing": null,
       "line_spacing_exact_pt": null,
-      "page_break_before": false
+      "page_break_before": false,
+      "source_section": -1,
+      "source_columns": 1
     }
   ],
   "images": [

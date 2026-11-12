@@ -32,7 +32,7 @@ import math
 from dataclasses import dataclass
 
 from docbuilder.ir.models import Block, Recipe, TextRun
-from docbuilder.ir.section_role import infer_role
+from docbuilder.ir.section_role import infer_role, is_ingredient_part_heading
 from docbuilder.render.faithful import OrderedNumbering
 from docbuilder.templates.manifest import Margins
 
@@ -122,17 +122,99 @@ def _group_height_in(heading: Block | None, items: list[Block], content_w: float
     return _ING_HEADING_ROW_IN + columns_h + _ING_GROUP_GAP_IN
 
 
+def _column_set_group(heading: Block | None, items: list[Block]) -> tuple[int, int] | None:
+    """``(source section index, column count)`` for a column-set group.
+
+    A group is "column-set" when the source laid its heading AND every
+    item out in the same multi-column OOXML section (``source_columns``
+    ≥ 2): that is Word's continuous two-column ingredient section — the
+    half page each group occupies there is exactly the side-by-side
+    column the source shows. ``None`` for every other group (single
+    column, or blocks straddling sections).
+    """
+    if heading is None or heading.source_columns < 2:
+        return None
+    section = heading.source_section
+    for block in items:
+        if _is_empty_text_block(block):
+            continue
+        if block.source_section != section or block.source_columns < 2:
+            return None
+    return (section, heading.source_columns)
+
+
+def ingredient_pair_rows(
+    groups: list[tuple[Block | None, list[Block]]],
+) -> tuple[tuple[int, int], ...]:
+    """Which consecutive ingredient groups the source set side by side.
+
+    Two ADJACENT column-set groups sharing one source section pair up —
+    the same two-column continuous section spanned both lists, so the
+    source printed them as left and right half-page columns. Groups in
+    DIFFERENT multi-column sections (the corpus's other multi-list
+    recipes: "Ingrédients Gâteau" / "Ingrédients Glace") keep stacking.
+    Pairs are disjoint and ordered; a column-set group with no column-set
+    neighbour renders full width, exactly as it does today.
+    """
+    flags = [_column_set_group(heading, items) for heading, items in groups]
+    pairs: list[tuple[int, int]] = []
+    i = 0
+    while i + 1 < len(flags):
+        left, right = flags[i], flags[i + 1]
+        if left is not None and right is not None and left[0] == right[0]:
+            pairs.append((i, i + 1))
+            i += 2
+        else:
+            i += 1
+    return tuple(pairs)
+
+
+def _pair_row_height_in(
+    left: tuple[Block | None, list[Block]],
+    right: tuple[Block | None, list[Block]],
+    content_w: float,
+) -> float:
+    """Estimated height of one side-by-side ingredient pair row.
+
+    Each group renders as a half-width column: its heading on top, its
+    items below in a single column (the source's two-column section gave
+    each list a half page, not a re-flowed bullet split). The row is as
+    tall as the taller column.
+    """
+    col_width = (content_w - _ING_COL_GAP_IN) / 2
+    heights = []
+    for heading, items in (left, right):
+        blocks = ([heading] if heading is not None else []) + [
+            b for b in items if not _is_empty_text_block(b)
+        ]
+        heights.append(flow_height_in(blocks, col_width) + _ING_COL_PAD_IN)
+    return max(heights) + _ING_GROUP_GAP_IN
+
+
+def _is_group_heading(block: Block) -> bool:
+    """True when ``block`` starts a new ingredient group.
+
+    Two heading shapes: a text block that reads as a section heading
+    ("Ingrédients Gâteau" — :func:`infer_role`), and a standalone
+    "PARTIE n" sub-list title (:func:`is_ingredient_part_heading`), which
+    carries no section keyword of its own.
+    """
+    return infer_role(block.text, None, None) != "body" or is_ingredient_part_heading(block.text)
+
+
 def ingredient_groups_for_recipe(
     recipe: Recipe,
 ) -> list[tuple[Block | None, list[Block]]]:
     """Split ``ingredients`` blocks into (heading, items) groups.
 
     A text block that itself reads as a section heading ("Ingrédients …",
-    "Préparation …") starts a new group; items appearing before any heading
-    belong to the first group with ``heading=None``. Continuation fragments
-    Word stores as plain paragraphs after a list item (e.g. "…finement" then
-    "ciselés") are fused back into that item so they stay in the same column
-    and paragraph as the source.
+    "Préparation …") or a "PARTIE n" sub-list title starts a new group;
+    items appearing before any heading belong to the first group with
+    ``heading=None``. Continuation fragments Word stores as plain
+    paragraphs after a list item (e.g. "…finement" then "ciselés") are
+    fused back into that item so they stay in the same column and
+    paragraph as the source — a fragment is never a "PARTIE n" title,
+    which starts its own group instead.
     """
     groups: list[tuple[Block | None, list[Block]]] = []
     heading: Block | None = None
@@ -140,7 +222,7 @@ def ingredient_groups_for_recipe(
     for block in recipe.blocks_for("ingredients"):
         if _is_empty_text_block(block):
             continue
-        if block.kind == "text" and infer_role(block.text, None, None) != "body":
+        if block.kind == "text" and _is_group_heading(block):
             if heading is not None or items:
                 groups.append((heading, items))
             heading, items = block, []
@@ -188,6 +270,12 @@ class FirstPagePlan:
     ingredient_groups: list[tuple[Block | None, list[Block]]]
     steps_blocks: list[Block]
     notes_blocks: list[Block]
+    # ``(left_index, right_index)`` pairs into ``ingredient_groups`` the
+    # source set side by side: both groups' heading AND items share one
+    # multi-column OOXML section ("PARTIE 1" | "PARTIE 2" in "Pain blanc
+    # maison"). Each pair renders as two half-width titled lists; every
+    # other group keeps the stacked full-width layout.
+    side_by_side_pairs: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -263,6 +351,7 @@ def _single_page_plan(
     groups: list[tuple[Block | None, list[Block]]],
     steps_blocks: list[Block],
     notes_blocks: list[Block],
+    pairs: tuple[tuple[int, int], ...] = (),
 ) -> SimplePagePlan:
     """One full page carrying everything (today's shrink-to-fit geometry)."""
     return SimplePagePlan(
@@ -272,6 +361,7 @@ def _single_page_plan(
             ingredient_groups=groups,
             steps_blocks=list(steps_blocks),
             notes_blocks=list(notes_blocks),
+            side_by_side_pairs=pairs,
         ),
         continuations=[],
     )
@@ -284,6 +374,7 @@ def _assemble(
     page1_steps: list[Block],
     chunks: list[list[Block]],
     notes_blocks: list[Block],
+    pairs: tuple[tuple[int, int], ...] = (),
 ) -> SimplePagePlan:
     """Build the final plan: page 1 plus one continuation per chunk.
 
@@ -319,6 +410,12 @@ def _assemble(
         ingredient_groups=page1_groups,
         steps_blocks=page1_steps,
         notes_blocks=[],
+        # Only pairs whose BOTH groups rode on page 1: the renderer indexes
+        # ``side_by_side_pairs`` into ``ingredient_groups``, and a pair that
+        # moved whole to a continuation page renders there stacked.
+        side_by_side_pairs=tuple(
+            (left, right) for left, right in pairs if right < len(page1_groups)
+        ),
     )
     return SimplePagePlan(first=first, continuations=plans)
 
@@ -330,22 +427,38 @@ def _natural_chunks(
     notes_blocks: list[Block],
     content_w: float,
     content_h: float,
+    pairs: tuple[tuple[int, int], ...] = (),
 ) -> tuple[list[tuple[Block | None, list[Block]]], list[Block], list[list[Block]]]:
     """Pack groups and steps onto page 1, overflowing onto fresh pages.
 
     Returns ``(page1_groups, page1_steps_flow, continuation_chunks)``.
     Ingredient groups never split across a page break; steps split at
-    block boundaries. Notes come home with the caller (last page).
+    block boundaries. A side-by-side pair is one row: both groups move to
+    page 1 together or not at all. Notes come home with the caller (last
+    page).
     """
     # Ingredient groups on page 1.
     page1_groups: list[tuple[Block | None, list[Block]]] = []
     y = _HEADER_ZONE_IN
-    for heading, items in groups:
+    g_idx = 0
+    paired_first = {pair[0] for pair in pairs}
+    while g_idx < len(groups):
+        if g_idx in paired_first:
+            left, right = groups[g_idx], groups[g_idx + 1]
+            h = _pair_row_height_in(left, right, content_w)
+            if y + h > content_h or _group_breaks(*left) or _group_breaks(*right):
+                break
+            page1_groups.extend((left, right))
+            y += h
+            g_idx += 2
+            continue
+        heading, items = groups[g_idx]
         h = _group_height_in(heading, items, content_w)
         if y + h > content_h or _group_breaks(heading, items):
             break
         page1_groups.append((heading, items))
         y += h
+        g_idx += 1
     remaining_groups = groups[len(page1_groups) :]
 
     # Page-1 steps flow. Steps belong on page 1 only when every ingredient
@@ -483,6 +596,7 @@ def _source_page_turns(
     est_h: float,
     slide_w: float,
     slide_h: float,
+    pairs: tuple[tuple[int, int], ...] = (),
 ) -> tuple[list[tuple[Block | None, list[Block]]], list[Block], list[list[Block]]]:
     """Reproduce the source document's own pagination for a marked recipe.
 
@@ -511,22 +625,30 @@ def _source_page_turns(
     )
 
     page1_groups: list[tuple[Block | None, list[Block]]] = []
-    for g_idx, (heading, items) in enumerate(groups):
-        h = _source_group_height_in(heading, items, est_w)
-        if _group_breaks(heading, items):
-            break  # The source starts this group on a new page.
+    g_idx = 0
+    paired_first = {pair[0] for pair in pairs}
+    while g_idx < len(groups):
+        if g_idx in paired_first:
+            row = [groups[g_idx], groups[g_idx + 1]]
+            h = _pair_row_height_in(row[0], row[1], est_w)
+        else:
+            row = [groups[g_idx]]
+            h = _source_group_height_in(*row[0], est_w)
+        if _group_breaks(*row[0]) or _group_breaks(*row[-1]):
+            break  # The source starts this content on a new page.
         overflow = y + h > est_h
         if overflow:
-            if g_idx + 1 == len(groups) and steps_section_breaks:
-                # Last group, and the source turns the page right before
-                # the steps: Word proved this group sat on page 1 (its
-                # two-column estimate just overshoots Word's layout),
-                # so it stays there whole.
-                page1_groups.append((heading, items))
+            if g_idx + len(row) - 1 == len(groups) - 1 and steps_section_breaks:
+                # Last content row, and the source turns the page right
+                # before the steps: Word proved it sat on page 1 (the
+                # height estimate just overshoots Word's layout), so it
+                # stays there whole.
+                page1_groups.extend(row)
                 y += h
             break
-        page1_groups.append((heading, items))
+        page1_groups.extend(row)
         y += h
+        g_idx += len(row)
     moved_groups = groups[len(page1_groups) :]
 
     page1_flow: list[Block] = []
@@ -713,9 +835,12 @@ def plan_simple_pages(
     header_blocks, image_block, groups, steps_blocks, notes_blocks = _segment_recipe(recipe)
     steps_heading = next((b for b in steps_blocks if b.kind == "text"), None)
     steps_flow = [b for b in steps_blocks if b is not steps_heading]
+    pairs = ingredient_pair_rows(groups)
 
     if split != "auto":
-        return _single_page_plan(header_blocks, image_block, groups, steps_blocks, notes_blocks)
+        return _single_page_plan(
+            header_blocks, image_block, groups, steps_blocks, notes_blocks, pairs
+        )
 
     override = (split_overrides or {}).get(recipe.recipe_id)
     hint = recipe.page_hint
@@ -732,7 +857,9 @@ def plan_simple_pages(
             prefix = steps_blocks[: steps_blocks.index(cut_point) + 1]
             suffix = steps_blocks[len(prefix) :]
             chunks = [list(suffix)] if suffix else []
-            return _assemble(header_blocks, image_block, groups, prefix, chunks, notes_blocks)
+            return _assemble(
+                header_blocks, image_block, groups, prefix, chunks, notes_blocks, pairs
+            )
         logger.warning(
             "[split_override] recipe=%s wants %d steps on page 1 but only %d are ordered",
             recipe.recipe_id,
@@ -744,7 +871,9 @@ def plan_simple_pages(
     # keeps the single-page shrink-to-fit layout, however long it is.
     hint = recipe.page_hint
     if hint is None or hint <= 1:
-        return _single_page_plan(header_blocks, image_block, groups, steps_blocks, notes_blocks)
+        return _single_page_plan(
+            header_blocks, image_block, groups, steps_blocks, notes_blocks, pairs
+        )
 
     source = recipe.source_page
     if source is not None:
@@ -761,10 +890,11 @@ def plan_simple_pages(
             est_h=source.usable_height_in,
             slide_w=content_w,
             slide_h=content_h,
+            pairs=pairs,
         )
     else:
         page1_groups, page1_steps, chunks = _natural_chunks(
-            groups, steps_heading, steps_flow, notes_blocks, content_w, content_h
+            groups, steps_heading, steps_flow, notes_blocks, content_w, content_h, pairs
         )
 
     if 1 + len(chunks) < hint:
@@ -804,6 +934,10 @@ def plan_simple_pages(
             # wholesale move inserts it), so page 1 keeps no steps section.
 
     if not chunks:
-        return _single_page_plan(header_blocks, image_block, groups, steps_blocks, notes_blocks)
+        return _single_page_plan(
+            header_blocks, image_block, groups, steps_blocks, notes_blocks, pairs
+        )
 
-    return _assemble(header_blocks, image_block, page1_groups, page1_steps, chunks, notes_blocks)
+    return _assemble(
+        header_blocks, image_block, page1_groups, page1_steps, chunks, notes_blocks, pairs
+    )
