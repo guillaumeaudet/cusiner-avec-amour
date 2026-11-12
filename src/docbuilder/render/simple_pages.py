@@ -29,10 +29,11 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from docbuilder.ir.models import Block, Recipe, TextRun
 from docbuilder.ir.section_role import (
+    fold_accent,
     infer_role,
     is_ingredient_part_heading,
     is_provenance_line,
@@ -41,6 +42,10 @@ from docbuilder.render.faithful import OrderedNumbering
 from docbuilder.templates.manifest import Margins
 
 _HEIGHT_BASE_PT = 11.0  # body text size the constants below are calibrated for
+
+# Style-name aliases (accent-folded) that mark a heading paragraph — same
+# list as ``section_role._STYLE_ALIASES`` plus the bare "titre"/"title".
+_HEADING_STYLE_ALIASES = {"titre 1", "heading 1", "titre", "title", "heading 2"}
 
 logger = logging.getLogger("docbuilder")
 _CHARS_PER_INCH = 9.44
@@ -198,12 +203,17 @@ def _pair_row_height_in(
 def _is_group_heading(block: Block) -> bool:
     """True when ``block`` starts a new ingredient group.
 
-    Two heading shapes: a text block that reads as a section heading
-    ("Ingrédients Gâteau" — :func:`infer_role`), and a standalone
-    "PARTIE n" sub-list title (:func:`is_ingredient_part_heading`), which
-    carries no section keyword of its own.
+    Three heading shapes: a text block that reads as a section heading
+    ("Ingrédients Gâteau" — :func:`infer_role`), a standalone "PARTIE n"
+    sub-list title (:func:`is_ingredient_part_heading`), which carries no
+    section keyword of its own, and a Heading-styled section heading the
+    parser re-routed into the ingredients bucket ("Version Oncle Jacques"
+    in "Galettes Sarrasin") — its text matches no synonym, but its style
+    says heading.
     """
-    return infer_role(block.text, None, None) != "body" or is_ingredient_part_heading(block.text)
+    if infer_role(block.text, None, None) != "body" or is_ingredient_part_heading(block.text):
+        return True
+    return bool(block.style_name) and fold_accent(block.style_name or "") in _HEADING_STYLE_ALIASES
 
 
 def _group_ingredient_blocks(
@@ -446,6 +456,11 @@ class FirstPagePlan:
     ingredient_groups: list[tuple[Block | None, list[Block]]]
     steps_blocks: list[Block]
     notes_blocks: list[Block]
+    # Ingredient groups the source types after the steps section (parser
+    # re-routed trailing sections, "Version Oncle Jacques"): page 1 renders
+    # them below the steps, in source position. Split plans carry them on
+    # the last continuation page instead.
+    trailing_ingredient_groups: list[tuple[Block | None, list[Block]]] = field(default_factory=list)
     # ``(left_index, right_index)`` pairs into ``ingredient_groups`` the
     # source set side by side: both groups' heading AND items share one
     # multi-column OOXML section ("PARTIE 1" | "PARTIE 2" in "Pain blanc
@@ -487,6 +502,36 @@ class SimplePagePlan:
         return 1 + len(self.continuations)
 
 
+def _split_trailing_groups(
+    recipe: Recipe,
+    groups: list[tuple[Block | None, list[Block]]],
+    steps_heading: Block | None,
+) -> tuple[list[tuple[Block | None, list[Block]]], list[tuple[Block | None, list[Block]]]]:
+    """Split ingredient groups into pre-steps and trailing groups.
+
+    A group whose first block sits after the steps heading in source order
+    is a trailing section the parser re-routed into the ingredients bucket
+    ("Version Oncle Jacques" in "Galettes Sarrasin"): the renderers keep it
+    AFTER the steps section, where the source types it, instead of letting
+    the fixed page-1 order (all groups, then steps) pull it ahead of
+    "Préparation".
+    """
+    if steps_heading is None:
+        return groups, []
+    position = {id(b): i for i, b in enumerate(recipe.blocks)}
+    heading_pos = position[id(steps_heading)]
+    pre: list[tuple[Block | None, list[Block]]] = []
+    trailing: list[tuple[Block | None, list[Block]]] = []
+    for group in groups:
+        heading, items = group
+        first = heading if heading is not None else (items[0] if items else None)
+        if first is not None and position[id(first)] > heading_pos:
+            trailing.append(group)
+        else:
+            pre.append(group)
+    return pre, trailing
+
+
 def _segment_recipe(
     recipe: Recipe,
 ) -> tuple[
@@ -495,15 +540,17 @@ def _segment_recipe(
     list[tuple[Block | None, list[Block]]],
     list[Block],
     list[Block],
+    list[tuple[Block | None, list[Block]]],
 ]:
-    """Split the recipe into (header, hero image, groups, steps, notes).
+    """Split the recipe into (header, hero image, groups, steps, notes, trailing).
 
     Mirrors how the reference layout segments ``Recipe.blocks``: header =
     pre-section text blocks (empty text and images excluded), hero = first
     image block, groups = ingredient blocks fused into (heading, items),
     steps = non-empty steps-role blocks in source order (the heading, when
     present, is simply their first text block), notes = non-empty
-    non-image notes-role blocks.
+    non-image notes-role blocks, trailing = ingredient groups the source
+    types after the steps section.
     """
     blocks = recipe.blocks
     section_start = next(
@@ -524,7 +571,9 @@ def _segment_recipe(
     notes_blocks = [
         b for b in recipe.blocks_for("notes") if b.kind != "image" and not _is_empty_text_block(b)
     ]
-    return header_blocks, image_block, groups, steps_blocks, notes_blocks
+    steps_heading = next((b for b in steps_blocks if b.kind == "text"), None)
+    groups, trailing_groups = _split_trailing_groups(recipe, groups, steps_heading)
+    return header_blocks, image_block, groups, steps_blocks, notes_blocks, trailing_groups
 
 
 def _single_page_plan(
@@ -534,6 +583,7 @@ def _single_page_plan(
     steps_blocks: list[Block],
     notes_blocks: list[Block],
     pairs: tuple[tuple[int, int], ...] = (),
+    trailing_groups: list[tuple[Block | None, list[Block]]] | None = None,
 ) -> SimplePagePlan:
     """One full page carrying everything (today's shrink-to-fit geometry)."""
     return SimplePagePlan(
@@ -544,6 +594,7 @@ def _single_page_plan(
             steps_blocks=list(steps_blocks),
             notes_blocks=list(notes_blocks),
             side_by_side_pairs=pairs,
+            trailing_ingredient_groups=list(trailing_groups or []),
         ),
         continuations=[],
     )
@@ -557,14 +608,23 @@ def _assemble(
     chunks: list[list[Block]],
     notes_blocks: list[Block],
     pairs: tuple[tuple[int, int], ...] = (),
+    trailing_groups: list[tuple[Block | None, list[Block]]] | None = None,
 ) -> SimplePagePlan:
     """Build the final plan: page 1 plus one continuation per chunk.
 
     Notes always ride on the last continuation page's flow (they are the
-    tail of a recipe); ordered-step numbering continues across pages with
-    the count and ref of the list running across each break — a page that
-    opens a new source sub-list makes its steps restart at 1.
+    tail of a recipe); trailing ingredient groups ride just before them
+    (the source types them after the steps). When nothing splits (no
+    chunks), both stay on page 1 in source position. Ordered-step numbering
+    continues across pages with the count and ref of the list running
+    across each break — a page that opens a new source sub-list makes its
+    steps restart at 1.
     """
+    trailing_blocks = [
+        block
+        for heading, items in (trailing_groups or [])
+        for block in ([heading] if heading is not None else []) + list(items)
+    ]
     numbering = OrderedNumbering()
     for block in page1_steps:
         numbering.next(block)
@@ -573,7 +633,7 @@ def _assemble(
     for i, chunk in enumerate(chunks):
         blocks = list(chunk)
         if i == len(chunks) - 1:
-            blocks = blocks + list(notes_blocks)
+            blocks = blocks + trailing_blocks + list(notes_blocks)
         plans.append(
             ContinuationPagePlan(
                 blocks=blocks,
@@ -591,7 +651,10 @@ def _assemble(
         image_block=image_block,
         ingredient_groups=page1_groups,
         steps_blocks=page1_steps,
-        notes_blocks=[],
+        # Nothing split (no chunks): trailing groups and notes stay on
+        # page 1 in source position.
+        notes_blocks=list(notes_blocks) if not chunks else [],
+        trailing_ingredient_groups=list(trailing_groups or []) if not chunks else [],
         # Only pairs whose BOTH groups rode on page 1: the renderer indexes
         # ``side_by_side_pairs`` into ``ingredient_groups``, and a pair that
         # moved whole to a continuation page renders there stacked.
@@ -1108,14 +1171,25 @@ def plan_simple_pages(
     precedence over ``split_overrides`` for the same recipe.
     """
     (_, _, content_w, content_h) = margins.content_box(page_size[0], page_size[1])
-    header_blocks, image_block, groups, steps_blocks, notes_blocks = _segment_recipe(recipe)
+    header_blocks, image_block, groups, steps_blocks, notes_blocks, trailing_groups = (
+        _segment_recipe(recipe)
+    )
     steps_heading = next((b for b in steps_blocks if b.kind == "text"), None)
     steps_flow = [b for b in steps_blocks if b is not steps_heading]
+    # Side-by-side pairing indexes into the page-1 group list: pair rows
+    # only among the pre-steps groups (trailing groups render after the
+    # steps, stacked).
     pairs = ingredient_pair_rows(groups)
 
     if split != "auto":
         return _single_page_plan(
-            header_blocks, image_block, groups, steps_blocks, notes_blocks, pairs
+            header_blocks,
+            image_block,
+            groups,
+            steps_blocks,
+            notes_blocks,
+            pairs,
+            trailing_groups,
         )
 
     override = (split_overrides or {}).get(recipe.recipe_id)
@@ -1162,7 +1236,14 @@ def plan_simple_pages(
             suffix = steps_blocks[len(prefix) :]
             chunks = [list(suffix)] if suffix else []
             return _assemble(
-                header_blocks, image_block, groups, prefix, chunks, notes_blocks, pairs
+                header_blocks,
+                image_block,
+                groups,
+                prefix,
+                chunks,
+                notes_blocks,
+                pairs,
+                trailing_groups,
             )
         logger.warning(
             "[split_override] recipe=%s wants %d steps on page 1 but only %d are ordered",
@@ -1176,7 +1257,13 @@ def plan_simple_pages(
     hint = recipe.page_hint
     if hint is None or hint <= 1:
         return _single_page_plan(
-            header_blocks, image_block, groups, steps_blocks, notes_blocks, pairs
+            header_blocks,
+            image_block,
+            groups,
+            steps_blocks,
+            notes_blocks,
+            pairs,
+            trailing_groups,
         )
 
     source = recipe.source_page
@@ -1239,9 +1326,22 @@ def plan_simple_pages(
 
     if not chunks:
         return _single_page_plan(
-            header_blocks, image_block, groups, steps_blocks, notes_blocks, pairs
+            header_blocks,
+            image_block,
+            groups,
+            steps_blocks,
+            notes_blocks,
+            pairs,
+            trailing_groups,
         )
 
     return _assemble(
-        header_blocks, image_block, page1_groups, page1_steps, chunks, notes_blocks, pairs
+        header_blocks,
+        image_block,
+        page1_groups,
+        page1_steps,
+        chunks,
+        notes_blocks,
+        pairs,
+        trailing_groups,
     )

@@ -886,6 +886,42 @@ def _strip_trailing_whitespace(blocks: list[Block]) -> None:
                 blocks[idx] = block.model_copy(update={"text": stripped})
 
 
+# A Heading-styled section the parser re-routes into the main buckets stops
+# scanning ahead at the next recognized section heading (including another
+# unrecognized one, so each trailing section decides its own role).
+_TRAILING_BOUNDARY_ROLES: set[Role] = {
+    "ingredients",
+    "steps",
+    "notes",
+    "heading_1",
+    "heading_2",
+    "title",
+}
+
+
+def _trailing_section_role(
+    paragraphs: list[Paragraph], start: int, numbering_refs: dict[str, str]
+) -> Role:
+    """Pick the role for a non-synonym heading's trailing section.
+
+    An unrecognized Heading-styled section after the main recipe sections
+    ("Bagatelle", "Astuces", "Version Oncle Jacques") falls outside every
+    render bucket — the heading and everything typed after it would be
+    dropped. Routing it back into a known bucket keeps it: ``ingredients``
+    when list items follow (a second ingredient list, rendered two-column
+    like the others), else ``notes`` (prose, rendered after the steps
+    section as in the source).
+    """
+    for paragraph in paragraphs[start:]:
+        inferred = infer_role(paragraph.text, _style_name(paragraph), _outline_level(paragraph))
+        if inferred in _TRAILING_BOUNDARY_ROLES:
+            break
+        is_list, _is_ordered, _ref = _list_kind(paragraph, numbering_refs)
+        if is_list:
+            return "ingredients"
+    return "notes"
+
+
 def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = None) -> Recipe:
     """Parse a single .docx into a ``Recipe``.
 
@@ -900,6 +936,10 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
     blocks: list[Block] = []
     active_role: Role = "body"
     SECTION_ROLES: set[Role] = {"title", "heading_1", "heading_2", "ingredients", "steps", "notes"}
+    # Set once a main recipe section (ingredients/steps/notes) has begun:
+    # an unrecognized Heading-styled section after that point is a trailing
+    # section the render buckets would otherwise drop.
+    seen_main_section = False
     # A hard page-break run ends the page after its paragraph; the next
     # visible block starts the new one. Kept pending across invisible
     # (whitespace) paragraphs so a break-only line still turns the page.
@@ -907,15 +947,31 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
     section_turns = _section_turns(doc)
     paragraph_sections = _paragraph_sections(doc)
 
-    for paragraph in doc.paragraphs:
+    for para_idx, paragraph in enumerate(doc.paragraphs):
         text = paragraph.text
         style_name = _style_name(paragraph)
         outline_level = _outline_level(paragraph)
         inferred = infer_role(text, style_name, outline_level)
 
+        # An unrecognized Heading-styled section after the main recipe
+        # sections ("Bagatelle", "Astuces", "Version Oncle Jacques")
+        # matches no section synonym: route it and its content back into
+        # a known bucket so the render keeps it, instead of letting the
+        # heading flip ``active_role`` to a heading role that drops
+        # everything after it.
+        if (
+            inferred in {"heading_1", "heading_2"}
+            and text.strip()
+            and infer_role(text, None, None) == "body"
+            and seen_main_section
+        ):
+            inferred = _trailing_section_role(doc.paragraphs, para_idx + 1, numbering_refs)
+
         # Update the active section role when we hit a heading/section heading.
         if inferred in SECTION_ROLES:
             active_role = inferred
+        if inferred in {"ingredients", "steps", "notes"}:
+            seen_main_section = True
 
         para_props = resolver.effective_paragraph_props(paragraph)
         # Which source section laid this paragraph out, and in how many

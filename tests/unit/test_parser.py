@@ -1102,3 +1102,60 @@ def test_source_section_metadata_defaults_without_sections(tmp_path: Path) -> No
     by_text = {b.text: b for b in recipe.blocks if b.text}
     assert by_text["Ingrédients"].source_section == 0
     assert by_text["Ingrédients"].source_columns == 1
+
+
+def test_parse_trailing_prose_section_kept_as_notes(tmp_path: Path) -> None:
+    """A Heading-styled section after Préparation stays ("Bagatelle", "Astuces").
+
+    Its text matches no section synonym, so without the trailing-section
+    rule the heading and the prose typed under it inherit roles no render
+    bucket collects — the content silently disappears.
+    """
+    doc = Document()
+    doc.add_paragraph("Blanc-manger").style = doc.styles["Title"]
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("2 tasses de lait", style="List Bullet")
+    doc.add_paragraph("Préparation")
+    doc.add_paragraph("Cuire au bain-marie.", style="List Number")
+    doc.add_paragraph("Bagatelle", style="Heading 1")
+    doc.add_paragraph("On coupe le restant de gâteau en cubes.")
+
+    recipe = _parse(tmp_path, doc)
+    by_text = {b.text: b for b in recipe.blocks if b.text}
+    assert by_text["Bagatelle"].role == "notes"
+    assert by_text["On coupe le restant de gâteau en cubes."].role == "notes"
+
+
+def test_parse_trailing_list_section_kept_as_ingredients(tmp_path: Path) -> None:
+    """A trailing Heading-styled section holding list items renders as a
+    second ingredient group ("Version Oncle Jacques" in "Galettes Sarrasin").
+    """
+    doc = Document()
+    doc.add_paragraph("Galettes au sarrasin").style = doc.styles["Title"]
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("1 tasse de farine de sarrasin", style="List Bullet")
+    doc.add_paragraph("Préparation")
+    doc.add_paragraph("Mélanger.", style="List Number")
+    doc.add_paragraph("Version Oncle Jacques", style="Heading 1")
+    doc.add_paragraph("½ tasse de farine blanche", style="List Bullet")
+    doc.add_paragraph("2 oeufs", style="List Bullet")
+
+    recipe = _parse(tmp_path, doc)
+    by_text = {b.text: b for b in recipe.blocks if b.text}
+    assert by_text["Version Oncle Jacques"].role == "ingredients"
+    assert by_text["½ tasse de farine blanche"].role == "ingredients"
+    assert by_text["2 oeufs"].role == "ingredients"
+
+
+def test_parse_title_zone_headings_not_rerouted(tmp_path: Path) -> None:
+    """Heading-styled lines before the first main section keep their roles."""
+    doc = Document()
+    doc.add_paragraph("Popsicle au Jello").style = doc.styles["Title"]
+    doc.add_paragraph("RECETTE DE CAROLE", style="Heading 1")
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("Sel", style="List Bullet")
+
+    recipe = _parse(tmp_path, doc)
+    by_text = {b.text: b for b in recipe.blocks if b.text}
+    assert by_text["RECETTE DE CAROLE"].role == "heading_1"
+    assert by_text["Ingrédients"].role == "ingredients"

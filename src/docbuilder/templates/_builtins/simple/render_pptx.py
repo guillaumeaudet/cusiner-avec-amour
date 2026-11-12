@@ -35,6 +35,14 @@ _HEADER_IMAGE_GAP = 0.2
 _NOTE_BAND_PAD_IN = 0.1
 _NOTE_BAND_GAP_IN = 0.15
 
+# The section transition the Préparation heading gets below the ingredient
+# columns, mirrored for every section that follows a flowed text block:
+# one column pad (the height estimator's box slack), one group gap, one
+# heading lead. The heading's own source spacing (space_before) renders
+# inside its box on top of this, exactly as it does for Ingrédients and
+# Préparation — so every section gap follows the same rhythm.
+_SECTION_GAP_IN = 0.4
+
 _PAGE_SIZE = (_SLIDE_W, _SLIDE_H)
 
 
@@ -313,6 +321,11 @@ def _render_first_slide(
     steps_flow = [
         b for b in first.steps_blocks if b is not steps_heading and not _is_empty_text_block(b)
     ]
+    # Top for the next section's box: the estimated bottom of the last
+    # flowed section plus the mirrored section transition. Chained through
+    # the trailing groups so each section follows the previous one with the
+    # same rhythm (the heading's own space_before renders inside its box).
+    next_section_y: float | None = None
     if steps_heading is not None or steps_flow:
         _section_heading(slide, steps_heading, "Préparation", steps_y, cw, cx)
 
@@ -331,15 +344,56 @@ def _render_first_slide(
         steps_tf.word_wrap = True
         steps_tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
         pptx_add_blocks(steps_tf, steps_flow)
+        if not roomy:
+            next_section_y = (
+                steps_top
+                + (flow_height_in(steps_flow, cw) if steps_flow else 0.0)
+                + _SECTION_GAP_IN
+            )
 
-    # ---- Notes (anything left over) ----
+    # ---- Trailing ingredient groups (parser re-routed sections) ----
+    # Groups the source types after the steps section ("Version Oncle
+    # Jacques") render below the steps text, each with its heading centered
+    # full-width and its items in two bullet columns — the same treatment
+    # the page-1 ingredient groups get. Split plans carry them on the last
+    # continuation page instead, so page 1 shows none there.
+    trailing_groups = first.trailing_ingredient_groups
+    if trailing_groups:
+        t_y = next_section_y if next_section_y is not None else steps_y
+        for t_heading, t_items in trailing_groups:
+            if t_heading is not None:
+                _section_heading(slide, t_heading, t_heading.text, t_y, cw, cx)
+                t_y += 0.45
+            t_items = [b for b in t_items if b.kind == "list" or b.text.strip()]
+            if t_items:
+                mid = (len(t_items) + 1) // 2
+                left_items, right_items = t_items[:mid], t_items[mid:]
+                col_width = (cw - 0.3) / 2
+                col_h = _column_height(left_items, right_items)
+                _bullet_column(slide, cx, t_y, col_width, col_h, left_items)
+                _bullet_column(slide, cx + col_width + 0.3, t_y, col_width, col_h, right_items)
+                t_y += col_h
+            t_y += 0.2
+        # The loop leaves one group pad after the last column; the next
+        # section's box adds only the heading lead on top of it — the same
+        # transition a following heading gets below the ingredient columns.
+        next_section_y = t_y + 0.05
+
+    # ---- Trailing prose sections (notes) ----
+    # "Bagatelle" / "Astuces" follow the steps in the source, so they flow
+    # right below the steps section (and any trailing groups) with the same
+    # transition the Préparation heading gets below the ingredient lists —
+    # not pinned to the page bottom.
     notes_blocks = first.notes_blocks
     if notes_blocks:
+        notes_y = next_section_y if next_section_y is not None else cy + ch - 0.8
+        notes_h = flow_height_in(notes_blocks, cw) + 0.15
         notes_box = slide.shapes.add_textbox(
-            Inches(cx), Inches(cy + ch - 0.8), Inches(cw), Inches(0.8)
+            Inches(cx), Inches(notes_y), Inches(cw), Inches(notes_h)
         )
         notes_tf = notes_box.text_frame
         notes_tf.word_wrap = True
+        notes_tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
         pptx_add_blocks(notes_tf, notes_blocks)
 
 

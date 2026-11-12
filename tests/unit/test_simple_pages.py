@@ -1111,3 +1111,25 @@ def test_subrecipe_split_beyond_the_units_warns_and_keeps_all() -> None:
         (1, "Sauce moutarde"),
         (2, "Sauce douce"),
     ]
+
+
+def test_group_heading_style_fallback() -> None:
+    """A Heading-styled re-routed section heading starts an ingredient group.
+
+    "Version Oncle Jacques" matches no section keyword by text, but its
+    "Heading 1" style marks it as the heading of the trailing variant list
+    the parser routed into the ingredients bucket.
+    """
+    from docbuilder.render.simple_pages import _is_group_heading
+
+    assert _is_group_heading(
+        Block(role="ingredients", kind="text", text="Version Oncle Jacques", style_name="Heading 1")
+    )
+    # A normal-styled text block stays an item / continuation fragment.
+    assert not _is_group_heading(
+        Block(role="ingredients", kind="text", text="ciselés", style_name="normal")
+    )
+    # Text-keyword headings keep working regardless of style.
+    assert _is_group_heading(
+        Block(role="ingredients", kind="text", text="Ingrédients Gâteau", style_name="normal")
+    )

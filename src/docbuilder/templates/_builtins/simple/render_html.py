@@ -169,6 +169,14 @@ def _render_first_page(
         if first.steps_blocks
         else ""
     )
+    # Trailing ingredient groups (parser re-routed sections the source
+    # types after the steps — "Version Oncle Jacques") render below the
+    # steps section, in source position.
+    trailing_html = (
+        _ingredients_html(first.trailing_ingredient_groups, image_base)
+        if first.trailing_ingredient_groups
+        else ""
+    )
 
     intro_section = (
         f'  <section class="recipe-intro">\n    {intro_html}\n  </section>\n' if intro_html else ""
@@ -183,6 +191,7 @@ def _render_first_page(
   </header>
 {intro_section}  {ingredients_html}
   {steps_section_html}
+  {trailing_html}
   {f'<section class="recipe-notes">{html_blocks(notes_blocks, image_base=image_base)}</section>' if notes_blocks else ""}
 </div>"""
 
