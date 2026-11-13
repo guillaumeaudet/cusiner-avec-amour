@@ -51,6 +51,15 @@ line_spacing = 1.3
 gap_pt = 0.0
 line_spacing = 1.3
 
+# Gap between the last preparation step and the trailing prose section
+# that follows it ("Bagatelle", "Astuces", "Trucs & astuces" — the
+# source .docx usually leaves them nearly touching). "off" keeps the
+# source spacing; "normalize" applies the corpus default (12pt); a table
+# sets a custom gap: notes_spacing = { gap_pt = 18.0 } (a bare number is
+# shorthand for gap_pt only).
+[templates.notes_spacing]
+gap_pt = 12.0
+
 [templates.recipes]
 # Example: "tarte-ancienne" = "simple"
 

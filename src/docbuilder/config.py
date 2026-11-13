@@ -63,6 +63,12 @@ class OutputConfig(BaseModel):
     page_height_in: float = 11
 
 
+# Canonical gap inserted above a recipe's trailing prose section
+# ("Bagatelle", "Astuces", "Trucs & astuces") — one blank line, the same
+# height the header chrome uses between its own sections.
+NOTES_SECTION_GAP_PT = 12.0
+
+
 class ItemSpacingConfig(BaseModel):
     """Canonical list-item spacing (the values normalization applies).
 
@@ -123,6 +129,21 @@ class TemplatesConfig(BaseModel):
     # below the section heading stays whatever the source carries.
     ingredient_spacing: Literal["off", "normalize"] | ItemSpacingConfig = "normalize"
     steps_spacing: Literal["off", "normalize"] | ItemSpacingConfig = "normalize"
+    # Section spacing for the trailing prose section that follows the
+    # preparation steps ("Bagatelle", "Astuces", "Trucs & astuces" — the
+    # parser routes those unrecognized Heading-styled sections into the
+    # ``notes`` role). The source .docx usually leaves them nearly touching
+    # the last step, so the canonical look inserts a gap above each such
+    # section (page 1, "(suite)" continuation pages, sub-recipe units;
+    # honored by the PPTX spacing and the HTML margin alike). Keys:
+    #   "normalize" — the corpus default gap (``NOTES_SECTION_GAP_PT``),
+    #                 12pt — the default;
+    #   "off"       — keep each source's own spacing (faithful rendering);
+    #   a table     — a custom gap, e.g. notes_spacing = { gap_pt = 18.0 }
+    #                 (a bare number is shorthand for gap_pt only — prose
+    #                 keeps its source line spacing, so ``line_spacing``
+    #                 is not honored here).
+    notes_spacing: Literal["off", "normalize"] | ItemSpacingConfig = "normalize"
 
     @field_validator("ingredient_spacing", "steps_spacing", mode="before")
     @classmethod
@@ -131,6 +152,14 @@ class TemplatesConfig(BaseModel):
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return value
         return {"line_spacing": float(value)}
+
+    @field_validator("notes_spacing", mode="before")
+    @classmethod
+    def _coerce_notes_spacing(cls, value: object) -> object:
+        """Accept a bare number as {gap_pt = n} shorthand for the notes gap."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return value
+        return {"gap_pt": float(value)}
 
     # Per-recipe original page-turn overrides. When the printed original's
     # pagination is not reproducible from the synced .docx (a later
@@ -227,6 +256,29 @@ def resolve_item_spacing(
     if isinstance(value, ItemSpacingConfig):
         return value
     return ItemSpacingConfig()
+
+
+def resolve_notes_spacing(
+    value: Literal["off", "normalize"] | ItemSpacingConfig | float,
+) -> ItemSpacingConfig | None:
+    """Resolve the trailing-notes section spacing key to its canonical gap.
+
+    ``"off"`` → ``None`` (keep each source's own spacing); ``"normalize"``
+    → the corpus default (``NOTES_SECTION_GAP_PT``); a table → the custom
+    values it carries (only ``gap_pt`` is honored — notes are prose and
+    keep their source line spacing); a bare number → the corpus default
+    with that gap (the TOML shorthand, honored here too so direct
+    attribute assignment behaves like the loaded config).
+    """
+    if value == "off":
+        return None
+    if isinstance(value, bool):
+        return ItemSpacingConfig(gap_pt=NOTES_SECTION_GAP_PT)
+    if isinstance(value, (int, float)):
+        return ItemSpacingConfig(gap_pt=float(value))
+    if isinstance(value, ItemSpacingConfig):
+        return value
+    return ItemSpacingConfig(gap_pt=NOTES_SECTION_GAP_PT)
 
 
 class TocConfig(BaseModel):

@@ -117,6 +117,72 @@ def test_item_spacing_table_negative_gap_raises() -> None:
         path.unlink(missing_ok=True)
 
 
+def test_notes_spacing_default_normalize() -> None:
+    """Without the [templates] key, the notes-section gap normalization is on."""
+    config_text = "[source]\nroot = 'data'\n"
+    path = Path("notes_spacing_default.toml")
+    path.write_text(config_text, encoding="utf-8")
+    try:
+        config = load_docbuilder_toml(path)
+        assert config.templates.notes_spacing == "normalize"
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_notes_spacing_off_accepted() -> None:
+    """ "off" keeps each source's own notes-section spacing (faithful render)."""
+    config_text = "[source]\nroot = 'data'\n\n[templates]\nnotes_spacing = 'off'\n"
+    path = Path("notes_spacing_off.toml")
+    path.write_text(config_text, encoding="utf-8")
+    try:
+        config = load_docbuilder_toml(path)
+        assert config.templates.notes_spacing == "off"
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_notes_spacing_table_customizes_gap() -> None:
+    """The table form carries a custom gap; missing fields keep the default."""
+    config_text = "[source]\nroot = 'data'\n\n[templates.notes_spacing]\ngap_pt = 18.0\n"
+    path = Path("notes_spacing_table.toml")
+    path.write_text(config_text, encoding="utf-8")
+    try:
+        config = load_docbuilder_toml(path)
+        assert config.templates.notes_spacing.gap_pt == 18.0
+        assert config.templates.notes_spacing.line_spacing == 1.15
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_notes_spacing_bare_number_shorthand() -> None:
+    """A bare number customizes the gap (unlike the item keys' line-spacing)."""
+    config_text = "[source]\nroot = 'data'\n\n[templates]\nnotes_spacing = 18\n"
+    path = Path("notes_spacing_number.toml")
+    path.write_text(config_text, encoding="utf-8")
+    try:
+        config = load_docbuilder_toml(path)
+        assert config.templates.notes_spacing.gap_pt == 18.0
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_notes_spacing_invalid_value_raises() -> None:
+    config_text = "[source]\nroot = 'data'\n\n[templates]\nnotes_spacing = 'sometimes'\n"
+    path = Path("notes_spacing_invalid.toml")
+    path.write_text(config_text, encoding="utf-8")
+    try:
+        with pytest.raises(ConfigError):
+            load_docbuilder_toml(path)
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_shipped_notes_spacing_matches_default() -> None:
+    """The shipped docbuilder.toml pins the canonical one-blank-line gap."""
+    config = load_docbuilder_toml(Path("docbuilder.toml"))
+    assert config.templates.notes_spacing.gap_pt == 12.0
+
+
 def test_title_spacing_default_off() -> None:
     """Without the [templates] key, normalization is disabled."""
     config_text = "[source]\nroot = 'data'\n"

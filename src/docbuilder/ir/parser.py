@@ -12,7 +12,12 @@ from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 from lxml import etree  # type: ignore[import-untyped]
 
-from docbuilder.config import Config, ItemSpacingConfig, resolve_item_spacing
+from docbuilder.config import (
+    Config,
+    ItemSpacingConfig,
+    resolve_item_spacing,
+    resolve_notes_spacing,
+)
 from docbuilder.ingest.book_tree import RecipeStub
 from docbuilder.ir.font_remap import remap_block_fonts
 from docbuilder.ir.images import extract_images
@@ -866,6 +871,73 @@ def _normalize_list_item_spacing(
     flush()
 
 
+def _normalize_notes_section_spacing(
+    blocks: list[Block], canonical: ItemSpacingConfig | None
+) -> None:
+    """Insert the canonical gap above each trailing notes section.
+
+    The parser routes unrecognized Heading-styled sections after the main
+    recipe sections ("Bagatelle", "Astuces", "Trucs & astuces") into the
+    ``notes`` role, and the renderers place that section right below the
+    preparation steps with whatever spacing the source .docx carries —
+    usually nearly nothing. Applied in place to the first rendered block
+    of every notes section that follows an ``ingredients``/``steps``
+    section, setting its ``space_before_pt`` to the canonical gap so the
+    visual gap between the last preparation step (or the previous
+    trailing section) and the section is exactly ``gap_pt`` — for the
+    PPTX (paragraph space-before), the HTML preview (margin-top) and the
+    split/height estimators alike.
+
+    A notes section starts at the first rendered block of a notes run,
+    and restarts at every Heading-styled block inside the flow — two
+    consecutive trailing sections ("Bagatelle" then "Astuces") each ride
+    the previous one's prose, so each of their headings carries the gap.
+    Pre-section notes (header anecdotes) and notes-only recipes keep
+    their source spacing; ``None`` ("off") leaves everything faithful.
+    Runs, text and the rest of the spacing stay faithful to the source.
+    """
+    if canonical is None:
+        return
+    seen_section = False
+    in_notes_run = False
+    for idx, block in enumerate(blocks):
+        if block.role in ("ingredients", "steps"):
+            seen_section = True
+        if block.role != "notes" or not seen_section:
+            in_notes_run = False
+            continue
+        if block.kind == "image" or _block_is_empty_text(block):
+            continue
+        if not in_notes_run or _block_is_heading_styled(block):
+            blocks[idx] = block.model_copy(update={"space_before_pt": canonical.gap_pt})
+            in_notes_run = True
+
+
+def _block_is_empty_text(block: Block) -> bool:
+    """True for text blocks that carry no visible content (parser-side twin
+    of ``render.simple_pages._is_empty_text_block``: blank paragraphs render
+    nothing, so they neither start a notes section nor split one)."""
+    if block.kind != "text":
+        return False
+    if block.text.strip():
+        return False
+    return not any(run.text.strip() for run in block.runs)
+
+
+def _block_is_heading_styled(block: Block) -> bool:
+    """True when ``block`` is a heading the trailing-section reroute folded
+    into the notes flow ("Bagatelle", "Astuces"): re-inferring the role
+    from the block's own text and style says heading again, while plain
+    notes prose does not."""
+    if block.kind != "text":
+        return False
+    return infer_role(block.text, block.style_name, block.outline_level) in {
+        "heading_1",
+        "heading_2",
+        "title",
+    }
+
+
 def _clean_title_label(text: str) -> str:
     """Clean the recipe title label of a one-paragraph header.
 
@@ -1250,6 +1322,14 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
                 "ingredients": resolve_item_spacing(config.templates.ingredient_spacing),
                 "steps": resolve_item_spacing(config.templates.steps_spacing),
             },
+        )
+        # Trailing-notes section spacing (optional config): the gap between
+        # the last preparation step and the prose section that follows it
+        # ("Astuces", "Bagatelle") is whatever the source carries — usually
+        # nearly nothing. Normalizing here fixes it in the IR so both
+        # renderers and the height estimators agree.
+        _normalize_notes_section_spacing(
+            blocks, resolve_notes_spacing(config.templates.notes_spacing)
         )
 
     # Source page geometry (for split estimation): the body section whose

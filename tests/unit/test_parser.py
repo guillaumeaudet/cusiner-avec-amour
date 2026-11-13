@@ -1343,3 +1343,145 @@ def test_item_spacing_no_config_keeps_source(tmp_path: Path) -> None:
     recipe = _parse_with_config(tmp_path, _mixed_spacing_doc(), None)
     assert _item_by_text(recipe, "½ tasse de beurre").space_before_pt == 6.0
     assert _item_by_text(recipe, "2 oeufs").line_spacing == 1.0
+
+
+# ---------------------------------------------------------------------------
+# Trailing-notes section spacing (config.templates.notes_spacing)
+# ---------------------------------------------------------------------------
+
+
+def _notes_config(mode: object) -> Config:
+    config = Config(source=SourceConfig(root=Path("data")))
+    config.templates.notes_spacing = mode
+    return config
+
+
+def _astuces_doc() -> Document:
+    """A recipe whose trailing "Astuces" section rides the last step.
+
+    Mirrors the corpus defect ("Blanc-manger et Bagatelle", "Crêpe à
+    l'ancienne"): the trailing Heading-styled section follows the
+    preparation steps with a zeroed gap on its heading, and its prose
+    paragraphs carry their own mixed source spacing.
+    """
+    doc = Document()
+    doc.add_paragraph("Blanc-manger").style = doc.styles["Title"]
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("2 tasses de lait", style="List Bullet")
+    doc.add_paragraph("Préparation")
+    doc.add_paragraph("Cuire au bain-marie.", style="List Number")
+    heading = doc.add_paragraph("Bagatelle", style="Heading 1")
+    heading.paragraph_format.space_before = DocxPt(0)
+    doc.add_paragraph("On coupe le restant de gâteau en cubes.")
+    prose = doc.add_paragraph("On sert froid.")
+    prose.paragraph_format.space_before = DocxPt(6)
+    return doc
+
+
+def _notes_block_by_text(recipe: Recipe, text: str) -> Block:
+    return next(b for b in recipe.blocks if b.role == "notes" and b.text.strip() == text)
+
+
+def test_notes_spacing_normalize_sets_canonical_gap(tmp_path: Path) -> None:
+    """Default config inserts the canonical gap above the trailing section.
+
+    The "Bagatelle" heading — the section's first rendered block — gets
+    ``space_before_pt = 12.0`` (one blank line) so the visual gap between
+    the last preparation step and the section is exactly that, for the
+    PPTX (paragraph space-before), the HTML preview (margin-top) and the
+    height estimators alike. The section's own paragraphs keep their
+    source spacing.
+    """
+    recipe = _parse_with_config(tmp_path, _astuces_doc(), _notes_config("normalize"))
+    heading = _notes_block_by_text(recipe, "Bagatelle")
+    assert heading.space_before_pt == pytest.approx(12.0)
+    assert _notes_block_by_text(recipe, "On sert froid.").space_before_pt == 6.0
+
+
+def test_notes_spacing_off_keeps_source(tmp_path: Path) -> None:
+    """``notes_spacing = "off"`` keeps each source's own spacing."""
+    recipe = _parse_with_config(tmp_path, _astuces_doc(), _notes_config("off"))
+    assert _notes_block_by_text(recipe, "Bagatelle").space_before_pt == 0.0
+    assert _notes_block_by_text(recipe, "On sert froid.").space_before_pt == 6.0
+
+
+def test_notes_spacing_custom_gap(tmp_path: Path) -> None:
+    """A table (or bare number) carries a custom canonical gap."""
+    config = _notes_config("normalize")
+    config.templates.notes_spacing = ItemSpacingConfig(gap_pt=18.0)
+    recipe = _parse_with_config(tmp_path, _astuces_doc(), config)
+    assert _notes_block_by_text(recipe, "Bagatelle").space_before_pt == pytest.approx(18.0)
+
+    config.templates.notes_spacing = 6
+    recipe = _parse_with_config(tmp_path, _astuces_doc(), config)
+    assert _notes_block_by_text(recipe, "Bagatelle").space_before_pt == pytest.approx(6.0)
+
+
+def test_notes_spacing_no_config_keeps_source(tmp_path: Path) -> None:
+    """Parsing without a config (tests, tooling) stays faithful."""
+    recipe = _parse_with_config(tmp_path, _astuces_doc(), None)
+    assert _notes_block_by_text(recipe, "Bagatelle").space_before_pt == 0.0
+
+
+def test_notes_spacing_header_note_untouched(tmp_path: Path) -> None:
+    """Notes sections before the main recipe sections keep their spacing.
+
+    A "Note" heading (a recognized synonym) opening a pre-section
+    anecdote is header content, not a trailing section — the gap must
+    not lift it away from the header chrome.
+    """
+    doc = Document()
+    doc.add_paragraph("Popsicle au Jello").style = doc.styles["Title"]
+    note_heading = doc.add_paragraph("Note", style="Heading 1")
+    note_heading.paragraph_format.space_before = DocxPt(6)
+    doc.add_paragraph("La recette vient de Tante Jeanne.")
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("Jello", style="List Bullet")
+    doc.add_paragraph("Préparation")
+    doc.add_paragraph("Congeler.", style="List Number")
+
+    recipe = _parse_with_config(tmp_path, doc, _notes_config("normalize"))
+    assert _notes_block_by_text(recipe, "Note").space_before_pt == 6.0
+
+
+def test_notes_spacing_notes_only_recipe_untouched(tmp_path: Path) -> None:
+    """A recipe with no ingredient/steps section keeps its spacing.
+
+    Nothing renders above the notes, so there is no step-to-section
+    transition to fix. ("Note" is a recognized synonym, so the section
+    lands in the notes bucket even without the trailing-section reroute.)
+    """
+    doc = Document()
+    doc.add_paragraph("Conserves de tomates").style = doc.styles["Title"]
+    heading = doc.add_paragraph("Note", style="Heading 1")
+    heading.paragraph_format.space_before = DocxPt(2)
+    doc.add_paragraph("Stériliser les pots.")
+
+    recipe = _parse_with_config(tmp_path, doc, _notes_config("normalize"))
+    assert _notes_block_by_text(recipe, "Note").space_before_pt == 2.0
+
+
+def test_notes_spacing_two_trailing_sections_each_get_the_gap(tmp_path: Path) -> None:
+    """Every notes run that follows a main section gets its own gap.
+
+    Two Heading-styled trailing sections ("Bagatelle" then "Astuces")
+    each start their own run: the first block of each one — the section
+    heading — carries the canonical gap; the prose between them does not.
+    """
+    doc = Document()
+    doc.add_paragraph("Crêpe à l'ancienne").style = doc.styles["Title"]
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("Farine", style="List Bullet")
+    doc.add_paragraph("Préparation")
+    doc.add_paragraph("Cuire.", style="List Number")
+    first = doc.add_paragraph("Bagatelle", style="Heading 1")
+    first.paragraph_format.space_before = DocxPt(0)
+    doc.add_paragraph("On sert avec la sauce.")
+    second = doc.add_paragraph("Astuces", style="Heading 1")
+    second.paragraph_format.space_before = DocxPt(0)
+    doc.add_paragraph("La pâte repose une heure.")
+
+    recipe = _parse_with_config(tmp_path, doc, _notes_config("normalize"))
+    assert _notes_block_by_text(recipe, "Bagatelle").space_before_pt == pytest.approx(12.0)
+    assert _notes_block_by_text(recipe, "On sert avec la sauce.").space_before_pt is None
+    assert _notes_block_by_text(recipe, "Astuces").space_before_pt == pytest.approx(12.0)
