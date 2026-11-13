@@ -26,6 +26,97 @@ def test_title_spacing_shipped_enabled_for_all() -> None:
     assert config.templates.title_spacing == "all"
 
 
+def test_item_spacing_defaults_normalize() -> None:
+    """Without the [templates] keys, list-item normalization is enabled.
+
+    The corpus's sources mix explicit and inherited paragraph spacing, so
+    the vertical gaps inside one ingredient or steps list vary item to
+    item; the default gives every list the corpus's uniform look.
+    """
+    config_text = "[source]\nroot = 'data'\n"
+    path = Path("item_spacing_default.toml")
+    path.write_text(config_text, encoding="utf-8")
+    try:
+        config = load_docbuilder_toml(path)
+        assert config.templates.ingredient_spacing == "normalize"
+        assert config.templates.steps_spacing == "normalize"
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_item_spacing_off_accepted() -> None:
+    """ "off" keeps each source's own list-item spacing (faithful render)."""
+    config_text = (
+        "[source]\nroot = 'data'\n\n[templates]\n"
+        "ingredient_spacing = 'off'\nsteps_spacing = 'off'\n"
+    )
+    path = Path("item_spacing_off.toml")
+    path.write_text(config_text, encoding="utf-8")
+    try:
+        config = load_docbuilder_toml(path)
+        assert config.templates.ingredient_spacing == "off"
+        assert config.templates.steps_spacing == "off"
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_item_spacing_invalid_value_raises() -> None:
+    config_text = "[source]\nroot = 'data'\n\n[templates]\ningredient_spacing = 'sometimes'\n"
+    path = Path("item_spacing_invalid.toml")
+    path.write_text(config_text, encoding="utf-8")
+    try:
+        with pytest.raises(ConfigError):
+            load_docbuilder_toml(path)
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_item_spacing_table_customizes_values() -> None:
+    """The table form carries custom canonical values per role.
+
+    Missing fields fall back to the corpus defaults (0pt gap, 1.15 line).
+    """
+    config_text = (
+        "[source]\nroot = 'data'\n\n[templates.ingredient_spacing]\n"
+        "gap_pt = 3.0\nline_spacing = 1.3\n\n[templates.steps_spacing]\n"
+        "line_spacing = 1.2\n"
+    )
+    path = Path("item_spacing_table.toml")
+    path.write_text(config_text, encoding="utf-8")
+    try:
+        config = load_docbuilder_toml(path)
+        assert config.templates.ingredient_spacing.gap_pt == 3.0
+        assert config.templates.ingredient_spacing.line_spacing == 1.3
+        assert config.templates.steps_spacing.gap_pt == 0.0
+        assert config.templates.steps_spacing.line_spacing == 1.2
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_item_spacing_bare_number_shorthand() -> None:
+    """A bare number customizes the line spacing, keeping the 0pt gap."""
+    config_text = "[source]\nroot = 'data'\n\n[templates]\ningredient_spacing = 1.3\n"
+    path = Path("item_spacing_number.toml")
+    path.write_text(config_text, encoding="utf-8")
+    try:
+        config = load_docbuilder_toml(path)
+        assert config.templates.ingredient_spacing.gap_pt == 0.0
+        assert config.templates.ingredient_spacing.line_spacing == 1.3
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_item_spacing_table_negative_gap_raises() -> None:
+    config_text = "[source]\nroot = 'data'\n\n[templates.ingredient_spacing]\ngap_pt = -1.0\n"
+    path = Path("item_spacing_negative.toml")
+    path.write_text(config_text, encoding="utf-8")
+    try:
+        with pytest.raises(ConfigError):
+            load_docbuilder_toml(path)
+    finally:
+        path.unlink(missing_ok=True)
+
+
 def test_title_spacing_default_off() -> None:
     """Without the [templates] key, normalization is disabled."""
     config_text = "[source]\nroot = 'data'\n"

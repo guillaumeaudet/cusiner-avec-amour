@@ -63,6 +63,24 @@ class OutputConfig(BaseModel):
     page_height_in: float = 11
 
 
+class ItemSpacingConfig(BaseModel):
+    """Canonical list-item spacing (the values normalization applies).
+
+    The corpus's uniform look ("Fèves au lard") is the default: 0pt gaps
+    between items at 1.15 line spacing. Both values are customizable per
+    role via ``[templates.ingredient_spacing]`` / ``[templates.steps_spacing]``.
+    """
+
+    # Vertical gap between consecutive items, in points (carried on each
+    # item's space-after; the next item's space-before stays 0). The run's
+    # first item keeps its source space-before instead — that gap belongs
+    # to the section heading above, not to the list rhythm.
+    gap_pt: float = Field(default=0.0, ge=0)
+    # Line-height multiplier applied to every item ("1.15" = Word's 1.15
+    # lines; the docDefaults the corpus documents carry).
+    line_spacing: float = Field(default=1.15, gt=0)
+
+
 class TemplatesConfig(BaseModel):
     """Template assignment rules.
 
@@ -90,6 +108,30 @@ class TemplatesConfig(BaseModel):
     # file stem — same key style as ``templates.recipes``).
     title_spacing: Literal["off", "all", "allowlist"] = "off"
     title_spacing_recipes: list[str] = []
+    # List-item spacing normalization for the ingredient and numbered steps
+    # lists. Source .docx files mix paragraphs that explicitly zero their
+    # spacing with siblings that inherit the document default (6pt before),
+    # so the vertical gaps inside one list vary item to item. Each key is
+    # either:
+    #   "normalize" — the corpus's uniform look (0pt gaps, 1.15 line
+    #                 spacing, e.g. "Fèves au lard") — the default;
+    #   "off"       — keep each source's own spacing (faithful rendering);
+    #   a table     — custom canonical values, e.g.
+    #                 ingredient_spacing = { gap_pt = 3.0, line_spacing = 1.3 }
+    #                 (a bare number is shorthand for line_spacing only).
+    # The first item's space-before is always kept faithful, so the gap
+    # below the section heading stays whatever the source carries.
+    ingredient_spacing: Literal["off", "normalize"] | ItemSpacingConfig = "normalize"
+    steps_spacing: Literal["off", "normalize"] | ItemSpacingConfig = "normalize"
+
+    @field_validator("ingredient_spacing", "steps_spacing", mode="before")
+    @classmethod
+    def _coerce_item_spacing(cls, value: object) -> object:
+        """Accept a bare number as {line_spacing = n} shorthand."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return value
+        return {"line_spacing": float(value)}
+
     # Per-recipe original page-turn overrides. When the printed original's
     # pagination is not reproducible from the synced .docx (a later
     # Word/Docs edit re-flowed its section breaks), give the number of
@@ -163,6 +205,28 @@ class TemplatesConfig(BaseModel):
         if not isinstance(value, list):
             return value
         return [unicodedata.normalize("NFC", item) for item in value]
+
+
+def resolve_item_spacing(
+    value: Literal["off", "normalize"] | ItemSpacingConfig | float,
+) -> ItemSpacingConfig | None:
+    """Resolve a list-item spacing key to its canonical values.
+
+    ``"off"`` → ``None`` (keep each source's own spacing); ``"normalize"``
+    → the corpus default (``ItemSpacingConfig()``); a table → the custom
+    values it carries; a bare number → the corpus default with that line
+    spacing (the TOML shorthand, honored here too so direct attribute
+    assignment behaves like the loaded config).
+    """
+    if value == "off":
+        return None
+    if isinstance(value, bool):
+        return ItemSpacingConfig()
+    if isinstance(value, (int, float)):
+        return ItemSpacingConfig(line_spacing=float(value))
+    if isinstance(value, ItemSpacingConfig):
+        return value
+    return ItemSpacingConfig()
 
 
 class TocConfig(BaseModel):

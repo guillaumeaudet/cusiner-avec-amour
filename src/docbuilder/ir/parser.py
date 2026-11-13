@@ -12,7 +12,7 @@ from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 from lxml import etree  # type: ignore[import-untyped]
 
-from docbuilder.config import Config
+from docbuilder.config import Config, ItemSpacingConfig, resolve_item_spacing
 from docbuilder.ingest.book_tree import RecipeStub
 from docbuilder.ir.font_remap import remap_block_fonts
 from docbuilder.ir.images import extract_images
@@ -21,6 +21,7 @@ from docbuilder.ir.section_role import (
     Role,
     contains_provenance_line,
     infer_role,
+    is_ingredient_group_heading,
     is_provenance_line,
     is_source_attribution,
 )
@@ -37,6 +38,19 @@ _TITLE_EXPLICIT_PT = 28.0  # Word's Title-style default size
 # Title's 5pt/1.0).
 _TITLE_SPACE_BEFORE_PT = 5.0
 _TITLE_LINE_SPACING = 1.0
+
+# Canonical list-item spacing applied by ``config.templates.ingredient_spacing``
+# / ``steps_spacing`` ("normalize", or a custom {gap_pt, line_spacing} table):
+# the corpus's uniform list look ("Fèves au lard" — every item explicitly
+# zeroes before/after and carries the document default 1.15 line spacing),
+# with both values customizable per role in the config (see
+# ``ItemSpacingConfig``). Source files mix items that zero their spacing
+# with siblings that inherit the document default (6pt before), so the
+# gaps inside one list vary item to item; normalizing in the IR makes the
+# gaps identical for the PPTX, the HTML preview, and the split/height
+# estimators alike. The first item of each run keeps its source
+# space-before (the gap below the section heading stays whatever the
+# source carries).
 
 # A trailing "(2 pages)"-style page-count marker in the title. It is layout
 # metadata, not display text: parsed into ``Recipe.page_hint`` and stripped
@@ -790,6 +804,68 @@ def _title_spacing_applies(config: Config | None, recipe_id: str) -> bool:
     return False
 
 
+def _normalize_list_item_spacing(
+    blocks: list[Block], policies: dict[str, ItemSpacingConfig | None]
+) -> None:
+    """Normalize the spacing of list-item runs to the canonical values.
+
+    Applied in place to runs of consecutive ``kind == "list"`` blocks
+    sharing one role (``ingredients`` or ``steps``, per ``policies``):
+    every item of a configured run (``None`` = "off" keeps the source's
+    own spacing) gets the canonical gaps and line spacing — ``gap_pt``
+    on the item's space-after (so the visual gap between consecutive
+    items is exactly ``gap_pt``), 0pt space-before on the follow-up
+    items, and ``line_spacing`` — so the vertical rhythm is uniform
+    regardless of what the source's mix of explicit and inherited
+    spacing produced. Only each run's first item keeps its source
+    ``space_before_pt`` — it is the gap below the section heading, not
+    a between-items gap. Runs, text and geometry stay faithful to the
+    source.
+
+    The run mirrors the render-side grouping semantics: same-role text
+    blocks that are blank lines or continuation fragments don't split the
+    flow (the render skips the blanks and fuses the fragments into the
+    preceding list item), while an ingredient group heading does.
+    """
+    run: list[int] = []
+
+    def flush() -> None:
+        canonical = policies.get(blocks[run[0]].role) if run else None
+        if canonical is not None:
+            for position, idx in enumerate(run):
+                update: dict[str, Any] = {
+                    "space_before_pt": 0.0,
+                    "space_after_pt": canonical.gap_pt,
+                    "line_spacing": canonical.line_spacing,
+                    "line_spacing_exact_pt": None,
+                }
+                if position == 0:
+                    # The run's first item keeps its source gap below the
+                    # section heading.
+                    del update["space_before_pt"]
+                blocks[idx] = blocks[idx].model_copy(update=update)
+        run.clear()
+
+    for idx, block in enumerate(blocks):
+        if run:
+            flow_role = blocks[run[0]].role
+            if block.kind == "list" and block.role == flow_role:
+                run.append(idx)
+                continue
+            if (
+                block.kind == "text"
+                and block.role == flow_role
+                and not is_ingredient_group_heading(block.text, block.style_name)
+            ):
+                # Blank line or continuation fragment: invisible in the
+                # render (skipped / fused into the preceding item).
+                continue
+        flush()
+        if block.kind == "list" and block.role in policies:
+            run.append(idx)
+    flush()
+
+
 def _clean_title_label(text: str) -> str:
     """Clean the recipe title label of a one-paragraph header.
 
@@ -929,6 +1005,9 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
     then images (in file-appearance order), then table cells degraded to text.
     When ``config`` selects ``templates.title_spacing``, the title blocks'
     paragraph spacing is normalized to the canonical Title-style values.
+    When ``config`` selects ``templates.ingredient_spacing`` / ``steps_spacing``
+    ("normalize", the default), list items' paragraph spacing is normalized to
+    the canonical uniform values.
     """
     doc = Document(str(stub.source_path))
     resolver = _FormatResolver(doc)
@@ -1158,6 +1237,20 @@ def parse_recipe(stub: RecipeStub, images_dir: Path, config: Config | None = Non
             title = _clean_title_label(" ".join(blocks[i].text.strip() for i in display_pieces))
             _merge_title_blocks(blocks, display_pieces)
         _normalize_title_spacing(blocks, [title_index])
+
+    # List-item spacing normalization (optional config): source files mix
+    # items that zero their spacing with siblings that inherit the document
+    # default (6pt before), so the vertical gaps inside one ingredient or
+    # steps list vary item to item. Normalizing here makes the gaps uniform
+    # for the PPTX, the HTML preview, and the split/height estimators alike.
+    if config is not None:
+        _normalize_list_item_spacing(
+            blocks,
+            {
+                "ingredients": resolve_item_spacing(config.templates.ingredient_spacing),
+                "steps": resolve_item_spacing(config.templates.steps_spacing),
+            },
+        )
 
     # Source page geometry (for split estimation): the body section whose
     # flow area is the largest. Word re-flowed the marked recipes on this

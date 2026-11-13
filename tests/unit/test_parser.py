@@ -8,9 +8,10 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Pt as DocxPt
 from docx.shared import RGBColor as DocxRGB
 
-from docbuilder.config import Config, SourceConfig
+from docbuilder.config import Config, ItemSpacingConfig, SourceConfig
 from docbuilder.ingest.book_tree import RecipeStub
 from docbuilder.ir import Recipe
+from docbuilder.ir.models import Block
 from docbuilder.ir.parser import parse_recipe
 
 
@@ -1159,3 +1160,186 @@ def test_parse_title_zone_headings_not_rerouted(tmp_path: Path) -> None:
     by_text = {b.text: b for b in recipe.blocks if b.text}
     assert by_text["RECETTE DE CAROLE"].role == "heading_1"
     assert by_text["Ingrédients"].role == "ingredients"
+
+
+# ---------------------------------------------------------------------------
+# List-item spacing normalization
+# (config.templates.ingredient_spacing / steps_spacing)
+# ---------------------------------------------------------------------------
+
+
+def _item_config(mode: str, steps_mode: str | None = None) -> Config:
+    config = Config(source=SourceConfig(root=Path("data")))
+    config.templates.ingredient_spacing = mode
+    if steps_mode is not None:
+        config.templates.steps_spacing = steps_mode
+    return config
+
+
+def _mixed_spacing_doc() -> Document:
+    """A corpus-shaped list whose items mix explicit and inherited spacing.
+
+    Mirrors the source defect ("Brownies", "Moka de Noël"): some items
+    explicitly zero their spacing while siblings carry a 6pt before (the
+    document default the source's blank paragraphs inherit), so the
+    vertical gaps inside one list vary item to item.
+    """
+    doc = Document()
+    doc.add_paragraph("Brownies")
+    doc.add_paragraph("Ingrédients")
+    first = doc.add_paragraph("½ tasse de beurre", style="List Bullet")
+    first.paragraph_format.space_before = DocxPt(6)
+    second = doc.add_paragraph("1 tasse de sucre", style="List Bullet")
+    second.paragraph_format.space_before = DocxPt(6)
+    second.paragraph_format.space_after = DocxPt(0)
+    third = doc.add_paragraph("2 oeufs", style="List Bullet")
+    third.paragraph_format.space_before = DocxPt(0)
+    third.paragraph_format.line_spacing = 1.0
+    doc.add_paragraph("Préparation")
+    step = doc.add_paragraph("Mélanger le beurre et le sucre.", style="List Number")
+    step.paragraph_format.space_before = DocxPt(6)
+    step.paragraph_format.space_after = DocxPt(4)
+    doc.add_paragraph("Cuire 30 minutes.", style="List Number")
+    return doc
+
+
+def _item_by_text(recipe: Recipe, text: str) -> Block:
+    return next(b for b in recipe.blocks if b.kind == "list" and b.text == text)
+
+
+def test_item_spacing_normalize_uniform_gaps(tmp_path: Path) -> None:
+    """Default config gives every list item the canonical uniform spacing.
+
+    The mixed source spacing (6pt before on one item, 0pt on the next,
+    a 1.0 line override) flattens to the corpus look ("Fèves au lard"):
+    0pt gaps and 1.15 line spacing on every item. The run's first item
+    keeps its source space-before (see the dedicated test below).
+    """
+    recipe = _parse_with_config(tmp_path, _mixed_spacing_doc(), _item_config("normalize"))
+    for text in ("½ tasse de beurre", "1 tasse de sucre", "2 oeufs"):
+        item = _item_by_text(recipe, text)
+        assert item.space_after_pt == 0.0, text
+        assert item.line_spacing == 1.15, text
+        assert item.line_spacing_exact_pt is None, text
+    assert _item_by_text(recipe, "1 tasse de sucre").space_before_pt == 0.0
+    assert _item_by_text(recipe, "2 oeufs").space_before_pt == 0.0
+
+
+def test_item_spacing_first_item_keeps_space_before(tmp_path: Path) -> None:
+    """The run's first item keeps its source gap below the section heading.
+
+    It is not a between-items gap; zeroing it would lift every list
+    toward its heading and change recipes whose rhythm already matches
+    the corpus look ("Fèves au lard").
+    """
+    recipe = _parse_with_config(tmp_path, _mixed_spacing_doc(), _item_config("normalize"))
+    assert _item_by_text(recipe, "½ tasse de beurre").space_before_pt == 6.0
+    # The steps flow's first item is likewise untouched.
+    assert _item_by_text(recipe, "Mélanger le beurre et le sucre.").space_before_pt == 6.0
+
+
+def test_item_spacing_blank_line_does_not_split_run(tmp_path: Path) -> None:
+    """Blank lines inside a list don't restart the faithful-gap rule.
+
+    The render skips blank lines and flows the items together, so a
+    6pt item after a blank line would surface as an oversized between-
+    items gap — it normalizes like every other item.
+    """
+    doc = Document()
+    doc.add_paragraph("Fèves au lard")
+    doc.add_paragraph("Ingrédients")
+    doc.add_paragraph("2 tasses de haricots", style="List Bullet")
+    doc.add_paragraph("", style="List Bullet")
+    after_blank = doc.add_paragraph("1 petit oignon", style="List Bullet")
+    after_blank.paragraph_format.space_before = DocxPt(6)
+
+    recipe = _parse_with_config(tmp_path, doc, _item_config("normalize"))
+    assert _item_by_text(recipe, "1 petit oignon").space_before_pt == 0.0
+
+
+def test_item_spacing_steps_normalized(tmp_path: Path) -> None:
+    """The steps flow normalizes too, and both policies toggle separately.
+
+    ``steps_spacing = "off"`` keeps the steps' source spacing while the
+    ingredients still normalize (and vice versa).
+    """
+    recipe = _parse_with_config(tmp_path, _mixed_spacing_doc(), _item_config("normalize"))
+    assert _item_by_text(recipe, "Cuire 30 minutes.").space_before_pt == 0.0
+    assert _item_by_text(recipe, "Cuire 30 minutes.").space_after_pt == 0.0
+
+    recipe = _parse_with_config(
+        tmp_path, _mixed_spacing_doc(), _item_config("normalize", steps_mode="off")
+    )
+    step = _item_by_text(recipe, "Mélanger le beurre et le sucre.")
+    assert step.space_before_pt == 6.0
+    assert step.space_after_pt == 4.0
+    # Ingredients still normalize under the same config.
+    assert _item_by_text(recipe, "2 oeufs").space_before_pt == 0.0
+
+    recipe = _parse_with_config(
+        tmp_path, _mixed_spacing_doc(), _item_config("off", steps_mode="normalize")
+    )
+    faithful = _parse_with_config(tmp_path, _mixed_spacing_doc(), None)
+    # Ingredients keep their source spacing: identical to the faithful parse.
+    for text in ("½ tasse de beurre", "1 tasse de sucre", "2 oeufs"):
+        kept = _item_by_text(recipe, text)
+        source = _item_by_text(faithful, text)
+        assert (kept.space_before_pt, kept.space_after_pt, kept.line_spacing) == (
+            source.space_before_pt,
+            source.space_after_pt,
+            source.line_spacing,
+        ), text
+    # ... while the steps flow still normalizes: the first step keeps its
+    # source gap below the "Préparation" heading, the next one zeroes.
+    assert _item_by_text(recipe, "Mélanger le beurre et le sucre.").space_before_pt == 6.0
+    assert _item_by_text(recipe, "Cuire 30 minutes.").space_before_pt == 0.0
+
+
+def test_item_spacing_off_keeps_source(tmp_path: Path) -> None:
+    """``ingredient_spacing = "off"`` keeps each source's own spacing."""
+    recipe = _parse_with_config(
+        tmp_path, _mixed_spacing_doc(), _item_config("off", steps_mode="off")
+    )
+    assert _item_by_text(recipe, "½ tasse de beurre").space_before_pt == 6.0
+    assert _item_by_text(recipe, "1 tasse de sucre").space_before_pt == 6.0
+    assert _item_by_text(recipe, "1 tasse de sucre").space_after_pt == 0.0
+    assert _item_by_text(recipe, "2 oeufs").line_spacing == 1.0
+
+
+def test_item_spacing_custom_table_values(tmp_path: Path) -> None:
+    """A {gap_pt, line_spacing} table carries custom canonical values.
+
+    The visual gap between consecutive items is exactly ``gap_pt`` (the
+    value rides on each item's space-after; follow-up items zero their
+    space-before), and ``line_spacing`` replaces the 1.15 default.
+    """
+    config = _item_config("normalize")
+    config.templates.ingredient_spacing = ItemSpacingConfig(gap_pt=3.0, line_spacing=1.3)
+    recipe = _parse_with_config(tmp_path, _mixed_spacing_doc(), config)
+    sucre = _item_by_text(recipe, "1 tasse de sucre")
+    assert sucre.space_before_pt == 0.0
+    assert sucre.space_after_pt == 3.0
+    assert sucre.line_spacing == 1.3
+    # The first item keeps its source space-before (the heading gap)…
+    assert _item_by_text(recipe, "½ tasse de beurre").space_before_pt == 6.0
+    # …and the steps flow keeps the corpus default (0pt gap, 1.15 line).
+    assert _item_by_text(recipe, "Cuire 30 minutes.").space_after_pt == 0.0
+    assert _item_by_text(recipe, "Cuire 30 minutes.").line_spacing == 1.15
+
+
+def test_item_spacing_bare_number_shorthand(tmp_path: Path) -> None:
+    """A bare number customizes the line spacing, keeping the 0pt gap."""
+    config = _item_config("normalize")
+    config.templates.ingredient_spacing = 1.25
+    recipe = _parse_with_config(tmp_path, _mixed_spacing_doc(), config)
+    oeufs = _item_by_text(recipe, "2 oeufs")
+    assert oeufs.line_spacing == 1.25
+    assert oeufs.space_before_pt == 0.0
+    assert oeufs.space_after_pt == 0.0
+
+
+def test_item_spacing_no_config_keeps_source(tmp_path: Path) -> None:
+    """Parsing without a config (tests, tooling) stays faithful."""
+    recipe = _parse_with_config(tmp_path, _mixed_spacing_doc(), None)
+    assert _item_by_text(recipe, "½ tasse de beurre").space_before_pt == 6.0
+    assert _item_by_text(recipe, "2 oeufs").line_spacing == 1.0

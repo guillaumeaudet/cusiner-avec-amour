@@ -34,6 +34,22 @@ title_spacing = "all"
 # Allowlist for title_spacing = "allowlist" (keys are recipe_ids, i.e.
 # source file stems):
 # title_spacing_recipes = ["Potage exotique aux carottes"]
+# List-item spacing normalization: source .docx files mix items that zero
+# their spacing with siblings that inherit the document default (6pt
+# before), so the vertical gaps inside one list vary item to item.
+# Normalizing gives the lists a uniform rhythm regardless of the source.
+# Each key is "off" (faithful to each source), "normalize" (corpus
+# defaults), or a table with the custom values below.
+#
+# Ingredient items: 3pt between consecutive items, 1.3 line height.
+[templates.ingredient_spacing]
+gap_pt = 0.0
+line_spacing = 1.3
+
+# Steps keep the corpus default look (0pt gaps, 1.15 line spacing).
+[templates.steps_spacing]
+gap_pt = 0.0
+line_spacing = 1.3
 
 [templates.recipes]
 # Example: "tarte-ancienne" = "simple"

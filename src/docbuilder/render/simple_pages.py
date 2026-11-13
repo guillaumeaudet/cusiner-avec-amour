@@ -33,19 +33,13 @@ from dataclasses import dataclass, field
 
 from docbuilder.ir.models import Block, Recipe, TextRun
 from docbuilder.ir.section_role import (
-    fold_accent,
-    infer_role,
-    is_ingredient_part_heading,
+    is_ingredient_group_heading,
     is_provenance_line,
 )
 from docbuilder.render.faithful import OrderedNumbering
 from docbuilder.templates.manifest import Margins
 
 _HEIGHT_BASE_PT = 11.0  # body text size the constants below are calibrated for
-
-# Style-name aliases (accent-folded) that mark a heading paragraph — same
-# list as ``section_role._STYLE_ALIASES`` plus the bare "titre"/"title".
-_HEADING_STYLE_ALIASES = {"titre 1", "heading 1", "titre", "title", "heading 2"}
 
 logger = logging.getLogger("docbuilder")
 _CHARS_PER_INCH = 9.44
@@ -201,19 +195,8 @@ def _pair_row_height_in(
 
 
 def _is_group_heading(block: Block) -> bool:
-    """True when ``block`` starts a new ingredient group.
-
-    Three heading shapes: a text block that reads as a section heading
-    ("Ingrédients Gâteau" — :func:`infer_role`), a standalone "PARTIE n"
-    sub-list title (:func:`is_ingredient_part_heading`), which carries no
-    section keyword of its own, and a Heading-styled section heading the
-    parser re-routed into the ingredients bucket ("Version Oncle Jacques"
-    in "Galettes Sarrasin") — its text matches no synonym, but its style
-    says heading.
-    """
-    if infer_role(block.text, None, None) != "body" or is_ingredient_part_heading(block.text):
-        return True
-    return bool(block.style_name) and fold_accent(block.style_name or "") in _HEADING_STYLE_ALIASES
+    """True when ``block`` starts a new ingredient group."""
+    return is_ingredient_group_heading(block.text, block.style_name)
 
 
 def _group_ingredient_blocks(

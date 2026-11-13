@@ -148,6 +148,28 @@ def is_ingredient_part_heading(text: str | None) -> bool:
     return bool(_PART_HEADING_RE.match(_normalize(text)))
 
 
+# Style-name aliases (accent-folded) that mark a heading paragraph — the
+# same set ``section_role._STYLE_ALIASES`` carries plus the bare
+# "titre"/"title" word a group heading may be typed with.
+_HEADING_STYLE_ALIASES: set[str] = {"titre 1", "heading 1", "titre", "title", "heading 2"}
+
+
+def is_ingredient_group_heading(text: str, style_name: str | None) -> bool:
+    """True when a text block starts a new ingredient group.
+
+    Three heading shapes: a text block that reads as a section heading
+    ("Ingrédients Gâteau" — :func:`infer_role`), a standalone "PARTIE n"
+    sub-list title (:func:`is_ingredient_part_heading`), which carries no
+    section keyword of its own, and a Heading-styled section heading the
+    parser re-routed into the ingredients bucket ("Version Oncle Jacques"
+    in "Galettes Sarrasin") — its text matches no synonym, but its style
+    says heading.
+    """
+    if infer_role(text, None, None) != "body" or is_ingredient_part_heading(text):
+        return True
+    return bool(style_name) and fold_accent(style_name) in _HEADING_STYLE_ALIASES
+
+
 def contains_provenance_line(text: str | None) -> bool:
     """True when any soft-break-separated line of ``text`` is provenance.
 
