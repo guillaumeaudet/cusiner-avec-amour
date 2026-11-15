@@ -82,7 +82,7 @@ gap_pt = 12.0
 # steps; the remaining steps flow onto the completion page with their
 # numbering continuing (4 → pages 2 starts at "no 5…").
 [templates.split_overrides]
-"Gâteau aux carotteset ananas (2 pages)" = 4
+#"Gâteau aux carotteset ananas (2 pages)" = 4
 
 # Per-recipe sub-recipe split: sources holding several sub-recipes, each
 # with its own Ingrédients/Préparation cycle ("Sauce pour fondue" holds
@@ -92,6 +92,7 @@ gap_pt = 12.0
 # split_overrides for the same recipe.
 [templates.subrecipe_split]
 "Sauce pour fondue (2 pages)" = 1
+"Ketchup aux tomates vertes (2 pages)" = 1
 
 # Typography tokens — chrome only.
 # These values override the built-in fallback defaults (Georgia in code).
