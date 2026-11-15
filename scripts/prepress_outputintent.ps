@@ -1,0 +1,38 @@
+%! prepress_outputintent.ps
+% Embeds the output ICC profile as a PDF OutputIntent and sets it as the
+% DefaultCMYK device profile, so Ghostscript's RGB→CMYK conversion uses it.
+% (pdfwrite ignores -sOutputICCProfile — this pdfmark file is the documented
+% way to attach an OutputIntent; see ghostpdl lib/PDFX_def.ps.)
+%
+% Template: @ICC_PATH@ is replaced by the Makefile with the absolute path
+% of the ICC profile. Run with:
+%   --permit-file-read=<same path>
+%   -sColorConversionStrategy=CMYK
+% before the input PDF.
+%
+% Customize the identifiers below if the print shop's profile changes.
+
+/ICCFile (@ICC_PATH@) (r) file def
+
+% --- 1. Conversion: RGB source colors → CMYK via this profile -------------
+<< /DefaultCMYK [ /ICCBased ICCFile ] >> setpagedevice
+
+% --- 2. OutputIntent: embed the profile so the shop's RIP knows the numbers
+/ICCStream (@ICC_PATH@) (r) file def
+
+[/_objdef {icc_OutputIntent} /type /stream /OBJ pdfmark
+[{icc_OutputIntent} << /N 4 >> /PUT pdfmark
+[{icc_OutputIntent} ICCStream /PUT pdfmark
+
+[/_objdef {OutputIntentDict} /type /dict /OBJ pdfmark
+[{OutputIntentDict} <<
+  /Type /OutputIntent
+  /S /GTS_PDFX
+  /OutputConditionIdentifier (GRACoL2013_CRPC6)
+  /Info (GRACoL2013 CRPC6)
+  /RegistryName (http://www.color.org)
+  /Condition (GRACoL2013 Coated #1 CRPC6)
+  /DestOutputProfile {icc_OutputIntent}
+>> /PUT pdfmark
+
+[{Catalog} <</OutputIntents {OutputIntentDict}>> /PUT pdfmark

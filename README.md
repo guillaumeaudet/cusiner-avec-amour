@@ -36,6 +36,42 @@ bold/italic/underline, alignment, spacing) is reproduced 1:1 from the source
 `.docx` files in both the PPTX and the HTML preview; templates only control
 layout.
 
+## Print handoff (CMYK / GRACoL2013)
+
+The full pipeline is one command: `make print` — it exports the book to PDF
+using PowerPoint's own renderer (AppleScript; PowerPoint must be installed,
+and the first run asks for a "Terminal wants to control PowerPoint"
+permission), then converts to CMYK and verifies the result. The print file
+is `.build/book/book-gracol.pdf` — send that one to the shop.
+
+The steps also run separately:
+
+1. `make export-pdf` — PowerPoint opens `book.pptx` and saves it as
+   `.build/book/book-exported.pdf`. PowerPoint stays open afterwards.
+   First run only: allow the "Terminal wants to control PowerPoint"
+   prompt (and grant Full Disk Access to PowerPoint if macOS asks).
+   Note: the scriptable export is the standard `save as PDF` path (the
+   "PDF (Printing)" dialog variant is not scriptable — irrelevant here,
+   since the prepress step below enforces image quality and fonts).
+2. `make prepress` — repairs the PDF with qpdf (PowerPoint writes a broken
+   xref that Ghostscript rejects), then converts it to CMYK via the GRACoL2013
+   profile (`icc/GRACoL2013_CRPC6.icc`), embeds that profile as the print
+   shop's OutputIntent, embeds all fonts, and auto-verifies the result
+   (OutputIntent present, every image DeviceCMYK, no RGB operators left,
+   fonts embedded, page count unchanged).
+   Photos are kept lossless, so the file is large (~2 MB/page). If size
+   matters more than pixel fidelity, drop the `-dAutoFilter*Images=false
+   -d*ImageFilter=/FlateEncode` flags from the `prepress` target to allow
+   JPEG re-encoding.
+3. `make prepress-check` — runs the same verification, then opens the PDF
+   in Preview for a visual check before sending it off.
+
+Requirements: Ghostscript (`brew install ghostscript`), qpdf (`brew install
+qpdf`), poppler (`brew install poppler`, provides `pdffonts`), and the ICC
+profile at `icc/GRACoL2013_CRPC6.icc` (download `GRACoL2013_CRPC6.icc` from
+Idealliance, free registration). Both paths are overridable:
+`make prepress PDF_IN=~/Desktop/book.pdf ICC=~/icc/other.icc`.
+
 ## Long recipes
 
 By default (``[templates] split = "auto"``), only recipes whose title or
