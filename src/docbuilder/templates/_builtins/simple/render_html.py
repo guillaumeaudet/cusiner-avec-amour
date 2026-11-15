@@ -67,7 +67,11 @@ def _title_group_html(title_group: list[Block], recipe: Recipe) -> str:
 
 
 def render_html(
-    recipe: Recipe, ctx: BuildContext, out_dir: Path, margins: Margins | None = None
+    recipe: Recipe,
+    ctx: BuildContext,
+    out_dir: Path,
+    margins: Margins | None = None,
+    image_caption: list[Block] | None = None,
 ) -> None:
     """Render a recipe's preview pages in the default/simple reference layout.
 
@@ -76,6 +80,10 @@ def render_html(
     to ``{recipe_id}-page{N}.html`` as a full-width "(suite)" flow. All text
     is rendered with its source .docx formatting via the faithful helpers;
     the template only decides layout (header, columns, image placement).
+
+    ``image_caption`` (caption templates) renders the given header-note
+    block as a caption under the hero image instead of inside the note
+    flow.
     """
     margins = margins or Margins()
     env = Environment(
@@ -96,7 +104,7 @@ def render_html(
     for continuation in plan.continuations:
         html_continuation_page(recipe, continuation, out_dir, ctx, env, margins)
 
-    _render_first_page(recipe, ctx, out_dir, env, margins, plan.first)
+    _render_first_page(recipe, ctx, out_dir, env, margins, plan.first, image_caption=image_caption)
 
 
 def _render_first_page(
@@ -106,8 +114,14 @@ def _render_first_page(
     env: Environment,
     margins: Margins,
     first,
+    image_caption: list[Block] | None = None,
 ) -> None:
-    """Write the recipe's main preview page (page 1 of the plan)."""
+    """Write the recipe's main preview page (page 1 of the plan).
+
+    ``image_caption`` (caption templates) wraps the hero image and the
+    given header-note block in one right-column figure; the block is
+    dropped from the note group so it renders only under the image.
+    """
     template = env.get_template("_layout.html.j2")
 
     base_path = page_relative_dir(out_dir, ctx.paths.staging)
@@ -117,13 +131,25 @@ def _render_first_page(
     hero_image = first.image_block.image if first.image_block is not None else None
     hero_html = ""
     if hero_image:
-        hero_html = _html_block_image(hero_image, css_class="hero-image", image_base=image_base)
+        if image_caption:
+            hero_html = (
+                '<figure class="recipe-figure">'
+                + _html_block_image(hero_image, css_class="hero-image", image_base=image_base)
+                + "<figcaption>"
+                + html_blocks(list(image_caption), image_base=image_base)
+                + "</figcaption></figure>"
+            )
+        else:
+            hero_html = _html_block_image(hero_image, css_class="hero-image", image_base=image_base)
 
     # Header-section groups (title / provenance / note) from the pre-section
     # blocks, excluding the hero image and empty paragraphs. The provenance
     # group's run colors go through the build's color remap.
     groups = header_groups(list(first.header_blocks), dict(ctx.config.color_remap))
     title_group, provenance_group, note_group = (list(groups) + [[], [], []])[:3]
+    if image_caption:
+        caption_keys = {block.text.strip() for block in image_caption}
+        note_group = [block for block in note_group if block.text.strip() not in caption_keys]
 
     # Steps flow: every non-empty block except the section heading (which
     # renders above via `_steps_heading_html`) — sub-headings inside the

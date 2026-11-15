@@ -29,6 +29,12 @@ _IMAGE_MAX_W = 3.5
 _IMAGE_MAX_H = 3.0
 _HEADER_IMAGE_GAP = 0.2
 
+# Caption under the hero image (caption templates): the small gap between
+# the image's bottom edge and the caption box, and the height padding for
+# the caption's text box.
+_CAPTION_GAP_IN = 0.08
+_CAPTION_PAD_IN = 0.1
+
 # Full-width note band (per-recipe "note_full_width" special case): extra
 # height padding for the band's box, and the gap anchoring it right below
 # the header content (and before the ingredients section that follows it).
@@ -62,7 +68,11 @@ def _scaled_image_shape(image, max_w, max_h):
 
 
 def render_pptx(
-    recipe: Recipe, ctx: BuildContext, presentation: object, margins: Margins | None = None
+    recipe: Recipe,
+    ctx: BuildContext,
+    presentation: object,
+    margins: Margins | None = None,
+    image_caption: list[Block] | None = None,
 ) -> None:
     """Render the recipe's slides (page-1 layout, then "(suite)" pages).
 
@@ -70,6 +80,10 @@ def render_pptx(
     source .docx formatting via the faithful helpers; the template only
     decides geometry (boxes, columns, image placement). Splitting follows
     ``[templates] split`` in the build config.
+
+    ``image_caption`` (caption templates) renders the given header-note
+    block in a box under the hero image instead of inside the header
+    column.
     """
     margins = margins or Margins()
     plan = plan_simple_pages(
@@ -89,6 +103,7 @@ def render_pptx(
         roomy=bool(plan.continuations),
         note_full_width=ctx.config.templates.note_full_width.get(recipe.recipe_id, False),
         color_remap=dict(ctx.config.color_remap),
+        image_caption=image_caption,
     )
     for continuation in plan.continuations:
         pptx_continuation_slide(recipe, continuation, presentation, margins, _PAGE_SIZE)
@@ -120,6 +135,7 @@ def _render_first_slide(
     roomy: bool = False,
     note_full_width: bool = False,
     color_remap: dict[str, str] | None = None,
+    image_caption: list[Block] | None = None,
 ) -> None:
     """Add the page-1 slide with the reference simple recipe layout.
 
@@ -132,6 +148,10 @@ def _render_first_slide(
     section following it, instead of inside the narrow header column.
     ``color_remap`` (build config) find/replaces run colors on the
     provenance lines only.
+    ``image_caption`` (caption templates) renders the given header-note
+    block in a right-anchored box directly under the hero image; the block
+    is dropped from the note column so it renders only there, and the
+    ingredients anchor clears the caption's box.
     ``first.unit_titles`` anchors sub-recipe titles ("Sauce du Diable" in
     "Sauce pour fondue"): each renders as a full-width source-formatted
     heading above its unit's first ingredient group.
@@ -168,6 +188,10 @@ def _render_first_slide(
     # as its own full-width band below the header zone instead.
     header_blocks = first.header_blocks
     titles, provenance, notes = header_sections(header_blocks, color_remap)
+    if image_caption:
+        # The caption renders under the hero image, not in the note column.
+        caption_keys = {block.text.strip() for block in image_caption}
+        notes = [block for block in notes if block.text.strip() not in caption_keys]
     if note_full_width and notes:
         column_groups = [g for g in (titles, provenance) if g]
         note_blocks: list[Block] = list(notes)
@@ -175,12 +199,23 @@ def _render_first_slide(
         column_groups = [g for g in (titles, provenance, notes) if g]
         note_blocks = []
 
+    # ---- Caption under the hero image (caption templates) ----
+    # Geometry for a right-anchored box just below the image, computed
+    # before the vertical plan so the ingredients anchor clears it.
+    caption_y = caption_h = 0.0
+    has_caption = bool(image_caption) and first_image is not None
+    if has_caption:
+        caption_w = width_emu / 914400.0
+        caption_h = flow_height_in(list(image_caption), caption_w) + _CAPTION_PAD_IN
+        caption_y = cy + height_emu / 914400.0 + _CAPTION_GAP_IN
+
     # ---- Vertical plan: ingredients anchor below the header stack ----
     # The reserved ingredients_y (cy + 3.1) assumes a shallow header, but a
     # long wrapped title with provenance and anecdote lines runs deeper than
     # the reserved zone — the column's text used to overflow straight into
     # the "Ingrédients" heading. When the actual stack is deeper, everything
-    # below shifts down; the reserved zone wins otherwise.
+    # below shifts down; the reserved zone wins otherwise. A caption box
+    # under the hero image clears the anchor the same way.
     stack_h = (
         sum(flow_height_in(g, header_w) for g in column_groups)
         + (len(column_groups) - 1) * _HEADER_BLANK_PT / 72.0
@@ -188,6 +223,8 @@ def _render_first_slide(
         else 0.0
     )
     ingredients_y = max(cy + 3.1, cy + stack_h + 0.2)
+    if has_caption:
+        ingredients_y = max(ingredients_y, caption_y + caption_h + _CAPTION_GAP_IN)
     header_h = ingredients_y - cy - 0.2
 
     header_box = slide.shapes.add_textbox(
@@ -220,6 +257,16 @@ def _render_first_slide(
             width=width_emu,
             height=height_emu,
         )
+        if has_caption:
+            caption_box = slide.shapes.add_textbox(
+                Inches(image_left),
+                Inches(caption_y),
+                Inches(width_emu / 914400.0),
+                Inches(caption_h),
+            )
+            caption_tf = caption_box.text_frame
+            caption_tf.word_wrap = True
+            pptx_add_blocks(caption_tf, list(image_caption))
 
     # ---- Full-width note band (per-recipe special case) ----
     # Anchored directly below the header content — the title column or the

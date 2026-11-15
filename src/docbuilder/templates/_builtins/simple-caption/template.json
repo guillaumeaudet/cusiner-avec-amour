@@ -1,0 +1,11 @@
+{
+  "name": "simple-caption",
+  "description": "Simple layout with the header note's last paragraph as a caption under the hero image",
+  "fields": ["title", "ingredients", "steps", "notes", "body"],
+  "margins": {
+    "top": 0.75,
+    "bottom": 0.75,
+    "left": 0.75,
+    "right": 0.75
+  }
+}
