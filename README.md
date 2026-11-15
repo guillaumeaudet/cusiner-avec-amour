@@ -41,8 +41,10 @@ layout.
 The full pipeline is one command: `make print` — it exports the book to PDF
 using PowerPoint's own renderer (AppleScript; PowerPoint must be installed,
 and the first run asks for a "Terminal wants to control PowerPoint"
-permission), then converts to CMYK and verifies the result. The print file
-is `.build/book/book-gracol.pdf` — send that one to the shop.
+permission), converts to CMYK, and adds printer cut marks. You get BOTH
+versions: `.build/book/book-gracol.pdf` (clean) and
+`.build/book/book-gracol-marks.pdf` (with cut marks) — send whichever the
+shop wants.
 
 The steps also run separately:
 
@@ -63,8 +65,20 @@ The steps also run separately:
    matters more than pixel fidelity, drop the `-dAutoFilter*Images=false
    -d*ImageFilter=/FlateEncode` flags from the `prepress` target to allow
    JPEG re-encoding.
-3. `make prepress-check` — runs the same verification, then opens the PDF
-   in Preview for a visual check before sending it off.
+3. `make cropmarks` — adds printer cut marks: each page's canvas grows by
+   `MARKS_MARGIN` pt per side (default 18 pt = 0.25 in), the original page
+   bounds are declared as `TrimBox` (what the shop cuts), and hairline
+   K-only marks are drawn just outside each trim corner
+   (`MARKS_OFFSET`/`MARKS_LENGTH`/`MARKS_STROKE`, defaults 6/9/0.25 pt).
+   Both versions are kept: `book-gracol.pdf` (no marks) and
+   `book-gracol-marks.pdf` (with marks) — generate both with `make print`,
+   or only the unmarked one with `make build export-pdf prepress`, and send
+   whichever the shop wants. With marks, the shop prints on the larger
+   sheet and trims; confirm with them first (if they impose the book
+   themselves, they'll want the unmarked file).
+4. `make prepress-check` — verifies the prepress PDF (pre-marks) and opens
+   it in Preview; open `book-gracol-marks.pdf` the same way for the final
+   visual check before sending it off.
 
 Requirements: Ghostscript (`brew install ghostscript`), qpdf (`brew install
 qpdf`), poppler (`brew install poppler`, provides `pdffonts`), and the ICC
