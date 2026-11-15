@@ -17,6 +17,7 @@ from docbuilder.render.simple_pages import (  # noqa: F401 — re-exports kept f
     _is_empty_text_block,
     flow_height_in,
     ingredient_groups_for_recipe as _ingredient_groups,
+    measured_flow_height_in,
     plan_simple_pages,
 )
 from docbuilder.templates.manifest import Margins
@@ -368,10 +369,14 @@ def _render_first_slide(
     steps_flow = [
         b for b in first.steps_blocks if b is not steps_heading and not _is_empty_text_block(b)
     ]
-    # Top for the next section's box: the estimated bottom of the last
+    # Top for the next section's box: the measured bottom of the last
     # flowed section plus the mirrored section transition. Chained through
     # the trailing groups so each section follows the previous one with the
     # same rhythm (the heading's own space_before renders inside its box).
+    # Measured, not the planner's conservative estimate: the estimate
+    # wraps ~66 characters per 7in line where the actual pour fits ~80,
+    # so a section anchored on it floats up to an inch below the real
+    # steps text ("Astuces" pinned to the page bottom over a void).
     next_section_y: float | None = None
     if steps_heading is not None or steps_flow:
         _section_heading(slide, steps_heading, "Préparation", steps_y, cw, cx)
@@ -394,7 +399,7 @@ def _render_first_slide(
         if not roomy:
             next_section_y = (
                 steps_top
-                + (flow_height_in(steps_flow, cw) if steps_flow else 0.0)
+                + (measured_flow_height_in(steps_flow, cw) if steps_flow else 0.0)
                 + _SECTION_GAP_IN
             )
 

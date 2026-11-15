@@ -38,6 +38,7 @@ from docbuilder.ir.section_role import (
 )
 from docbuilder.render.faithful import OrderedNumbering
 from docbuilder.templates.manifest import Margins
+from docbuilder.text_metrics import office_font_pitch_em, wrapped_line_count
 
 _HEIGHT_BASE_PT = 11.0  # body text size the constants below are calibrated for
 
@@ -102,6 +103,67 @@ def block_height_in(block: Block, width_in: float) -> float:
 def flow_height_in(blocks: list[Block], width_in: float) -> float:
     """Estimated total height (inches) of a block flow at ``width_in``."""
     return sum(block_height_in(block, width_in) for block in blocks)
+
+
+# Textbox default internal side insets (lIns/rIns): text wraps at the box
+# narrowed by one inset per side — the same text-area rule the TOC textbox
+# documents (render/toc.py).
+_TEXT_INSET_IN = 0.1
+
+
+def _measured_block_height_in(block: Block, width_in: float) -> float | None:
+    """Measured rendered height (inches) of one block at ``width_in``.
+
+    ``None`` when the block's pour cannot be measured and the caller must
+    fall back to :func:`block_height_in`: no explicit run size (the
+    paragraph-mark size is not visible here) or an unmeasurable face.
+    """
+    if block.kind == "image" or _is_empty_text_block(block):
+        return 0.0
+    sizes = [run.font_size_pt for run in block.runs if run.font_size_pt]
+    if not sizes:
+        return None
+    size = max(sizes)
+    font_name = next((run.font_name for run in block.runs if run.font_name), None)
+    lines = wrapped_line_count(
+        font_name, block.text.strip(), size, max(width_in - 2 * _TEXT_INSET_IN, 0.5)
+    )
+    if lines is None:
+        return None
+    if block.line_spacing_exact_pt:
+        line_height_in = block.line_spacing_exact_pt / 72.0
+    else:
+        multiple = block.line_spacing if block.line_spacing else 1.0
+        line_height_in = size * office_font_pitch_em(font_name) * multiple / 72.0
+    height = lines * line_height_in
+    height += ((block.space_before_pt or 0.0) + (block.space_after_pt or 0.0)) / 72.0
+    return height
+
+
+def measured_flow_height_in(blocks: list[Block], width_in: float) -> float:
+    """Measured total height (inches) of a block flow at ``width_in``.
+
+    The same line-flow model as :func:`flow_height_in`, but with the wrap
+    counted over the dominant run face's real glyph advances and the line
+    height from the face's Office line pitch — the numbers the PowerPoint
+    pour actually lays out on, where the characters-per-line planner
+    estimate errs conservative (it assumes ~66 characters per 7in line
+    where 12pt bold Arial fits ~80), so an anchor placed on the estimate
+    floats up to a line's height short of an inch below the real text.
+
+    Used where a shape must sit at the flow's true bottom (the notes
+    anchor under the steps pour); the page planner keeps the conservative
+    estimate so its break decisions stay on the safe side of
+    ``TEXT_TO_FIT_SHAPE``. Blocks whose face cannot be measured fall back
+    per block to the planner estimate, so the function always answers.
+    """
+    total = 0.0
+    for block in blocks:
+        height = _measured_block_height_in(block, width_in)
+        if height is None:
+            height = block_height_in(block, width_in)
+        total += height
+    return total
 
 
 def _group_height_in(heading: Block | None, items: list[Block], content_w: float) -> float:
