@@ -117,12 +117,12 @@ bold = true
 [styles.divider_section]
 font_family = "Arial"
 size_pt = 28
-color = "#000000"
+color = "#ff0000"
 
 [styles.divider_chapter]
 font_family = "Arial"
 size_pt = 20
-color = "#000000"
+color = "#ff0000"
 bold = true
 
 # Horizontal rule drawn between the chapter line and the section name on
