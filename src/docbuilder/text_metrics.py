@@ -393,6 +393,43 @@ def _glyph_advances_pt(font: Any, text: str) -> list[float]:
     return [advances[i].width for i in range(count)]
 
 
+def _wrap_lines(advances_pt: list[float], text: str, limit_pt: float) -> int:
+    """Greedy word-wrap line count over per-character advances (points).
+
+    The shared core of :func:`wrapped_line_count_from_data` and
+    :func:`wrapped_line_count`: the engine's own advance widths (kerning
+    aside), one line break wherever the next word no longer fits."""
+    lines, used, last_break = 1, 0.0, -1
+    for i, adv in enumerate(advances_pt):
+        ch = text[i] if i < len(text) else " "
+        width = adv
+        if ch in " \t":
+            if used > 0:
+                last_break = i
+            # a space's own width carries to the next word only when it fits
+            if used + width <= limit_pt:
+                used += width
+            continue
+        if used + width > limit_pt:
+            if last_break >= 0:
+                lines += 1
+                used = width
+                last_break = -1
+            else:
+                # a single word longer than the line: hard-break on the char
+                lines += 1
+                used = width
+            continue
+        used += width
+    return lines
+
+
+def _advances_at_size(advances: list[float], size_pt: float) -> list[float]:
+    """Advances measured at 100pt, scaled to ``size_pt`` points."""
+    scale = size_pt / 100.0
+    return [adv * scale for adv in advances]
+
+
 def wrapped_line_count_from_data(
     font_data: bytes, text: str, size_pt: float, width_in: float
 ) -> int:
@@ -406,28 +443,54 @@ def wrapped_line_count_from_data(
     advances = _glyph_advances_pt(font, text)
     if not advances:
         return 1
-    scale = size_pt / 100.0
-    limit = width_in * 72.0
-    lines, used, last_break = 1, 0.0, -1
-    for i, adv in enumerate(advances):
-        ch = text[i] if i < len(text) else " "
-        width = adv * scale
-        if ch in " \t":
-            if used > 0:
-                last_break = i
-            # a space's own width carries to the next word only when it fits
-            if used + width <= limit:
-                used += width
-            continue
-        if used + width > limit:
-            if last_break >= 0:
-                lines += 1
-                used = width
-                last_break = -1
-            else:
-                # a single word longer than the line: hard-break on the char
-                lines += 1
-                used = width
-            continue
-        used += width
-    return lines
+    return _wrap_lines(_advances_at_size(advances, size_pt), text, width_in * 72.0)
+
+
+def _core_text_family_name(font: Any) -> str | None:
+    """The family name CoreText resolved ``font`` to — the substitution
+    check: a name that is not installed measures as whatever face
+    CoreText stood in, whose widths answer for nobody."""
+    core_text, _ = _core_text()
+    getter = core_text.CTFontCopyFamilyName
+    getter.restype = ctypes.c_void_p
+    getter.argtypes = [ctypes.c_void_p]
+    ref = getter(font)
+    if not ref:
+        return None
+    cf = ctypes.CDLL(None)  # CoreFoundation lives in the main binary
+    get_cstring = cf.CFStringGetCString
+    get_cstring.restype = ctypes.c_bool
+    get_cstring.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+    buf = ctypes.create_string_buffer(256)
+    # kCFStringEncodingUTF8 = 0x08000100
+    if not get_cstring(ref, buf, 256, 0x08000100):
+        return None
+    return buf.value.decode("utf-8", "replace")
+
+
+def wrapped_line_count(name: str | None, text: str, size_pt: float, width_in: float) -> int | None:
+    """How many lines ``text`` wraps to at ``size_pt`` in a ``width_in``
+    column, set in the installed family ``name`` — the same engine wrap
+    :func:`wrapped_line_count_from_data` performs, for faces that live on
+    disk instead of inside a .docx.
+
+    ``None`` when the face cannot be measured: non-macOS, no CoreText
+    face, or a family CoreText would substitute (an uninstalled name
+    must not measure as some other face's widths — callers fall back to
+    their average-advance or chars-per-line model). Bold runs measure
+    with the regular face — a few percent narrow, which a wrapped line
+    absorbs everywhere short of the exact edge.
+    """
+    if not name or sys.platform != "darwin":
+        return None
+    try:
+        font = _core_text_font_by_name(name)
+        resolved = _core_text_family_name(font)
+        if resolved is None or resolved.casefold() != name.casefold():
+            return None
+        advances = _glyph_advances_pt(font, text)
+    except Exception:  # noqa: BLE001 — metrics are advisory; measure → fallback
+        return None
+    if not advances:
+        return 1
+    return _wrap_lines(_advances_at_size(advances, size_pt), text, width_in * 72.0)
