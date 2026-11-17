@@ -76,21 +76,19 @@ def test_front_matter_pages_precede_toc(tmp_path: Path) -> None:
         s.shapes[0].text_frame.text.strip().splitlines()[0] if s.shapes else "" for s in slides
     ]
 
-    # The cover and opening blank are unnumbered (the blank is page 0);
-    # page 1 "PAGE TITRE", page 2 blank, page 3 "PRÉFACE", page 4 blank,
+    # Page 1 "PAGE TITRE", page 2 blank, page 3 "PRÉFACE", page 4 blank,
     # page 5 TOC, then a parity pad so the first divider opens on an odd
-    # page + 2 sections + blank versos + 4 recipes = 15 slides.
-    expected_deck = 6 + 9
+    # page + 2 sections + blank versos + 4 recipes = 14 slides.
+    expected_deck = 5 + 9
     assert len(slides) == expected_deck
-    assert titles[:6] == [
-        "",
+    assert titles[:5] == [
         "PAGE TITRE",
         "",
         "PRÉFACE",
         "",
         "Table des matières",
     ]
-    assert titles[6:] == [
+    assert titles[5:] == [
         "",  # parity pad so the first divider opens on an odd page
         "Plats principaux",
         "",
@@ -113,8 +111,8 @@ def test_front_matter_shifts_page_numbers(tmp_path: Path) -> None:
     prs = _build(tmp_path, config)
     slides = list(prs.slides)
 
-    # TOC numbers follow the shifted deck: dividers on pages 7 and 11.
-    toc = slides[5].shapes[0].text_frame
+    # TOC numbers follow the deck: dividers on pages 7 and 11.
+    toc = slides[4].shapes[0].text_frame
     numbers = {
         p.runs[0].text: p.runs[-1].text.split("\t")[1]
         for p in toc.paragraphs
@@ -128,8 +126,8 @@ def test_front_matter_shifts_page_numbers(tmp_path: Path) -> None:
     assert numbers["Tarte"] == "14"
 
     # Every non-blank slide's footer matches its deck position (numbering
-    # starts at the first content slide; printed page = 0-based index).
-    for page, slide in enumerate(slides, start=0):
+    # starts at page 1; printed page = 1-based index).
+    for page, slide in enumerate(slides, start=1):
         if not slide.shapes:
             continue
         texts = [sh.text_frame.text.strip() for sh in slide.shapes if sh.has_text_frame]
@@ -145,10 +143,9 @@ def test_front_matter_missing_file_is_skipped(tmp_path: Path) -> None:
     )
     prs = _build(tmp_path, config)
     slides = list(prs.slides)
-    # The missing doc is skipped without failing the build: opening blank
-    # (page 0) + PAGE TITRE (page 1) + blank verso (page 2) + the standard
-    # content deck (9 slides) = 13 slides.
-    assert len(slides) == 13
-    assert not slides[0].shapes
-    assert slides[1].shapes[0].text_frame.text.strip() == "PAGE TITRE"
-    assert not slides[2].shapes
+    # The missing doc is skipped without failing the build: PAGE TITRE
+    # (page 1) + blank verso (page 2) + the standard content deck
+    # (9 slides) = 12 slides.
+    assert len(slides) == 12
+    assert slides[0].shapes[0].text_frame.text.strip() == "PAGE TITRE"
+    assert not slides[1].shapes

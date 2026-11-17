@@ -99,7 +99,7 @@ def test_toc_keeps_source_style_and_numbers(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    toc_slide = prs.slides[1]  # slide 0 is the book-opening blank
+    toc_slide = prs.slides[0]
 
     # Title and heading styles survive (32pt / 16pt lines).
     specs = _toc_run_specs(toc_slide)
@@ -162,7 +162,7 @@ def test_toc_keeps_source_style_and_numbers(tmp_path: Path) -> None:
     assert hyperlink_ops == []
 
     # The number points at the slide whose footer shows that same number.
-    assert prs.slides[5].shapes[-1].text_frame.text.strip() == "5"
+    assert prs.slides[4].shapes[-1].text_frame.text.strip() == "5"
 
 
 def test_toc_numbers_match_footer_pages(tmp_path: Path) -> None:
@@ -181,17 +181,17 @@ def test_toc_numbers_match_footer_pages(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    # Opening blank + TOC + padding blank (the first divider must open on
-    # an odd page) + PLATS divider + blank + Poulet + padding blank
-    # (Poulet ended on an even page, so DOUCEURS would start on a left
-    # one) + DOUCEURS divider + blank + Mousse = 10 slides.
-    assert len(prs.slides) == 10
+    # TOC + padding blank (the first divider must open on an odd page)
+    # + PLATS divider + blank + Poulet + padding blank (Poulet ended on an
+    # even page, so DOUCEURS would start on a left one) + DOUCEURS divider
+    # + blank + Mousse = 9 slides.
+    assert len(prs.slides) == 9
     numbers = [
         (
             "".join(r.text for r in p.runs[:-1]).strip(),
             int(p.runs[-1].text.split("\t")[1]),
         )
-        for p in prs.slides[1].shapes[0].text_frame.paragraphs
+        for p in prs.slides[0].shapes[0].text_frame.paragraphs
         if len(p.runs) >= 2 and "\t" in p.runs[-1].text
     ]
     assert numbers == [
@@ -199,7 +199,7 @@ def test_toc_numbers_match_footer_pages(tmp_path: Path) -> None:
         (f"{_ENTRY_BULLET}\tMOUSSE", 9),
     ]
     for _, page in numbers:
-        footer = prs.slides[page].shapes[-1].text_frame.text.strip()
+        footer = prs.slides[page - 1].shapes[-1].text_frame.text.strip()
         assert footer == str(page)
 
 
@@ -219,7 +219,7 @@ def test_long_toc_entry_wraps_clear_of_the_number(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    shape = prs.slides[1].shapes[0]
+    shape = prs.slides[0].shapes[0]
     assert shape.text_frame.word_wrap is True
 
     # Tab stops are measured from the text area (box minus default 0.1"
@@ -276,7 +276,7 @@ def test_toc_number_size_ignores_blank_spacing_runs(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    toc_slide = prs.slides[1]  # slide 0 is the book-opening blank
+    toc_slide = prs.slides[0]
 
     numbered = [
         p
@@ -340,7 +340,7 @@ def test_toc_rows_render_bold(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    toc_slide = prs.slides[1]  # slide 0 is the book-opening blank
+    toc_slide = prs.slides[0]
 
     numbered = [
         p
@@ -387,7 +387,7 @@ def test_toc_page_box_tolerates_float_twips(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    shape = prs.slides[1].shapes[0]
+    shape = prs.slides[0].shapes[0]
     assert shape.top == pytest.approx(914400, rel=1e-3)  # 1in-ish margin
     assert shape.left == pytest.approx(914400, rel=1e-3)
     assert shape.width == pytest.approx(6.25 * 914400, rel=1e-3)  # R margin stays 1.25"
@@ -421,7 +421,7 @@ def test_toc_pages_break_like_the_document(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    shape = prs.slides[1].shapes[0]  # slide 0 is the book-opening blank
+    shape = prs.slides[0].shapes[0]
     assert shape.top == 914400  # the document's 1" top margin, untouched
     assert shape.height == pytest.approx((297 / 25.4 - 2.0) * 914400, rel=1e-3)
     assert shape.width == pytest.approx((210 / 25.4 - 2.0) * 914400, rel=1e-3)
@@ -448,6 +448,6 @@ def test_toc_column_clamps_inside_the_deck_page(tmp_path: Path) -> None:
     assert "clamp" in result.output
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    shape = prs.slides[1].shapes[0]
+    shape = prs.slides[0].shapes[0]
     # Clamped: top margin + column exactly fills the 11in deck page.
     assert shape.height == pytest.approx(10.0 * 914400, rel=1e-3)

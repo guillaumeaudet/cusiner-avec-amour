@@ -232,14 +232,15 @@ def finish_toc_slide(
 ) -> None:
     """Number each TOC line with its target slide's page and link it.
 
-    Printed page numbers are the 0-based deck index (the opener blank is
-    page 0), so the number appended after a right-aligned dot-leader tab is
-    the target slide's 0-based position. The title run keeps the hyperlink.
+    Printed page numbers are the 1-based deck position (the first content
+    slide is page 1), so the number appended after a right-aligned
+    dot-leader tab is the target slide's index plus one. The title run
+    keeps the hyperlink.
     """
     from pptx.util import Pt
 
     for paragraph, target in toc_lines:
-        slide_index = presentation.slides.index(target)
+        slide_index = presentation.slides.index(target) + 1
         _add_right_leader_tab(paragraph, tab_pos_emu)
         number_run = paragraph.add_run()
         number_run.text = f"\t{slide_index}"
@@ -253,13 +254,11 @@ def add_page_numbers(
 ) -> None:
     """Stamp each slide with its page number, bottom-center.
 
-    Numbering starts at the first content slide: the cover and the
-    book-opening blank sit outside the count, so a slide's page is its
-    0-based deck index — the first front-matter (or title) slide is page 1.
-    Slides whose id is in ``skip_slide_ids`` (the blank pages after section
-    dividers) get no footer but still count in the numbering — like a
-    printed book, where an unnumbered blank page keeps its place in the
-    sequence.
+    Numbering starts at the first content slide, page 1: a slide's page is
+    its 1-based deck position. Slides whose id is in ``skip_slide_ids``
+    (the blank pages after section dividers) get no footer but still count
+    in the numbering — like a printed book, where an unnumbered blank page
+    keeps its place in the sequence.
     """
     from pptx.dml.color import RGBColor
     from pptx.enum.text import PP_ALIGN
@@ -267,7 +266,7 @@ def add_page_numbers(
 
     box_w, box_h = Inches(1.0), Inches(0.3)
     center_x = int((presentation.slide_width - box_w) / 2)
-    for page_number, slide in enumerate(presentation.slides, start=0):
+    for page_number, slide in enumerate(presentation.slides, start=1):
         if slide.slide_id in skip_slide_ids:
             continue
         box = slide.shapes.add_textbox(

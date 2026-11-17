@@ -103,11 +103,11 @@ def _add_toc_pages(
 def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) -> None:
     """Write the .pptx book into the staging directory.
 
-    The deck opens on a fully blank page: the physical cover is produced
-    outside this tool and neither the cover nor the opening blank carries a
-    number. Numbering starts at the first content slide — page 1, an odd
+    The deck opens directly on the first content slide — page 1, an odd
     right-hand page (odd page numbers sit on the right of the bound book,
-    even on the left; the blank opener is page 0, even, on the left).
+    even on the left). The printed page number of a slide is its 1-based
+    deck position; the physical cover is produced outside this tool and
+    carries no number.
 
     Front-matter pages (dedication, preface) come next, each followed by a
     blank verso. Then the TOC pages: in index mode the TOC is the original
@@ -128,14 +128,6 @@ def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
     prs.slide_height = Inches(page_h_in)
 
     blank_slide_ids: set[int] = set()
-
-    # Book-opening blank: fully blank, page 0 of the count. Neither this
-    # page nor the printed cover (produced outside this tool) is numbered.
-    # Even page numbers sit on left-hand pages, so the book opens on this
-    # even blank and the first front-matter (or title) page is page 1 on an
-    # odd right-hand page. It carries no footer.
-    prs.slides.add_slide(prs.slide_layouts[6])
-    blank_slide_ids.add(prs.slides[-1].slide_id)
 
     # Front matter: one page per configured .docx, then a blank verso so the
     # back side prints blank (the blank keeps its page number in the count).
@@ -163,11 +155,11 @@ def write_pptx_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
 
     for entry in toc_entries:
         # A section opens on an odd (right-hand) page. Printed page numbers
-        # are the 0-based slide index (the opener blank is page 0), so pad
-        # when the slides so far would land the divider on an even
-        # (left-hand) page — the blank counts in the page count but carries
-        # no footer.
-        if len(prs.slides) % 2 == 0:
+        # are the 1-based deck position, so the divider at index
+        # len(prs.slides) prints len(prs.slides) + 1 — pad when that would
+        # be even (left-hand page). The blank counts in the page count but
+        # carries no footer.
+        if len(prs.slides) % 2 == 1:
             prs.slides.add_slide(prs.slide_layouts[6])
             blank_slide_ids.add(prs.slides[-1].slide_id)
         # Add section divider slide, then a blank verso so its back side
@@ -347,6 +339,9 @@ def _add_index_toc_pages(
     page_w_in, page_h_in, left, top, right, bottom = read_source_page_box(ctx.config.source.index)
 
     n_front = 1 + 2 * len(_usable_paths(ctx.config.source.front_matter))
+    # The +1: printed page numbers are 1-based deck positions (the first
+    # content slide is page 1), and each matter doc adds a page + blank
+    # verso — so the first TOC slide prints 1 + 2 * len(front_matter).
     # The slide must hold the column at its top margin; clamps keep the
     # geometry sane for documents whose page box is bigger than the deck's
     # (Letter holds the A4 column with margin to spare).
@@ -394,8 +389,8 @@ def _add_index_toc_pages(
 
     # Recipe slide numbers: front pages + TOC pages, then per section the
     # parity pad (mirroring the padding rule in write_pptx_book — a divider
-    # must open on an odd right-hand page: printed page number = 0-based
-    # slide index, so the divider needs an odd slide index) + divider +
+    # must open on an odd right-hand page: printed page number = 1-based
+    # deck position, so the divider needs an odd number) + divider +
     # blank verso + one page per recipe slide.
     numbers: dict[tuple[int, int], int] = {}
     cursor = n_front + page_count

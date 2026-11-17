@@ -35,10 +35,9 @@ def _find_title_run(prs: Presentation, title: str):
 
     Skips the TOC slide and section-divider slides at the start of the deck.
     """
-    # Break-into deck: slide 1 is the book-opening blank, slide 2 the TOC,
-    # slide 3 a parity pad, slide 4 the first divider; a blank verso has no
-    # shapes.
-    for slide in list(prs.slides)[4:]:
+    # Break-into deck: slide 1 the TOC, slide 2 a parity pad, slide 3 the
+    # first divider; a blank verso has no shapes.
+    for slide in list(prs.slides)[3:]:
         for shape in slide.shapes:
             if not shape.has_text_frame:
                 continue
@@ -60,12 +59,12 @@ def test_build_pptx(tmp_path: Path) -> None:
     assert pptx.stat().st_size > 0
 
     prs = Presentation(str(pptx))
-    # 1 opening blank + 1 TOC + 1 parity pad (first divider opens on an odd
-    # page) + 2 × (divider + blank verso) + 4 recipes = 11 slides
-    assert len(prs.slides) == 11
+    # 1 TOC + 1 parity pad (first divider opens on an odd page)
+    # + 2 × (divider + blank verso) + 4 recipes = 10 slides
+    assert len(prs.slides) == 10
 
     # TOC slide should have internal links to non-None slides.
-    toc_slide = prs.slides[1]
+    toc_slide = prs.slides[0]
     toc_tf = toc_slide.shapes[0].text_frame
     linked = 0
     for paragraph in toc_tf.paragraphs:
@@ -87,7 +86,7 @@ def test_build_pptx_toc_wraps_clear_of_the_number(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
     prs = Presentation(str(tmp_path / ".build/book" / "book.pptx"))
-    shape = prs.slides[1].shapes[0]
+    shape = prs.slides[0].shapes[0]
     assert shape.text_frame.word_wrap is True
 
     # Tab stops are measured from the text area (box minus default 0.1"

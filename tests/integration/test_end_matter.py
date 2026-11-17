@@ -66,19 +66,18 @@ def test_end_matter_pages_follow_last_section(tmp_path: Path) -> None:
     prs = _build(tmp_path, config)
     slides = list(prs.slides)
 
-    # Base deck is 11 slides (opening blank + TOC + parity pad + 2 sections
-    # with blank versos + 4 recipes); end matter adds its page + blank
-    # verso = 13.
-    assert len(slides) == 13
+    # Base deck is 10 slides (TOC + parity pad + 2 sections with blank
+    # versos + 4 recipes); end matter adds its page + blank verso = 12.
+    assert len(slides) == 12
     titles = _titles(slides)
-    assert titles[10] == "Tarte"  # last recipe slide before the end matter
-    assert titles[11] == "MERCI"
-    assert not slides[12].shapes
+    assert titles[9] == "Tarte"  # last recipe slide before the end matter
+    assert titles[10] == "MERCI"
+    assert not slides[11].shapes
 
     # The end-matter page is a normal numbered page: its footer carries its
-    # deck position (page = 0-based slide index); the trailing blank stays
+    # deck position (page = 1-based slide index); the trailing blank stays
     # unnumbered.
-    footer_texts = [sh.text_frame.text.strip() for sh in slides[11].shapes if sh.has_text_frame]
+    footer_texts = [sh.text_frame.text.strip() for sh in slides[10].shapes if sh.has_text_frame]
     assert "11" in footer_texts
 
 
@@ -93,11 +92,10 @@ def test_end_matter_missing_file_is_skipped(tmp_path: Path) -> None:
     prs = _build(tmp_path, config)
     slides = list(prs.slides)
     # The missing doc is skipped without failing the build: the standard
-    # content deck (11, opening blank included) + MERCI (page 11) + blank
-    # verso (page 12).
-    assert len(slides) == 13
-    assert slides[11].shapes[0].text_frame.text.strip() == "MERCI"
-    assert not slides[12].shapes
+    # content deck (10) + MERCI (page 11) + blank verso (page 12).
+    assert len(slides) == 12
+    assert slides[10].shapes[0].text_frame.text.strip() == "MERCI"
+    assert not slides[11].shapes
 
 
 def test_no_end_matter_key_leaves_deck_unchanged(tmp_path: Path) -> None:
@@ -105,5 +103,5 @@ def test_no_end_matter_key_leaves_deck_unchanged(tmp_path: Path) -> None:
     config = make_config_file(tmp_path)
     prs = _build(tmp_path, config)
     slides = list(prs.slides)
-    assert len(slides) == 11
+    assert len(slides) == 10
     assert _titles(slides)[-1] == "Tarte"

@@ -60,8 +60,8 @@ default = "simple"
 
     build = tmp_path / ".build/book"
 
-    # 1 opening blank + 1 TOC + a parity pad then 2 × (divider + blank
-    # verso) then the two recipes: the long one takes >= 2 slides.
+    # 1 TOC + a parity pad then 2 × (divider + blank verso) then the two
+    # recipes: the long one takes >= 2 slides.
     from pptx import Presentation
 
     prs = Presentation(str(build / "book.pptx"))
@@ -110,13 +110,13 @@ default = "simple"
     assert 'start="' in continuation  # <ol start=N> keeps numbering
 
     # Folder-mode TOC: the recipe's page number is its FIRST slide
-    # (page = 0-based slide index).
-    toc_lines = _slide_lines(prs.slides[1])
+    # (page = 1-based slide index).
+    toc_lines = _slide_lines(prs.slides[0])
     cipaille_line = next(line for line in toc_lines if "Cipaille" in line)
     toc_number = int(cipaille_line.rsplit("\t", 1)[1])
     first_recipe_slide = next(
         idx
-        for idx, slide in enumerate(prs.slides, start=0)
+        for idx, slide in enumerate(prs.slides, start=1)
         if any(line == "Cipaille aux bleuets" for line in _slide_lines(slide))
     )
     assert toc_number == first_recipe_slide
@@ -207,7 +207,7 @@ default = "simple"
     def _first_slide_with(header: str) -> int:
         return next(
             idx
-            for idx, slide in enumerate(prs.slides, start=0)
+            for idx, slide in enumerate(prs.slides, start=1)
             if any(
                 line.startswith(header) and "(suite)" not in line for line in _slide_lines(slide)
             )
@@ -216,7 +216,7 @@ default = "simple"
     def _last_slide_of_recipe(header: str) -> int:
         suite_slides = [
             idx
-            for idx, slide in enumerate(prs.slides, start=0)
+            for idx, slide in enumerate(prs.slides, start=1)
             if any(f"{header} (suite)" == line for line in _slide_lines(slide))
         ]
         return max(suite_slides) if suite_slides else _first_slide_with(header)
