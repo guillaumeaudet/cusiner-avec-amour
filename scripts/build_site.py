@@ -155,9 +155,24 @@ body {
   white-space: nowrap;
 }
 
+/* Drill-down chevron: overlays the item's right padding on one line
+   (the item is a full-width block button, so a floated span after it
+   would wrap onto a second line). */
+.site-menu ul.site-menu-list li {
+  position: relative;
+}
+
+.site-menu .site-menu-has-more {
+  padding-right: 2.2rem;
+}
+
 .site-menu .site-menu-more {
-  float: right;
+  position: absolute;
+  top: 50%;
+  right: 0.8rem;
+  transform: translateY(-50%);
   color: #999;
+  pointer-events: none;
 }
 
 .site-menu .site-menu-divider {
@@ -380,18 +395,19 @@ BOOK_JS = """\
       var majors = el("ul", "site-menu-list");
       tree.forEach(function (group, gi) {
         var li = el("li");
-        li.appendChild(
-          menuItem(group.name, function () {
-            /* A major section without subsections IS its only
-               subsection: land directly on its recipes. */
-            if (group.sections.length === 1)
-              menuStack.push({ type: "section", gi: gi, si: 0 });
-            else menuStack.push({ type: "group", gi: gi });
-            renderMenu();
-          })
-        );
-        if (group.sections.length > 1)
+        var item = menuItem(group.name, function () {
+          /* A major section without subsections IS its only
+             subsection: land directly on its recipes. */
+          if (group.sections.length === 1)
+            menuStack.push({ type: "section", gi: gi, si: 0 });
+          else menuStack.push({ type: "group", gi: gi });
+          renderMenu();
+        });
+        if (group.sections.length > 1) {
+          item.classList.add("site-menu-has-more");
           li.appendChild(el("span", "site-menu-more", "›"));
+        }
+        li.appendChild(item);
         majors.appendChild(li);
       });
       box.appendChild(majors);
