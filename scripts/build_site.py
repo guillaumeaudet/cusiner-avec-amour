@@ -207,20 +207,58 @@ body {
   font-size: 0.9rem;
 }
 
-/* The mode toggle, right of the input: its label names what the query
-   matches (Recette ↔ Ingrédient). Adding a searchable field later is a
-   MODES entry in book.js plus this button. */
+/* The mode switch, right of the input: label + iOS-style toggle.
+   Knob left on a gray track = recipe titles; knob right on the iOS
+   green track = ingredient lines. Track and knob are sized in em so
+   the mobile font bump scales the whole switch. Adding a searchable
+   field later is a MODES entry in book.js plus this switch. */
 .site-search-mode {
   flex: none;
-  padding: 0.1rem 0.55rem;
-  border: 1px solid #0645ad;
-  border-radius: 999px;
-  background: #0645ad;
-  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: none;
+  background: none;
+  padding: 0;
+  color: #0645ad;
   font-family: inherit;
   font-size: 0.68rem;
   line-height: 1.5;
   cursor: pointer;
+}
+
+.site-search-mode-label {
+  flex: none;
+}
+
+.site-search-track {
+  flex: none;
+  position: relative;
+  width: 2.6em;
+  height: 1.4em;
+  border-radius: 999px;
+  background: #d8d8d8;
+  transition: background 0.15s ease;
+}
+
+.site-search-knob {
+  position: absolute;
+  top: 0.2em;
+  left: 0.2em;
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  transition: left 0.15s ease;
+}
+
+.site-search-mode.on .site-search-track {
+  background: #34c759;
+}
+
+.site-search-mode.on .site-search-knob {
+  left: calc(100% - 1.2em);
 }
 
 /* ---- Small screens: the letter paper yields to the screen -----------
@@ -258,11 +296,9 @@ body {
     font-size: 1rem;
   }
 
-  /* The toggle rides along in the row; a touch more padding helps a
-     thumb. */
+  /* The switch label scales up; the em-sized track and knob follow. */
   .site-search-mode {
     font-size: 0.72rem;
-    padding: 0.15rem 0.6rem;
   }
 
   /* Menu panel: as wide as the screen allows; taller rows are easier
@@ -561,6 +597,7 @@ BOOK_JS = """\
   var input = document.getElementById("site-search");
   var box = document.getElementById("site-search-results");
   var toggle = document.getElementById("site-search-mode");
+  var toggleLabel = document.getElementById("site-search-mode-label");
   if (!input || !box || !Array.isArray(window.__searchIndex__)) return;
 
   var entries = window.__searchIndex__;
@@ -677,14 +714,17 @@ BOOK_JS = """\
 
   input.addEventListener("input", run);
 
-  /* The mode toggle: one button whose label names the current mode —
-     click flips Recette ↔ Ingrédient and re-runs the query in place.
-     The stopPropagation keeps the document-level outside-click closer
-     from clearing the dropdown this re-render just refreshed. */
+  /* The mode toggle: an iOS-style switch whose label names the current
+     mode — click flips Recette ↔ Ingrédient and re-runs the query in
+     place. The stopPropagation keeps the document-level outside-click
+     closer from clearing the dropdown this re-render just refreshed. */
   if (toggle) {
     toggle.addEventListener("click", function (e) {
       mode = mode === "title" ? "ing" : "title";
-      toggle.textContent = MODES[mode].label;
+      var on = mode === "ing";
+      toggle.classList.toggle("on", on);
+      toggle.setAttribute("aria-checked", on ? "true" : "false");
+      if (toggleLabel) toggleLabel.textContent = MODES[mode].label;
       input.placeholder = MODES[mode].placeholder;
       e.stopPropagation();
       input.focus();
@@ -747,7 +787,7 @@ def topbar_html(base: str) -> str:
   <a class="site-home" href="{base}index.html" aria-label="Accueil" title="Accueil">⌂</a>
   <div class="site-search">
     <input id="site-search" type="search" placeholder="Rechercher une recette…" autocomplete="off">
-    <button type="button" class="site-search-mode" id="site-search-mode" aria-label="Basculer entre la recherche par recette et par ingrédient">Recette</button>
+    <button type="button" class="site-search-mode" id="site-search-mode" role="switch" aria-checked="false" aria-label="Rechercher par ingrédient"><span class="site-search-mode-label" id="site-search-mode-label">Recette</span><span class="site-search-track"><span class="site-search-knob"></span></span></button>
     <div class="site-search-results" id="site-search-results"></div>
   </div>
 </header>
