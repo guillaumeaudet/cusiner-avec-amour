@@ -739,7 +739,9 @@ def build_site(export: Path, out: Path) -> None:
 
     if out.exists():
         shutil.rmtree(out)
-    shutil.copytree(export, out)
+    # The PPTX is the print artifact, not web content — and at hundreds of
+    # MB it would break GitHub's 100MB-per-file hard limit on publish.
+    shutil.copytree(export, out, ignore=shutil.ignore_patterns("book.pptx"))
 
     # The TOC list relocates to toc.html when the cover home is configured;
     # fall back to index.html for exports built without a cover.

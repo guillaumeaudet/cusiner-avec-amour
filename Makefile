@@ -15,6 +15,7 @@
 #   make cropmarks  add printer cut marks (enlarges canvas, sets TrimBox)
 #   make site       build the static site (top bar + search) from the
 #                   latest HTML export — no rebuild
+#   make publish    rebuild the site and push it to GitHub Pages
 #   make clean      remove build output
 #   make dry-run    preview what the next sync would copy/delete (no changes)
 #
@@ -51,7 +52,7 @@ RCLONE_FLAGS := --drive-shared-with-me \
                 --exclude "Photo livre de Recettes/" \
                 --exclude "Questions ?.docx"
 
-.PHONY: all sync dry-run models build preview book export-pdf check-images prepress prepress-verify prepress-check cropmarks print clean
+.PHONY: all sync dry-run models build preview book export-pdf check-images prepress prepress-verify prepress-check cropmarks print clean publish
 
 ## Make it all: sync from Google Drive, then build.
 all: sync build
@@ -178,6 +179,11 @@ print: build export-pdf prepress cropmarks
 ## Build the static site from the latest HTML export (no rebuild).
 site:
 	$(UV) run python scripts/build_site.py
+
+## Rebuild the site and publish it to GitHub Pages (gh-pages branch,
+## force-pushed as a fresh single commit). Requires an origin remote.
+publish: site
+	scripts/publish_site.sh
 
 ## Open the static site home page.
 site-preview:
