@@ -188,9 +188,9 @@ body {
   border-bottom: 1px solid #eee;
 }
 
-/* Live search */
+/* Live search: grouped after the burger/home, not flung to the bar's
+   far right. */
 .site-search {
-  margin-left: auto;
   position: relative;
 }
 
@@ -230,7 +230,6 @@ body {
      the page on focus. */
   .site-search {
     flex: 1 1 auto;
-    margin-left: 0;
   }
 
   .site-search input {
@@ -315,7 +314,7 @@ body {
   display: none;
   position: absolute;
   top: 100%;
-  right: 0;
+  left: 0;
   width: 20rem;
   max-width: 80vw;
   max-height: 60vh;
