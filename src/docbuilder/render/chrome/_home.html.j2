@@ -7,10 +7,17 @@
   <link rel="stylesheet" href="book.css">
   <style>
     /* Cover home page: the book cover fills the letter page edge to edge.
-       The source PDF page is bleed-sized (larger than 8.5" x 11"), so the
-       image scales to fit inside the letter geometry. Screen chrome (page
-       margin, shadow) is removed; print keeps letter geometry with no page
-       margin — the printed cover comes from the PPTX anyway. */
+       The source PNG is the full MediaBox render of the print cover
+       (BookcoverV4-1.pdf), so it carries the bleed and the printer cut
+       marks ring around the letter trim. The PDF boxes give the exact
+       crop: MediaBox 646.02 x 826.02 pt, TrimBox inset 17.0079 pt per
+       side, so the trim is exactly letter (612 x 792 pt). The image is
+       offset/scaled so the TrimBox fills the page and the marks ring
+       falls outside the overflow:hidden container. Percentages resolve
+       against the container: left = -inset/trim_w, top = -inset/trim_h,
+       size = media/trim. Screen chrome (page margin, shadow) is removed;
+       print keeps letter geometry with no page margin — the printed
+       cover comes from the PPTX anyway. */
     body {
       margin: 0;
       padding: 0;
@@ -21,12 +28,16 @@
       width: 8.5in;
       height: 11in;
       margin: 0;
+      position: relative;
+      overflow: hidden;
     }
 
     .cover-home img {
-      width: 100%;
-      height: 100%;
-      object-fit: contain;
+      position: absolute;
+      left: -2.7791%;    /* -17.0079 / 612 */
+      top: -2.1482%;     /* -17.0079 / 792 */
+      width: 105.5588%;  /* 646.02 / 612 */
+      height: 104.298%;  /* 826.02 / 792 */
       display: block;
     }
 

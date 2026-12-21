@@ -52,7 +52,7 @@ RCLONE_FLAGS := --drive-shared-with-me \
                 --exclude "Photo livre de Recettes/" \
                 --exclude "Questions ?.docx"
 
-.PHONY: all sync dry-run models build preview book export-pdf check-images prepress prepress-verify prepress-check cropmarks print clean publish
+.PHONY: all sync dry-run models build preview book export-pdf check-images prepress prepress-verify prepress-check cropmarks print clean site site-preview publish
 
 ## Make it all: sync from Google Drive, then build.
 all: sync build

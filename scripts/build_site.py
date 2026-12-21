@@ -254,14 +254,16 @@ body {
   }
 
   /* The cover home page scales with the screen: html specificity beats
-     the page's inline <style>, which would otherwise win the cascade. */
+     the page's inline <style>, which would otherwise win the cascade.
+     aspect-ratio replaces the fixed 11in height — the cover image is
+     absolutely positioned with container-relative crop percentages
+     (it crops the print cut-marks ring to the letter TrimBox), so it
+     needs a real container height to resolve against. Never force
+     height: auto on that img: it would break the crop. */
   html .cover-home {
     width: 100%;
     height: auto;
-  }
-
-  html .cover-home img {
-    height: auto;
+    aspect-ratio: 17 / 22;
   }
 }
 
