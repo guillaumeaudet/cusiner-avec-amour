@@ -182,12 +182,6 @@ body {
   pointer-events: none;
 }
 
-.site-menu .site-menu-divider {
-  color: #444;
-  font-style: italic;
-  border-bottom: 1px solid #eee;
-}
-
 /* Live search: grouped after the burger/home, not flung to the bar's
    far right. The chips (what the query matches) sit in the same row. */
 .site-search {
@@ -471,7 +465,8 @@ BOOK_JS = """\
      and their recipes. One layer renders at a time into
      .site-menu-body: home (major sections) → a major section (its
      subsections, or straight to its recipes when it has none) → a
-     subsection (its recipes + a link to its divider page). */
+     subsection (its recipes — the section title is the panel's own
+     header, no separate page to visit). */
   var tree = window.__menuTree__ || [];
   var wrap = document.querySelector(".site-menu-wrap");
   var menuBody = document.querySelector(".site-menu-body");
@@ -556,9 +551,6 @@ BOOK_JS = """\
         }, "site-menu-back")
       );
       box.appendChild(el("div", "site-menu-title", section.name));
-      box.appendChild(
-        menuLink("Voir la page de la section", section.href, "site-menu-divider")
-      );
       var recipes = el("ul", "site-menu-list");
       section.recipes.forEach(function (recipe) {
         var li = el("li");
@@ -877,11 +869,42 @@ def build_menu(sections: list[dict], root: Path) -> list[dict]:
         group["sections"].append(
             {
                 "name": section["name"],
-                "href": section["href"],
+                # No href: the divider page is dropped from the site (the
+                # burger shows the section title as its own header); the
+                # page is only read at build time for the chapter grouping.
                 "recipes": [{"t": r["t"], "h": r["h"]} for r in section["recipes"]],
             }
         )
     return groups
+
+
+def drop_section_pages(toc_source: Path, sections: list[dict]) -> int:
+    """Drop the section divider pages and every link to them.
+
+    A divider page is book chrome — one title line on an otherwise empty
+    page. The burger already shows the section title as the panel's own
+    header, so the page and its links are dead weight. The TOC keeps the
+    section names, but as plain group headers instead of links.
+
+    Must run after ``parse_toc`` (which needs the links to spot section
+    starts) and after ``build_menu`` (which reads the pages for the
+    chapter grouping). Returns the number of pages deleted.
+    """
+    text = toc_source.read_text(encoding="utf-8")
+    root = toc_source.parent
+    removed = 0
+    for section in sections:
+        anchor = f'<a href="{section["href"]}">'
+        i = text.find(anchor)
+        if i != -1:
+            end = text.find("</a>", i)
+            text = text[:i] + text[i + len(anchor) : end] + text[end + 4 :]
+        page = root / section["href"]
+        if page.exists():
+            page.unlink()
+            removed += 1
+    toc_source.write_text(text, encoding="utf-8")
+    return removed
 
 
 # ---------------------------------------------------------------------------
@@ -1208,6 +1231,10 @@ def build_site(export: Path, out: Path) -> None:
 
     sections = parse_toc(toc_source)
     menu = build_menu(sections, out)
+    # The divider pages are book chrome, not web content — the burger
+    # shows the section title as its own header, so the pages and their
+    # links go; the TOC's section names stay as plain group headers.
+    dividers = drop_section_pages(toc_source, sections)
     recipes = []
     for section in sections:
         for r in section["recipes"]:
@@ -1265,6 +1292,7 @@ def build_site(export: Path, out: Path) -> None:
         f"site ready: {out} — {count} pages, {len(recipes)} searchable recipes, "
         f"{sum(len(r['g']) for r in recipes)} ingredient lines, "
         f"{len(menu)} major sections, {len(sections)} sections"
+        + (f", {dividers} divider pages dropped" if dividers else "")
     )
 
 
