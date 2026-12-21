@@ -182,6 +182,89 @@ body {
   font-size: 0.9rem;
 }
 
+/* ---- Small screens: the letter paper yields to the screen -----------
+   book.css makes the page body an 8.5in "paper"; on a phone that is
+   pinch-zoom or sideways scrolling. Here the paper fills the viewport
+   instead and the letter-geometry layouts (side-by-side recipe header,
+   two-column ingredients) stack into one readable column. These rules
+   live in site.css because the chrome layer never edits the pipeline's
+   book.css or the per-template inline styles — higher specificity and
+   the cascade order do the overriding. The cover home page keeps its
+   own edge-to-edge handling (excluded via :has(.cover-home)). */
+@media (max-width: 820px) {
+  /* The body IS the paper: full width, no shadow, no dead 11in bottom. */
+  html body:not(:has(.cover-home)) {
+    width: 100%;
+    min-height: 0;
+    margin: 4rem 0 2rem;
+    box-shadow: none;
+    padding: 1rem 0.6rem;
+  }
+
+  /* Top bar: the search gets the leftover width instead of a capped
+     fraction (typing on a phone in a 9rem field is misery), and the
+     input keeps a 16px effective size — smaller makes iOS Safari zoom
+     the page on focus. */
+  .site-search {
+    flex: 1 1 auto;
+    margin-left: 0;
+  }
+
+  .site-search input {
+    width: 100%;
+    max-width: none;
+    font-size: 1rem;
+  }
+
+  /* Menu panel: as wide as the screen allows; taller rows are easier
+     to hit with a thumb. */
+  .site-menu {
+    max-width: calc(100vw - 1.5rem);
+  }
+
+  .site-menu .site-menu-item {
+    padding: 0.65rem 0.8rem;
+  }
+
+  /* Letter-geometry side-by-side layouts stack on the narrow screen. */
+  .recipe-header {
+    flex-direction: column;
+  }
+
+  .recipe-header img.hero-image,
+  .recipe-header .cropped-image,
+  .recipe-figure {
+    max-width: 100%;
+  }
+
+  .recipe-ingredients {
+    column-count: 1;
+  }
+
+  .recipe-ingredient-pair {
+    flex-direction: column;
+  }
+
+  .recipe-ingredient-pair .recipe-ingredient-group + .recipe-ingredient-group {
+    margin-top: 1rem;
+  }
+
+  .two-column {
+    grid-template-columns: 1fr;
+  }
+
+  /* The cover home page scales with the screen: html specificity beats
+     the page's inline <style>, which would otherwise win the cascade. */
+  html .cover-home {
+    width: 100%;
+    height: auto;
+  }
+
+  html .cover-home img {
+    height: auto;
+  }
+}
+
 .site-search-results {
   display: none;
   position: absolute;
