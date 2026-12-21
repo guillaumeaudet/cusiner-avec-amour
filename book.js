@@ -160,24 +160,28 @@
   var sel = -1; // keyboard-selected row in the current result list
   var current = [];
 
-  /* Ingredient lines arrive raw ("g"); fold them once at load — the
-     same treatment the build gives titles up front as "f". */
+  /* Ingredient lines and section names arrive raw ("g", "s"); fold
+     them once at load — the same treatment the build gives titles up
+     front as "f". */
   entries.forEach(function (e) {
     e._g = (e.g || []).map(fold);
+    e._s = fold(e.s || "");
   });
 
   /* Search modes — the search's options. A mode owns how the folded
      query matches an entry and what a hit shows under its title; the
      switch labels live in the top bar's markup (both stacked in one
-     fixed-width cell). "title" is the classic substring match; "ing"
-     requires every word of the query on the SAME ingredient line and
-     shows that line as context. */
+     fixed-width cell). "title" is the classic substring match on the
+     recipe title OR its section name — with the divider pages gone,
+     the section names live only here; "ing" requires every word of
+     the query on the SAME ingredient line and shows that line as
+     context. */
   var MODES = {
     title: {
       empty: "Aucune recette trouvée",
       placeholder: "Rechercher une recette…",
       match: function (e, q) {
-        return e.f.indexOf(q) !== -1;
+        return e.f.indexOf(q) !== -1 || e._s.indexOf(q) !== -1;
       },
       context: null,
     },
@@ -325,5 +329,21 @@
   /* Outside click closes the dropdown (mousedown on results wins first). */
   document.addEventListener("click", function (e) {
     if (!box.contains(e.target) && e.target !== input) close();
+  });
+
+  /* "/" anywhere jumps into the search box, query pre-selected so
+     typing replaces it. The burger gives way if it's open. */
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+    var t = e.target;
+    if (
+      t &&
+      (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)
+    )
+      return;
+    e.preventDefault();
+    if (wrap) wrap.classList.remove("open");
+    input.focus();
+    input.select();
   });
 })();

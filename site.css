@@ -393,6 +393,15 @@ body {
   font-size: 0.9rem;
 }
 
+/* The TOC's section names kept their group-header role when their
+   divider links went (drop_section_pages wraps them): bold and
+   breathing, not blue — nothing there is clickable. */
+.toc .toc-group {
+  display: inline-block;
+  margin: 0.3em 0 0.15em;
+  font-weight: 600;
+}
+
 @media print {
   .site-topbar,
   .site-search-results {
