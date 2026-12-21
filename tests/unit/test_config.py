@@ -5,7 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from docbuilder.config import ConfigError, StyleToken, load_docbuilder_toml
+from docbuilder.config import (
+    ConfigError,
+    StyleToken,
+    load_docbuilder_toml,
+    resolve_cover_image,
+)
 
 
 def test_default_config_from_docbuilder_toml(tmp_path: Path) -> None:
@@ -656,3 +661,87 @@ root = "data"
     )
     with pytest.raises(ConfigError):
         load_docbuilder_toml(path)
+
+
+def test_html_cover_image_default_none(tmp_path: Path) -> None:
+    """Without an [html] section, no cover home page is configured."""
+    config_text = "[source]\nroot = 'data'\n"
+    path = tmp_path / "no_html.toml"
+    path.write_text(config_text, encoding="utf-8")
+    config = load_docbuilder_toml(path)
+    assert config.html.cover_image is None
+
+
+def test_html_cover_image_parses(tmp_path: Path) -> None:
+    """[html] cover_image round-trips as a Path."""
+    config_text = """
+[source]
+root = "data"
+
+[html]
+cover_image = "data/Bookcover.png"
+"""
+    path = tmp_path / "html_config.toml"
+    path.write_text(config_text, encoding="utf-8")
+    config = load_docbuilder_toml(path)
+    assert config.html.cover_image == Path("data/Bookcover.png")
+
+
+def test_resolve_cover_image_unset_returns_none(tmp_path: Path) -> None:
+    """Unset cover_image resolves to None (no cover home page)."""
+    config_text = "[source]\nroot = 'data'\n"
+    path = tmp_path / "no_html.toml"
+    path.write_text(config_text, encoding="utf-8")
+    config = load_docbuilder_toml(path)
+    assert resolve_cover_image(config) is None
+
+
+def test_resolve_cover_image_existing_file(tmp_path: Path) -> None:
+    """A configured cover image that exists resolves to its path."""
+    cover = tmp_path / "Bookcover.png"
+    cover.write_bytes(b"\x89PNG\r\n\x1a\n")  # PNG magic; existence is all that matters
+    config_text = f"""
+[source]
+root = "data"
+
+[html]
+cover_image = "{cover.as_posix()}"
+"""
+    path = tmp_path / "html_config.toml"
+    path.write_text(config_text, encoding="utf-8")
+    config = load_docbuilder_toml(path)
+    assert resolve_cover_image(config) == cover
+
+
+def test_resolve_cover_image_missing_raises(tmp_path: Path) -> None:
+    """A configured-but-missing cover image raises ConfigError naming the path.
+
+    Hard error by design: the cover home page is opt-in, but once opted
+    into, a broken path must fail the build early.
+    """
+    config_text = """
+[source]
+root = "data"
+
+[html]
+cover_image = "data/does-not-exist.png"
+"""
+    path = tmp_path / "html_bad_config.toml"
+    path.write_text(config_text, encoding="utf-8")
+    config = load_docbuilder_toml(path)
+    with pytest.raises(ConfigError) as exc_info:
+        resolve_cover_image(config)
+    assert "does-not-exist.png" in exc_info.value.message
+    assert exc_info.value.field == "html.cover_image"
+
+
+def test_shipped_cover_image_parses_and_exists() -> None:
+    """The shipped docbuilder.toml points cover_image at a real file.
+
+    The build hard-errors when the configured cover is missing, so the
+    repo must always carry the exported image alongside the config.
+    """
+    config = load_docbuilder_toml(Path("docbuilder.toml"))
+    assert config.html.cover_image == Path("data/Bookcover.png")
+    assert config.html.cover_image is not None
+    assert config.html.cover_image.is_file()

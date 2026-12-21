@@ -11,7 +11,7 @@ from rich.console import Console
 from rich.progress import Progress
 from rich.table import Table
 
-from docbuilder.config import ConfigError, load_docbuilder_toml
+from docbuilder.config import ConfigError, load_docbuilder_toml, resolve_cover_image
 from docbuilder.context import build_context
 from docbuilder.enhance import EnhanceError, apply_enhancements
 from docbuilder.ingest.book_tree import RecipeStub
@@ -45,6 +45,14 @@ def build(
         raise typer.Exit(code=2) from exc
 
     logger.debug("config loaded: %s", config.source.root)
+
+    # Fail fast on a configured-but-missing cover image, before any
+    # walking/parsing/enhancement (Real-ESRGAN runs for minutes).
+    try:
+        resolve_cover_image(config)
+    except ConfigError as exc:
+        console.print(f"[bold red]Config error:[/bold red] {exc.message}")
+        raise typer.Exit(code=2) from exc
 
     try:
         ctx = build_context(config)

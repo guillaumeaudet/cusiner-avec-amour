@@ -24,6 +24,15 @@ dir = ".build/book"
 page_width_in = 8.5
 page_height_in = 11
 
+[html]
+# HTML preview options (the printed book comes from the PPTX).
+# Book cover image: page 1 of the printed cover, exported once from
+# BookcoverV4-1.pdf and maintained by hand. Shown full-page as the
+# preview's home page (index.html); the TOC list moves to toc.html.
+# A configured path that does not exist fails the build — leave the
+# key unset to keep the TOC-list home page.
+cover_image = "data/Bookcover.png"
+
 [templates]
 default = "simple"
 # Title spacing normalization: "off" keeps each source .docx's own title

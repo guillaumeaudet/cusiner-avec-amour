@@ -386,6 +386,19 @@ class EnhanceConfig(BaseModel):
     models_dir: Path | None = None
 
 
+class HtmlConfig(BaseModel):
+    """HTML preview options.
+
+    The printed book comes from the PPTX; these keys only shape the
+    HTML preview.
+    """
+
+    # Book cover image (page 1 of the printed cover, exported once by
+    # the user from the cover PDF), shown full-page as the preview's
+    # home page. Unset → index.html keeps the TOC-list behavior.
+    cover_image: Path | None = None
+
+
 class Config(BaseModel):
     source: SourceConfig
     output: OutputConfig = OutputConfig()
@@ -418,6 +431,9 @@ class Config(BaseModel):
 
     # Offline image enhancement (Real-ESRGAN). See docbuilder.enhance.
     enhance: EnhanceConfig = EnhanceConfig()
+
+    # HTML preview options (cover home page). See docbuilder.config.HtmlConfig.
+    html: HtmlConfig = HtmlConfig()
 
     @field_validator("color_remap", mode="before")
     @classmethod
@@ -457,6 +473,27 @@ class Config(BaseModel):
             key = unicodedata.normalize("NFC", section).strip().casefold()
             normalized[key] = chapter
         return normalized
+
+
+def resolve_cover_image(config: Config) -> Path | None:
+    """Return the configured cover image path for the HTML preview.
+
+    Raises ``ConfigError`` when ``[html] cover_image`` is set but the
+    file does not exist — the cover home page is opt-in, but once a
+    path is configured, a broken path must fail the build (the CLI calls
+    this right after config load, before parsing/enhancement; the HTML
+    renderer calls it as its authoritative check). Returns ``None``
+    when unset — the default build carries no cover home page.
+    """
+    cover = config.html.cover_image
+    if cover is None:
+        return None
+    if not cover.is_file():
+        raise ConfigError(
+            f"Cover image not found: {cover} ([html] cover_image)",
+            field="html.cover_image",
+        )
+    return cover
 
 
 def load_docbuilder_toml(path: Path) -> Config:
