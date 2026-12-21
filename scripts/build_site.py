@@ -824,6 +824,109 @@ def _web_images(images: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Sharing metadata (link previews)
+# ---------------------------------------------------------------------------
+
+SITE_TITLE = "Cuisiner avec amour"
+SITE_URL = "https://guillaumeaudet.github.io/cusiner-avec-amour/"
+
+# The cover source is the full MediaBox render of the print cover, with
+# the bleed and printer cut-marks ring around the letter trim — the home
+# page crops it with CSS, but scrapers read og:image raw. Geometry is
+# the print PDF's: MediaBox 646.02 x 826.02 pt, trim = letter (612 x 792
+# pt) inset 17.0079 pt per side, so the pixel crop is derived from the
+# file's own dimensions. WhatsApp skips og: images over ~300KB, hence
+# the small JPEG. Two single-op sips calls: one combined call applies
+# resample before crop and clamps the offset. The inset is uniform, so
+# the crop is safe against sips' ambiguous offset origin corner.
+_COVER_MEDIA_W_PT = 646.02
+_COVER_TRIM_W_PT = 612.0
+_COVER_TRIM_H_PT = 792.0
+_COVER_INSET_PT = 17.0079
+_SOCIAL_MAX_EDGE = 800
+_SOCIAL_JPEG_QUALITY = 80
+
+
+def _social_cover(images: Path) -> bool:
+    """Write ``images/cover-social.jpg`` (cropped cover trim); True when made."""
+    cover = images / "cover.png"
+    if not cover.exists() or shutil.which("sips") is None:
+        return False
+    try:
+        dims = _sips_dimensions(cover)
+    except subprocess.CalledProcessError:
+        return False
+    if dims is None:
+        return False
+    scale = dims[0] / _COVER_MEDIA_W_PT  # the render's pt -> px scale
+    inset = round(_COVER_INSET_PT * scale)
+    trim_w, trim_h = round(_COVER_TRIM_W_PT * scale), round(_COVER_TRIM_H_PT * scale)
+    cropped = images / ".__social_crop__.png"
+    tmp = images / ".__social__.jpg"
+    try:
+        subprocess.run(
+            [
+                "sips",
+                "--cropToHeightWidth",
+                str(trim_h),
+                str(trim_w),
+                "--cropOffset",
+                str(inset),
+                str(inset),
+                "-s",
+                "format",
+                "png",
+                str(cover),
+                "--out",
+                str(cropped),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            [
+                "sips",
+                "--resampleHeightWidthMax",
+                str(_SOCIAL_MAX_EDGE),
+                "-s",
+                "format",
+                "jpeg",
+                "-s",
+                "formatOptions",
+                str(_SOCIAL_JPEG_QUALITY),
+                str(cropped),
+                "--out",
+                str(tmp),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        tmp.replace(images / "cover-social.jpg")
+        return True
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return False
+    finally:
+        cropped.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
+
+
+def _share_head(description: str, has_cover: bool) -> str:
+    """og:/twitter meta for the home page, so shared links preview properly."""
+    tags = [
+        f'  <meta name="description" content="{description}">\n',
+        f'  <meta property="og:site_name" content="{SITE_TITLE}">\n',
+        f'  <meta property="og:title" content="{SITE_TITLE}">\n',
+        f'  <meta property="og:description" content="{description}">\n',
+        '  <meta property="og:type" content="website">\n',
+        f'  <meta property="og:url" content="{SITE_URL}">\n',
+    ]
+    if has_cover:
+        tags.append(f'  <meta property="og:image" content="{SITE_URL}images/cover-social.jpg">\n')
+        tags.append('  <meta name="twitter:card" content="summary_large_image">\n')
+    return "".join(tags)
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -871,6 +974,20 @@ def build_site(export: Path, out: Path) -> None:
     for page in sorted(out.rglob("*.html")):
         inject_page(page, out, toc_href)
         count += 1
+
+    # Sharing metadata: messaging apps and social scrapers read the home
+    # page's og: tags — link previews show the title and cover thumbnail.
+    home = out / "index.html"
+    if home.exists():
+        description = (
+            f"{len(recipes)} recettes de famille, "
+            "en mémoire de celles et ceux qui les partageaient."
+        )
+        text = home.read_text(encoding="utf-8")
+        text = text.replace(
+            "</head>", _share_head(description, _social_cover(out / "images")) + "</head>", 1
+        )
+        home.write_text(text, encoding="utf-8")
 
     print(
         f"site ready: {out} — {count} pages, {len(recipes)} searchable recipes, "
