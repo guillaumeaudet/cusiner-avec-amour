@@ -2,9 +2,10 @@
 
 Layered AFTER the build pipeline (never inside it): the export in
 .build/book is copied to site/ and every page gets the shared chrome —
-a fixed top bar carrying the burger menu (Table des matières link +
-flat top-level section list), a home link and a live recipe search —
-plus the search index and its client-side logic.
+a fixed top bar carrying the burger menu (drill-down layers: major
+sections → subsections → recipes), a home link and a live recipe
+search — plus the search index, the menu tree and their client-side
+logic.
 
 Everything stays local and file://-compatible: the search index ships
 as a plain ``<script>`` (``window.__searchIndex__``), not a fetch, and
@@ -21,7 +22,6 @@ import html
 import json
 import re
 import shutil
-import sys
 from pathlib import Path
 
 # Same folding as the build (scripts stay offline; docbuilder is installed
@@ -111,20 +111,58 @@ body {
   display: block;
 }
 
-.site-menu a {
+/* Menu items: links and drill-down buttons share one look. */
+.site-menu .site-menu-item {
   display: block;
+  width: 100%;
   padding: 0.45rem 0.8rem;
   color: #0645ad;
   text-decoration: none;
   white-space: nowrap;
+  background: none;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
-.site-menu a:hover {
+.site-menu .site-menu-item:hover {
   background: #f5f5f5;
 }
 
 .site-menu .site-menu-toc {
   font-weight: bold;
+  border-bottom: 1px solid #eee;
+}
+
+/* Drill-down layers (book.js renders them into .site-menu-body). */
+.site-menu ul.site-menu-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.site-menu .site-menu-back {
+  color: #555;
+  border-bottom: 1px solid #eee;
+}
+
+.site-menu .site-menu-title {
+  padding: 0.5rem 0.8rem;
+  font-weight: bold;
+  color: #222;
+  border-bottom: 1px solid #eee;
+  white-space: nowrap;
+}
+
+.site-menu .site-menu-more {
+  float: right;
+  color: #999;
+}
+
+.site-menu .site-menu-divider {
+  color: #444;
+  font-style: italic;
   border-bottom: 1px solid #eee;
 }
 
@@ -204,26 +242,141 @@ body {
 
 BOOK_JS = """\
 /* book.js — static-site chrome behavior: burger menu + live search.
-   Fully client-side and file://-safe: the index arrives via
-   window.__searchIndex__ (search_index.js), never a fetch. Hrefs in
-   the index are site-root-relative and are resolved against the
-   page's data-base attribute. */
+   Fully client-side and file://-safe: the data arrives via
+   window.__searchIndex__ (search_index.js) and window.__menuTree__
+   (menu_tree.js), plain script tags — never a fetch. Hrefs are
+   site-root-relative and are resolved against the page's data-base
+   attribute. */
 (function () {
   "use strict";
 
   var base = document.body.getAttribute("data-base") || "";
+  var tocHref = document.body.getAttribute("data-toc") || "toc.html";
 
-  /* ---- Burger menu -------------------------------------------------- */
+  /* ---- Burger menu: drill-down layers --------------------------------
+     window.__menuTree__ = major sections; each carries its subsections
+     and their recipes. One layer renders at a time into
+     .site-menu-body: home (major sections) → a major section (its
+     subsections, or straight to its recipes when it has none) → a
+     subsection (its recipes + a link to its divider page). */
+  var tree = window.__menuTree__ || [];
   var wrap = document.querySelector(".site-menu-wrap");
+  var menuBody = document.querySelector(".site-menu-body");
+  var menuStack = []; // { type: "group" | "section", gi, si }
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function menuItem(label, onclick, cls) {
+    var b = el("button", "site-menu-item" + (cls ? " " + cls : ""), label);
+    b.type = "button";
+    b.addEventListener("click", onclick);
+    return b;
+  }
+
+  function menuLink(label, href, cls) {
+    var a = el("a", "site-menu-item" + (cls ? " " + cls : ""), label);
+    a.href = encodeURI(base + href);
+    return a;
+  }
+
+  function renderMenu() {
+    if (!menuBody) return;
+    menuBody.innerHTML = "";
+    var view = menuStack[menuStack.length - 1] || { type: "home" };
+    var box = el("div", "site-menu-view");
+
+    if (view.type === "home") {
+      box.appendChild(menuLink("Table des matières", tocHref, "site-menu-toc"));
+      var majors = el("ul", "site-menu-list");
+      tree.forEach(function (group, gi) {
+        var li = el("li");
+        li.appendChild(
+          menuItem(group.name, function () {
+            /* A major section without subsections IS its only
+               subsection: land directly on its recipes. */
+            if (group.sections.length === 1)
+              menuStack.push({ type: "section", gi: gi, si: 0 });
+            else menuStack.push({ type: "group", gi: gi });
+            renderMenu();
+          })
+        );
+        if (group.sections.length > 1)
+          li.appendChild(el("span", "site-menu-more", "›"));
+        majors.appendChild(li);
+      });
+      box.appendChild(majors);
+    } else if (view.type === "group") {
+      var group = tree[view.gi];
+      box.appendChild(
+        menuItem("← Menu", function () {
+          menuStack.pop();
+          renderMenu();
+        }, "site-menu-back")
+      );
+      box.appendChild(el("div", "site-menu-title", group.name));
+      var subs = el("ul", "site-menu-list");
+      group.sections.forEach(function (section, si) {
+        var li = el("li");
+        li.appendChild(
+          menuItem(section.name, function () {
+            menuStack.push({ type: "section", gi: view.gi, si: si });
+            renderMenu();
+          })
+        );
+        subs.appendChild(li);
+      });
+      box.appendChild(subs);
+    } else {
+      var owner = tree[view.gi];
+      var section = owner.sections[view.si];
+      var backLabel = owner.sections.length > 1 ? owner.name : "Menu";
+      box.appendChild(
+        menuItem("← " + backLabel, function () {
+          menuStack.pop();
+          renderMenu();
+        }, "site-menu-back")
+      );
+      box.appendChild(el("div", "site-menu-title", section.name));
+      box.appendChild(
+        menuLink("Voir la page de la section", section.href, "site-menu-divider")
+      );
+      var recipes = el("ul", "site-menu-list");
+      section.recipes.forEach(function (recipe) {
+        var li = el("li");
+        li.appendChild(menuLink(recipe.t, recipe.h));
+        recipes.appendChild(li);
+      });
+      box.appendChild(recipes);
+    }
+    menuBody.appendChild(box);
+  }
+
   if (wrap) {
     var burger = wrap.querySelector(".site-burger");
     burger.addEventListener("click", function (e) {
       e.stopPropagation();
       wrap.classList.toggle("open");
+      renderMenu();
     });
     document.addEventListener("click", function (e) {
       if (!wrap.contains(e.target)) wrap.classList.remove("open");
     });
+    /* Escape drills back a layer first, then closes the panel. */
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || !wrap.classList.contains("open")) return;
+      if (menuStack.length) {
+        menuStack.pop();
+        renderMenu();
+      } else {
+        wrap.classList.remove("open");
+      }
+    });
+    renderMenu();
   }
 
   /* ---- Live search --------------------------------------------------- */
@@ -333,20 +486,18 @@ BOOK_JS = """\
 """
 
 
-def topbar_html(base: str, toc_href: str, sections: list[tuple[str, str]]) -> str:
-    """The fixed top bar: burger menu, home link, search box."""
-    menu_links = "\n".join(
-        f'      <a href="{base}pages/{slug}/index.html">{html.escape(name)}</a>'
-        for name, slug in sections
-    )
+def topbar_html(base: str) -> str:
+    """The fixed top bar: burger menu, home link, search box.
+
+    The menu body is empty here: book.js fills it one layer at a time
+    from the drill-down tree in menu_tree.js (major sections →
+    subsections → recipes).
+    """
     return f"""\
 <header class="site-topbar">
   <div class="site-menu-wrap">
     <button class="site-burger" aria-label="Menu" title="Menu">☰</button>
-    <nav class="site-menu">
-      <a class="site-menu-toc" href="{base}{toc_href}">Table des matières</a>
-{menu_links}
-    </nav>
+    <nav class="site-menu"><div class="site-menu-body"></div></nav>
   </div>
   <a class="site-home" href="{base}index.html" aria-label="Accueil" title="Accueil">⌂</a>
   <div class="site-search">
@@ -364,34 +515,70 @@ def topbar_html(base: str, toc_href: str, sections: list[tuple[str, str]]) -> st
 _TOC_LINK = re.compile(r'<a href="(pages/[^"]+\.html)"[^>]*>([^<]+)</a>')
 
 
-def parse_toc(toc_path: Path) -> tuple[list[tuple[str, str]], list[dict[str, str]]]:
-    """Parse the generated TOC list into sections and recipes.
+def parse_toc(toc_path: Path) -> list[dict]:
+    """Parse the generated TOC list into ordered sections with recipes.
 
-    Sections are the ``pages/<slug>/index.html`` links, in order; recipes
-    are every other link, attributed to the section that precedes them.
-    Titles are entity-unescaped; folded search keys reuse the build's
-    ``fold_accent``.
+    Each section is ``{name, href, recipes}`` — the ``pages/<slug>/index.html``
+    link in order, followed by every other link attributed to the section
+    that precedes it. Titles are entity-unescaped; folded search keys reuse
+    the build's ``fold_accent``.
     """
     text = toc_path.read_text(encoding="utf-8")
-    sections: list[tuple[str, str]] = []
-    recipes: list[dict[str, str]] = []
-    section_name = ""
+    sections: list[dict] = []
     for match in _TOC_LINK.finditer(text):
         href, label = match.group(1), html.unescape(match.group(2))
-        slug = href.split("/")[1]
         if href.endswith("/index.html"):
-            sections.append((label, slug))
-            section_name = label
+            sections.append({"name": label, "href": href, "recipes": []})
             continue
-        recipes.append(
+        if not sections:  # recipe link before any section link: nowhere to file it
+            continue
+        sections[-1]["recipes"].append({"t": label, "h": href, "f": fold_accent(label)})
+    return sections
+
+
+# ---------------------------------------------------------------------------
+# Burger tree: major sections → subsections → recipes
+# ---------------------------------------------------------------------------
+
+# The chapter line ("PLATS PRINCIPAUX") shown above the section name on its
+# divider page — the only place the export carries the section→chapter
+# grouping, so the site layer reads it from there instead of the pipeline.
+_DIVIDER_CHAPTER = re.compile(r'divider-chapter"[^>]*>([^<]+)<')
+
+
+def divider_chapter(divider: Path) -> str:
+    """The chapter grouping shown on a section's divider page, or ``""``
+    when the section answers to no chapter (standalone major section)."""
+    if not divider.exists():
+        return ""
+    m = _DIVIDER_CHAPTER.search(divider.read_text(encoding="utf-8"))
+    return html.unescape(m.group(1)).strip() if m else ""
+
+
+def build_menu(sections: list[dict], root: Path) -> list[dict]:
+    """Group sections by their divider chapter into the burger's tree.
+
+    Major sections are the chapters ("PLATS PRINCIPAUX", "DESSERTS"…);
+    sections without a chapter stand alone as their own major section.
+    Same-named groups merge even when not contiguous in the book (a
+    standalone section can sit between two members of a chapter); group
+    order follows first appearance, section order stays book order.
+    """
+    groups: list[dict] = []
+    for section in sections:
+        name = divider_chapter(root / section["href"]) or section["name"]
+        group = next((g for g in groups if g["name"] == name), None)
+        if group is None:
+            group = {"name": name, "sections": []}
+            groups.append(group)
+        group["sections"].append(
             {
-                "t": label,
-                "s": section_name,
-                "h": href,
-                "f": fold_accent(label),
+                "name": section["name"],
+                "href": section["href"],
+                "recipes": [{"t": r["t"], "h": r["h"]} for r in section["recipes"]],
             }
         )
-    return sections, recipes
+    return groups
 
 
 # ---------------------------------------------------------------------------
@@ -401,9 +588,7 @@ def parse_toc(toc_path: Path) -> tuple[list[tuple[str, str]], list[dict[str, str
 _BOOK_CSS_LINK = re.compile(r'<link rel="stylesheet" href="[^"]*book\.css">')
 
 
-def inject_page(
-    page: Path, root: Path, toc_href: str, sections: list[tuple[str, str]]
-) -> None:
+def inject_page(page: Path, root: Path, toc_href: str) -> None:
     """Add the site chrome to one exported page, in place."""
     text = page.read_text(encoding="utf-8")
     if "site.css" in text:  # already processed — never double-inject
@@ -427,21 +612,23 @@ def inject_page(
             "</head>", f'  <link rel="stylesheet" href="{base}site.css">\n</head>', 1
         )
 
-    # data-base: JS resolves the site-root-relative search hrefs at any depth.
-    text, n = re.subn(r"<body(?=[\s>])", f'<body data-base="{base}"', text, count=1)
+    # data-base: JS resolves the site-root-relative hrefs at any depth;
+    # data-toc: where the full TOC page lives (JS links to it).
+    text, n = re.subn(
+        r"<body(?=[\s>])",
+        lambda m: f'<body data-base="{base}" data-toc="{toc_href}"',
+        text,
+        count=1,
+    )
     if n != 1:
         raise SystemExit(f"no <body> tag in {page}")
 
     body_open = re.search(r"<body[^>]*>", text)
-    text = (
-        text[: body_open.end()]
-        + "\n"
-        + topbar_html(base, toc_href, sections)
-        + text[body_open.end() :]
-    )
+    text = text[: body_open.end()] + "\n" + topbar_html(base) + text[body_open.end() :]
 
     scripts = (
         f'<script src="{base}search_index.js"></script>\n'
+        f'<script src="{base}menu_tree.js"></script>\n'
         f'<script src="{base}book.js"></script>\n'
     )
     text = text.replace("</body>", scripts + "</body>", 1)
@@ -469,12 +656,20 @@ def build_site(export: Path, out: Path) -> None:
     toc_href = "toc.html" if (out / "toc.html").exists() else "index.html"
     toc_source = out / toc_href
 
-    sections, recipes = parse_toc(toc_source)
+    sections = parse_toc(toc_source)
+    menu = build_menu(sections, out)
+    recipes = [
+        {"t": r["t"], "s": section["name"], "h": r["h"], "f": r["f"]}
+        for section in sections
+        for r in section["recipes"]
+    ]
 
     (out / "search_index.js").write_text(
-        "window.__searchIndex__ = "
-        + json.dumps(recipes, ensure_ascii=False)
-        + ";\n",
+        "window.__searchIndex__ = " + json.dumps(recipes, ensure_ascii=False) + ";\n",
+        encoding="utf-8",
+    )
+    (out / "menu_tree.js").write_text(
+        "window.__menuTree__ = " + json.dumps(menu, ensure_ascii=False) + ";\n",
         encoding="utf-8",
     )
     (out / "site.css").write_text(SITE_CSS, encoding="utf-8")
@@ -482,11 +677,13 @@ def build_site(export: Path, out: Path) -> None:
 
     count = 0
     for page in sorted(out.rglob("*.html")):
-        inject_page(page, out, toc_href, sections)
+        inject_page(page, out, toc_href)
         count += 1
 
-    print(f"site ready: {out} — {count} pages, {len(recipes)} searchable recipes, "
-          f"{len(sections)} sections")
+    print(
+        f"site ready: {out} — {count} pages, {len(recipes)} searchable recipes, "
+        f"{len(menu)} major sections, {len(sections)} sections"
+    )
 
 
 def main() -> None:
