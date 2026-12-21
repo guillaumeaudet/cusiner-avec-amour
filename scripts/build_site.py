@@ -227,8 +227,23 @@ body {
   cursor: pointer;
 }
 
+/* Both mode labels stack in ONE grid cell: the cell keeps the wider
+   label's width whichever is visible, so the toggle never shifts the
+   input or the switch — the inactive label is merely invisible, still
+   holding its space. */
 .site-search-mode-label {
   flex: none;
+  display: inline-grid;
+}
+
+.site-search-mode-label > span {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+  text-align: right; /* text hugs the switch, gap sits by the input */
+}
+
+.site-search-mode-label > span.off {
+  visibility: hidden;
 }
 
 .site-search-track {
@@ -597,7 +612,6 @@ BOOK_JS = """\
   var input = document.getElementById("site-search");
   var box = document.getElementById("site-search-results");
   var toggle = document.getElementById("site-search-mode");
-  var toggleLabel = document.getElementById("site-search-mode-label");
   if (!input || !box || !Array.isArray(window.__searchIndex__)) return;
 
   var entries = window.__searchIndex__;
@@ -610,15 +624,14 @@ BOOK_JS = """\
     e._g = (e.g || []).map(fold);
   });
 
-  /* Search modes — the search's options. A mode owns its button label,
-     how the folded query matches an entry and what a hit shows under
-     its title; a new searchable field later is one entry here plus a
-     button tweak in the top bar. "title" is the classic substring
-     match; "ing" requires every word of the query on the SAME
-     ingredient line and shows that line as context. */
+  /* Search modes — the search's options. A mode owns how the folded
+     query matches an entry and what a hit shows under its title; the
+     switch labels live in the top bar's markup (both stacked in one
+     fixed-width cell). "title" is the classic substring match; "ing"
+     requires every word of the query on the SAME ingredient line and
+     shows that line as context. */
   var MODES = {
     title: {
-      label: "Recette",
       empty: "Aucune recette trouvée",
       placeholder: "Rechercher une recette…",
       match: function (e, q) {
@@ -627,7 +640,6 @@ BOOK_JS = """\
       context: null,
     },
     ing: {
-      label: "Ingrédient",
       empty: "Aucun ingrédient trouvé",
       placeholder: "Rechercher un ingrédient…",
       match: function (e, q) {
@@ -716,15 +728,20 @@ BOOK_JS = """\
 
   /* The mode toggle: an iOS-style switch whose label names the current
      mode — click flips Recette ↔ Ingrédient and re-runs the query in
-     place. The stopPropagation keeps the document-level outside-click
-     closer from clearing the dropdown this re-render just refreshed. */
+     place (the labels swap visibility inside a fixed-width cell, so
+     nothing in the bar moves). The stopPropagation keeps the document-
+     level outside-click closer from clearing the dropdown this
+     re-render just refreshed. */
   if (toggle) {
+    var labels = toggle.querySelectorAll("[data-mode-label]");
     toggle.addEventListener("click", function (e) {
       mode = mode === "title" ? "ing" : "title";
       var on = mode === "ing";
       toggle.classList.toggle("on", on);
       toggle.setAttribute("aria-checked", on ? "true" : "false");
-      if (toggleLabel) toggleLabel.textContent = MODES[mode].label;
+      labels.forEach(function (x) {
+        x.classList.toggle("off", x.getAttribute("data-mode-label") !== mode);
+      });
       input.placeholder = MODES[mode].placeholder;
       e.stopPropagation();
       input.focus();
@@ -787,7 +804,7 @@ def topbar_html(base: str) -> str:
   <a class="site-home" href="{base}index.html" aria-label="Accueil" title="Accueil">⌂</a>
   <div class="site-search">
     <input id="site-search" type="search" placeholder="Rechercher une recette…" autocomplete="off">
-    <button type="button" class="site-search-mode" id="site-search-mode" role="switch" aria-checked="false" aria-label="Rechercher par ingrédient"><span class="site-search-mode-label" id="site-search-mode-label">Recette</span><span class="site-search-track"><span class="site-search-knob"></span></span></button>
+    <button type="button" class="site-search-mode" id="site-search-mode" role="switch" aria-checked="false" aria-label="Rechercher par ingrédient"><span class="site-search-mode-label"><span data-mode-label="title">Recette</span><span data-mode-label="ing" class="off">Ingrédient</span></span><span class="site-search-track"><span class="site-search-knob"></span></span></button>
     <div class="site-search-results" id="site-search-results"></div>
   </div>
 </header>
