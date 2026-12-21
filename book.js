@@ -156,6 +156,7 @@
   var input = document.getElementById("site-search");
   var box = document.getElementById("site-search-results");
   var toggle = document.getElementById("site-search-mode");
+  var toggleLabel = document.getElementById("site-search-mode-label");
   if (!input || !box || !Array.isArray(window.__searchIndex__)) return;
 
   var entries = window.__searchIndex__;
@@ -272,14 +273,17 @@
 
   input.addEventListener("input", run);
 
-  /* The mode toggle: one button whose label names the current mode —
-     click flips Recette ↔ Ingrédient and re-runs the query in place.
-     The stopPropagation keeps the document-level outside-click closer
-     from clearing the dropdown this re-render just refreshed. */
+  /* The mode toggle: an iOS-style switch whose label names the current
+     mode — click flips Recette ↔ Ingrédient and re-runs the query in
+     place. The stopPropagation keeps the document-level outside-click
+     closer from clearing the dropdown this re-render just refreshed. */
   if (toggle) {
     toggle.addEventListener("click", function (e) {
       mode = mode === "title" ? "ing" : "title";
-      toggle.textContent = MODES[mode].label;
+      var on = mode === "ing";
+      toggle.classList.toggle("on", on);
+      toggle.setAttribute("aria-checked", on ? "true" : "false");
+      if (toggleLabel) toggleLabel.textContent = MODES[mode].label;
       input.placeholder = MODES[mode].placeholder;
       e.stopPropagation();
       input.focus();
