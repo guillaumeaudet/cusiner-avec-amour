@@ -342,6 +342,19 @@ body {
     max-width: 100%;
   }
 
+  /* Word-cropped heroes: the desktop rule sizes the wrapper by
+     flex-basis 45% — a WIDTH in the row header. Column direction
+     turns that basis into an indefinite HEIGHT, and the wrapper's
+     only content is the abs-positioned img, so it collapses to 0x0
+     and overflow:hidden eats the hero entirely (measured 0x0 in
+     headless Chrome; 85 of 137 recipe pages, invisible on phones
+     since the mobile layout shipped). Size the wrapper by width and
+     let its inline aspect-ratio carry the height. */
+  .recipe-header .cropped-image {
+    flex: none;
+    width: 100%;
+  }
+
   .recipe-ingredients {
     column-count: 1;
   }
