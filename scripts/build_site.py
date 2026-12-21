@@ -364,7 +364,14 @@ BOOK_JS = """\
       renderMenu();
     });
     document.addEventListener("click", function (e) {
-      if (!wrap.contains(e.target)) wrap.classList.remove("open");
+      /* Outside click closes the panel. A menu click that re-renders
+         the panel detaches its own target before this handler sees it,
+         so also treat clicks from the (possibly detached) panel
+         content as inside — otherwise every drill-down closes the
+         menu instead of swapping in the submenu. */
+      if (wrap.contains(e.target)) return;
+      if (e.target.closest && e.target.closest(".site-menu-view")) return;
+      wrap.classList.remove("open");
     });
     /* Escape drills back a layer first, then closes the panel. */
     document.addEventListener("keydown", function (e) {
