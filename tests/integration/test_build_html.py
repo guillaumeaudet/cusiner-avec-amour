@@ -1,12 +1,16 @@
 """Integration test: HTML build output."""
 
+import re
 from pathlib import Path
 
 from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Inches
 from typer.testing import CliRunner
 
 from docbuilder.cli import app
-from tests.integration import _write_docx, make_config_file, make_corpus
+from tests.integration import PNG_BYTES, _write_docx, make_config_file, make_corpus
 
 
 def test_build_html(tmp_path: Path) -> None:
@@ -143,6 +147,88 @@ order = ["Entrées"]
     assert 'class="recipe-steps"' in text
     # The source subtitle should be rendered only once (as the subtitle), not in the intro.
     assert text.count("RECETTE DE CAROLE") == 1
+
+
+def _write_cropped_hero_docx(path: Path, title: str) -> None:
+    """Write a recipe whose hero picture carries a Word ``a:srcRect`` crop.
+
+    The crop metadata (10% off each horizontal side) makes the faithful
+    helpers wrap the hero in a ``.cropped-image`` div instead of emitting a
+    bare ``<img>``.
+    """
+    doc = Document()
+    doc.add_paragraph(title)
+    png_path = path.parent / "shared_image.png"
+    png_path.write_bytes(PNG_BYTES)
+    doc.add_picture(str(png_path), width=Inches(3.0))
+    for blip_fill in doc.element.body.iter(qn("pic:blipFill")):
+        src_rect = OxmlElement("a:srcRect")
+        src_rect.set("l", "10000")
+        src_rect.set("r", "10000")
+        stretch = blip_fill.find(qn("a:stretch"))
+        if stretch is not None:
+            stretch.addprevious(src_rect)
+        else:
+            blip_fill.append(src_rect)
+    doc.save(str(path))
+
+
+def test_cropped_hero_renders_in_flex_header(tmp_path: Path) -> None:
+    """A Word-cropped hero image stays visible in the simple flex header.
+
+    The faithful helpers wrap a cropped hero in a ``.cropped-image`` div
+    (the visible frame, clipping an oversized img sized by inline
+    crop-window percentages). In the flex header that wrapper is the flex
+    item: book.css must size it (flex basis) and must not clamp the inner
+    img's percentages — without it the wrapper collapses to 0x0 and
+    overflow:hidden erases the hero entirely ("Salade à la dinde ou au
+    poulet" rendered with no image).
+    """
+    recettes = tmp_path / "Recettes"
+    section = recettes / "Entrées"
+    section.mkdir(parents=True)
+    _write_cropped_hero_docx(section / "sample.docx", "Salade à la dinde")
+
+    config = tmp_path / "docbuilder.toml"
+    config.write_text(
+        f"""
+[source]
+root = "{recettes}"
+
+[output]
+dir = "{tmp_path / ".build/book"}"
+
+[templates]
+default = "simple"
+
+[toc]
+order = ["Entrées"]
+""",
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    page = tmp_path / ".build/book/pages/entrees/sample.html"
+    assert page.exists()
+    text = page.read_text(encoding="utf-8")
+    header = text.split('<header class="recipe-header">')[1].split("</header>")[0]
+    # The hero renders inside the crop wrapper with its inline crop window.
+    assert 'class="cropped-image"' in header
+    assert "aspect-ratio:" in header
+    assert re.search(
+        r'<img class="hero-image" src="\.\./\.\./images/[^"]+" alt="" '
+        r'style="position:absolute;width:\d',
+        header,
+    )
+
+    # The stylesheet wires the wrapper: flex-item sizing in the header and
+    # no max-* clamping of the crop window (both the simple header variant
+    # and the caption figure variant).
+    css = (tmp_path / ".build/book/book.css").read_text(encoding="utf-8")
+    assert ".recipe-header .cropped-image" in css
+    assert ".recipe-header .cropped-image img.hero-image" in css
+    assert ".recipe-figure .cropped-image img.hero-image" in css
 
 
 def test_simple_template_layout_no_subtitle(tmp_path: Path) -> None:

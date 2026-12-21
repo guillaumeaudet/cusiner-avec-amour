@@ -118,6 +118,27 @@ img.left {
   max-width: 100%;
 }
 
+/* Word-cropped hero images render inside a .cropped-image wrapper (the
+   faithful crop reproduction from _html_block_image): the wrapper carries
+   the visible frame — inline aspect-ratio from wp:extent — and clips the
+   oversized img inside it, which inline style sizes by crop-window
+   percentages. In the flex header the wrapper is the flex item, so it
+   carries the sizing the bare img gets above (a wrapper with only
+   absolutely-positioned content collapses to 0x0 without a flex basis,
+   clipping the hero entirely); and the img's own max-* rules must not
+   clamp the crop window (its percentages resolve against the wrapper). */
+.recipe-header .cropped-image {
+  flex: 0 0 45%;
+  max-width: 45%;
+  max-height: 3.0in;
+}
+
+.recipe-header .cropped-image img.hero-image,
+.recipe-figure .cropped-image img.hero-image {
+  max-width: none;
+  max-height: none;
+}
+
 .recipe-figure figcaption {
   margin-top: 0.15rem;
 }
