@@ -12,6 +12,11 @@ as a plain ``<script>`` (``window.__searchIndex__``), not a fetch, and
 accent folding mirrors the build's ``fold_accent`` so "Entrées"
 matches "entrees".
 
+Oversized print images (the 4x super-resolution upscales the book
+needs for 300 DPI paper) are downsized to web derivatives in the site
+copy — same filenames, so the pages are untouched; the .pptx keeps the
+originals.
+
 Usage: uv run python scripts/build_site.py [--export .build/book] [--out site]
 """
 
@@ -22,6 +27,7 @@ import html
 import json
 import re
 import shutil
+import subprocess
 from pathlib import Path
 
 # Same folding as the build (scripts stay offline; docbuilder is installed
@@ -745,6 +751,79 @@ def inject_page(page: Path, root: Path, toc_href: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Web image derivatives
+# ---------------------------------------------------------------------------
+
+# The export ships the print deliverable: the 4x super-resolution
+# upscales the book needs for 300 DPI paper (avg 1.4MB, up to 10MB per
+# image). The web renders heroes ~4in wide, so the site copy downsizes
+# anything taller/wider than _WEB_MAX_EDGE px — same filename, so page
+# srcs stay untouched, and the print .pptx keeps the originals. sips
+# output is byte-deterministic for a given input + flags, so rebuilds
+# reproduce identical files and incremental publishes re-upload nothing.
+# PNGs stay PNG (alpha-safe, extension-true); originals already at or
+# under the cap are copied through untouched.
+_WEB_MAX_EDGE = 1600
+_WEB_JPEG_QUALITY = 82
+_WEB_SUFFIXES = {".jpg", ".jpeg", ".png"}
+
+
+def _sips_dimensions(path: Path) -> tuple[int, int] | None:
+    """(width, height) of ``path`` via sips, or None when unparseable."""
+    probe = subprocess.run(
+        ["sips", "-g", "pixelWidth", "-g", "pixelHeight", str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    w = re.search(r"pixelWidth: (\d+)", probe.stdout)
+    h = re.search(r"pixelHeight: (\d+)", probe.stdout)
+    return (int(w.group(1)), int(h.group(1))) if w and h else None
+
+
+def _web_images(images: Path) -> None:
+    """Downsize oversized site images to web derivatives, in place."""
+    if not images.is_dir() or shutil.which("sips") is None:
+        # No sips (non-mac): the print originals serve as-is.
+        return
+    before = after = 0
+    downsized = 0
+    for img in sorted(images.iterdir()):
+        if img.suffix.lower() not in _WEB_SUFFIXES:
+            continue
+        size = img.stat().st_size
+        before += size
+        try:
+            dims = _sips_dimensions(img)
+        except subprocess.CalledProcessError:
+            after += size
+            continue
+        if dims is None or max(dims) <= _WEB_MAX_EDGE:
+            after += size
+            continue
+        fmt = "png" if img.suffix.lower() == ".png" else "jpeg"
+        tmp = img.with_name(img.stem + ".__web__" + img.suffix)
+        cmd = ["sips", "--resampleHeightWidthMax", str(_WEB_MAX_EDGE), "-s", "format", fmt]
+        if fmt == "jpeg":
+            cmd += ["-s", "formatOptions", str(_WEB_JPEG_QUALITY)]
+        cmd += [str(img), "--out", str(tmp)]
+        try:
+            subprocess.run(cmd, check=True, capture_output=True)
+            if tmp.stat().st_size < size:
+                img = tmp.replace(img)
+                downsized += 1
+            else:
+                tmp.unlink()
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            tmp.unlink(missing_ok=True)
+        after += img.stat().st_size
+    print(
+        f"web images: {downsized} downsized to <= {_WEB_MAX_EDGE}px, "
+        f"{before / 1048576:.0f}MB -> {after / 1048576:.0f}MB"
+    )
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -760,6 +839,9 @@ def build_site(export: Path, out: Path) -> None:
     # The PPTX is the print artifact, not web content — and at hundreds of
     # MB it would break GitHub's 100MB-per-file hard limit on publish.
     shutil.copytree(export, out, ignore=shutil.ignore_patterns("book.pptx"))
+
+    # The site copy swaps oversized print images for web derivatives.
+    _web_images(out / "images")
 
     # The TOC list relocates to toc.html when the cover home is configured;
     # fall back to index.html for exports built without a cover.
