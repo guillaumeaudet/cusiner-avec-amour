@@ -147,9 +147,12 @@ body {
 }
 
 /* Live search: grouped after the burger/home, not flung to the bar's
-   far right. */
+   far right. The chips (what the query matches) sit in the same row. */
 .site-search {
   position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
 }
 
 .site-search input {
@@ -160,6 +163,32 @@ body {
   border-radius: 4px;
   font-family: inherit;
   font-size: 0.9rem;
+}
+
+/* Mode chips: recipe titles (default) or ingredient lines. Adding a
+   searchable field later is a chip here plus a MODES entry in book.js. */
+.site-search-modes {
+  display: flex;
+  flex: none;
+  gap: 0.15rem;
+}
+
+.site-search-mode {
+  padding: 0.1rem 0.55rem;
+  border: 1px solid #ccc;
+  border-radius: 999px;
+  background: #fff;
+  color: #666;
+  font-family: inherit;
+  font-size: 0.68rem;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.site-search-mode.active {
+  background: #0645ad;
+  border-color: #0645ad;
+  color: #fff;
 }
 
 /* ---- Small screens: the letter paper yields to the screen -----------
@@ -193,7 +222,14 @@ body {
   .site-search input {
     width: 100%;
     max-width: none;
+    min-width: 0;
     font-size: 1rem;
+  }
+
+  /* Chips ride along in the row; a touch more padding helps a thumb. */
+  .site-search-mode {
+    font-size: 0.72rem;
+    padding: 0.15rem 0.6rem;
   }
 
   /* Menu panel: as wide as the screen allows; taller rows are easier
@@ -306,6 +342,13 @@ body {
   font-size: 0.72rem;
   text-transform: uppercase;
   letter-spacing: 0.03em;
+}
+
+/* Ingredient mode: the line that matched, shown under the title. */
+.site-search-results .site-search-context {
+  display: block;
+  color: #444;
+  font-size: 0.78rem;
 }
 
 .site-search-empty {

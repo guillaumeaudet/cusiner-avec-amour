@@ -155,11 +155,66 @@
 
   var input = document.getElementById("site-search");
   var box = document.getElementById("site-search-results");
+  var chips = document.getElementById("site-search-modes");
   if (!input || !box || !Array.isArray(window.__searchIndex__)) return;
 
   var entries = window.__searchIndex__;
   var sel = -1; // keyboard-selected row in the current result list
   var current = [];
+
+  /* Ingredient lines arrive raw ("g"); fold them once at load — the
+     same treatment the build gives titles up front as "f". */
+  entries.forEach(function (e) {
+    e._g = (e.g || []).map(fold);
+  });
+
+  /* Search modes — the search's options. A mode owns how the folded
+     query matches an entry and what a hit shows under its title; a new
+     searchable field later is one entry here plus a chip in the top
+     bar. "title" is the classic substring match; "ing" requires every
+     word of the query on the SAME ingredient line and shows that line
+     as context. */
+  var MODES = {
+    title: {
+      empty: "Aucune recette trouvée",
+      placeholder: "Rechercher une recette…",
+      match: function (e, q) {
+        return e.f.indexOf(q) !== -1;
+      },
+      context: null,
+    },
+    ing: {
+      empty: "Aucun ingrédient trouvé",
+      placeholder: "Rechercher un ingrédient…",
+      match: function (e, q) {
+        var words = q.split(" ").filter(Boolean);
+        for (var i = 0; i < e._g.length; i++) {
+          var hit = true;
+          for (var w = 0; w < words.length; w++) {
+            if (e._g[i].indexOf(words[w]) === -1) {
+              hit = false;
+              break;
+            }
+          }
+          if (hit) {
+            e._m = i; // the line the result will show as context
+            return true;
+          }
+        }
+        return false;
+      },
+      context: function (e) {
+        return e.g[e._m];
+      },
+    },
+  };
+  var mode = "title";
+
+  function escapeHtml(s) {
+    var div = document.createElement("div");
+    div.textContent = s;
+    return div.innerHTML;
+  }
 
   function close() {
     box.classList.remove("open");
@@ -174,15 +229,21 @@
 
   function render(results) {
     current = results;
+    var m = MODES[mode];
     if (!results.length) {
       box.innerHTML =
-        '<div class="site-search-empty">Aucune recette trouvée</div>';
+        '<div class="site-search-empty">' + m.empty + "</div>";
     } else {
       box.innerHTML = results
         .map(function (e, i) {
+          var ctx = m.context && m.context(e);
           return (
-            '<a data-i="' + i + '">' + e._t +
-            '<span class="site-search-section">' + e.s + "</span></a>"
+            '<a data-i="' + i + '">' + escapeHtml(e.t) +
+            '<span class="site-search-section">' + escapeHtml(e.s) + "</span>" +
+            (ctx
+              ? '<span class="site-search-context">' + escapeHtml(ctx) + "</span>"
+              : "") +
+            "</a>"
           );
         })
         .join("");
@@ -191,26 +252,43 @@
     box.classList.add("open");
   }
 
-  input.addEventListener("input", function () {
+  function run() {
     var q = fold(input.value.trim());
     if (!q) {
       close();
       return;
     }
-    var results = entries
-      .filter(function (e) {
-        return e.f.indexOf(q) !== -1;
-      })
-      .slice(0, 10)
-      .map(function (e) {
-        /* Pre-escape titles for innerHTML insertion. */
-        var div = document.createElement("div");
-        div.textContent = e.t;
-        e._t = div.innerHTML;
-        return e;
+    var m = MODES[mode];
+    render(
+      entries
+        .filter(function (e) {
+          return m.match(e, q);
+        })
+        .slice(0, 10)
+    );
+  }
+
+  input.addEventListener("input", run);
+
+  /* Chips: switch what the query matches and re-run it in place. The
+     stopPropagation keeps the document-level outside-click closer from
+     clearing the dropdown this re-render just refreshed. */
+  if (chips) {
+    chips.addEventListener("click", function (e) {
+      var b = e.target.closest("button");
+      if (!b || b.classList.contains("active")) return;
+      mode = b.getAttribute("data-mode");
+      chips.querySelectorAll("button").forEach(function (x) {
+        var on = x === b;
+        x.classList.toggle("active", on);
+        x.setAttribute("aria-pressed", on ? "true" : "false");
       });
-    render(results);
-  });
+      input.placeholder = MODES[mode].placeholder;
+      e.stopPropagation();
+      input.focus();
+      run();
+    });
+  }
 
   box.addEventListener("mousedown", function (e) {
     /* mousedown beats any blur/outside-click handler; navigate now. */
