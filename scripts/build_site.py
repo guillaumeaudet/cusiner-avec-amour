@@ -23,6 +23,7 @@ Usage: uv run python scripts/build_site.py [--export .build/book] [--out site]
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import json
 import re
@@ -724,8 +725,15 @@ def build_menu(sections: list[dict], root: Path) -> list[dict]:
 _BOOK_CSS_LINK = re.compile(r'<link rel="stylesheet" href="[^"]*book\.css">')
 
 
-def inject_page(page: Path, root: Path, toc_href: str) -> None:
-    """Add the site chrome to one exported page, in place."""
+def inject_page(page: Path, root: Path, toc_href: str, versions: dict[str, str]) -> None:
+    """Add the site chrome to one exported page, in place.
+
+    ``versions`` maps a chrome asset filename to its content hash: the
+    asset URLs carry it as ``?v=<hash>``, so a changed asset is a NEW
+    url and every browser — mobile Safari above all, which clings to
+    its cache past the server's max-age — fetches it fresh on the next
+    page load. Same content, same hash, cached url stays valid.
+    """
     text = page.read_text(encoding="utf-8")
     if "site.css" in text:  # already processed — never double-inject
         return
@@ -737,16 +745,15 @@ def inject_page(page: Path, root: Path, toc_href: str) -> None:
     # Site stylesheet right after book.css so the page's own inline
     # <style> blocks still win the cascade (the cover home page relies on
     # that to keep body margin 0 under the overlaying bar).
+    css = f"{base}site.css?v={versions['site.css']}"
     if _BOOK_CSS_LINK.search(text):
         text = _BOOK_CSS_LINK.sub(
-            lambda m: m.group(0) + f'\n  <link rel="stylesheet" href="{base}site.css">',
+            lambda m: m.group(0) + f'\n  <link rel="stylesheet" href="{css}">',
             text,
             count=1,
         )
     else:
-        text = text.replace(
-            "</head>", f'  <link rel="stylesheet" href="{base}site.css">\n</head>', 1
-        )
+        text = text.replace("</head>", f'  <link rel="stylesheet" href="{css}">\n</head>', 1)
 
     # data-base: JS resolves the site-root-relative hrefs at any depth;
     # data-toc: where the full TOC page lives (JS links to it).
@@ -763,9 +770,9 @@ def inject_page(page: Path, root: Path, toc_href: str) -> None:
     text = text[: body_open.end()] + "\n" + topbar_html(base) + text[body_open.end() :]
 
     scripts = (
-        f'<script src="{base}search_index.js"></script>\n'
-        f'<script src="{base}menu_tree.js"></script>\n'
-        f'<script src="{base}book.js"></script>\n'
+        f'<script src="{base}search_index.js?v={versions["search_index.js"]}"></script>\n'
+        f'<script src="{base}menu_tree.js?v={versions["menu_tree.js"]}"></script>\n'
+        f'<script src="{base}book.js?v={versions["book.js"]}"></script>\n'
     )
     text = text.replace("</body>", scripts + "</body>", 1)
 
@@ -992,9 +999,16 @@ def build_site(export: Path, out: Path) -> None:
     (out / "site.css").write_text(SITE_CSS, encoding="utf-8")
     (out / "book.js").write_text(BOOK_JS, encoding="utf-8")
 
+    # Content-hash the chrome assets: their urls carry ?v=<hash> so any
+    # chrome change ships as a fresh, never-cached url.
+    versions = {
+        name: hashlib.sha256((out / name).read_bytes()).hexdigest()[:10]
+        for name in ("site.css", "book.js", "search_index.js", "menu_tree.js")
+    }
+
     count = 0
     for page in sorted(out.rglob("*.html")):
-        inject_page(page, out, toc_href)
+        inject_page(page, out, toc_href, versions)
         count += 1
 
     # Sharing metadata: messaging apps and social scrapers read the home
