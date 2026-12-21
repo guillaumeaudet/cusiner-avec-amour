@@ -51,6 +51,22 @@ cp -R "$ROOT/site/." .
 git add -A
 git commit -q -m "site: publish $(date +%F)"
 
-git push --force origin gh-pages >/dev/null
+# ~263MB single-commit push. Raise the HTTP buffer so the request is
+# sent buffered rather than chunked — chunked large pushes are prone to
+# mid-transfer connection resets and HTTP 408s on flaky links — and
+# retry: these failures are transient.
+push_ok=0
+for attempt in 1 2 3; do
+  if git -c http.postBuffer=524288000 push --force origin gh-pages >/dev/null; then
+    push_ok=1
+    break
+  fi
+  echo "push attempt $attempt failed, retrying in 10s" >&2
+  sleep 10
+done
+if [ "$push_ok" != 1 ]; then
+  echo "ERROR: push failed after 3 attempts" >&2
+  exit 1
+fi
 
 echo "published: $PAGES_URL"
