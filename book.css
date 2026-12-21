@@ -1,0 +1,223 @@
+/* US Letter page: 8.5" x 11" on screen and print.
+   Recipe content typography comes from the source .docx files (inline styles
+   emitted by the faithful render helpers); this file only keeps page geometry,
+   print media, navigation, and structural layout rules.
+
+   Per-template page/body margins are injected by _layout.html.j2 from the
+   template's declared margin values, so this file does not hardcode them.
+*/
+body {
+  font-family: serif;
+  line-height: 1.6;
+  width: 8.5in;
+  min-height: 11in;
+  margin: 2rem auto;
+  color: #222;
+  background: #fff;
+  box-shadow: 0 0 10px rgba(0, 0, 0, 0.15);
+  box-sizing: border-box;
+}
+
+@media print {
+  @page {
+    size: 8.5in 11in;
+  }
+
+  body {
+    margin: 0;
+    box-shadow: none;
+  }
+}
+
+.book-nav {
+  margin-bottom: 1rem;
+  font-size: 0.9rem;
+}
+
+.book-nav a {
+  color: #333;
+  text-decoration: none;
+}
+
+h1, h2, h3 {
+  margin-top: 1.5rem;
+}
+
+img.hero {
+  width: 100%;
+  aspect-ratio: 6 / 3;
+  object-fit: cover;
+  display: block;
+  margin: 1rem 0;
+}
+
+img.left {
+  float: left;
+  width: 40%;
+  margin-right: 1rem;
+  margin-bottom: 1rem;
+}
+
+.two-column {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.5rem;
+}
+
+.toc a {
+  color: #0645ad;
+  text-decoration: none;
+}
+
+.toc a:hover {
+  text-decoration: underline;
+}
+
+.cover {
+  text-align: center;
+  margin-top: 40%;
+}
+
+/* Layout wrappers for the built-in recipe templates. */
+.recipe-simple,
+.recipe-image-top,
+.recipe-image-left {
+  margin: 0;
+}
+
+.recipe-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.recipe-title-block {
+  flex: 1 1 55%;
+}
+
+.recipe-header img.hero-image {
+  flex: 0 0 45%;
+  max-width: 45%;
+  max-height: 3.0in;
+  object-fit: cover;
+  display: block;
+}
+
+/* Figure variant (simple-caption template): the hero image renders with
+   its caption below, as one right-column figure. Placed after the
+   .recipe-header img.hero-image rule so the max-width override wins. */
+.recipe-figure {
+  flex: 0 0 45%;
+  max-width: 45%;
+  margin: 0;
+}
+
+.recipe-figure img.hero-image {
+  max-width: 100%;
+}
+
+/* Word-cropped hero images render inside a .cropped-image wrapper (the
+   faithful crop reproduction from _html_block_image): the wrapper carries
+   the visible frame — inline aspect-ratio from wp:extent — and clips the
+   oversized img inside it, which inline style sizes by crop-window
+   percentages. In the flex header the wrapper is the flex item, so it
+   carries the sizing the bare img gets above (a wrapper with only
+   absolutely-positioned content collapses to 0x0 without a flex basis,
+   clipping the hero entirely); and the img's own max-* rules must not
+   clamp the crop window (its percentages resolve against the wrapper). */
+.recipe-header .cropped-image {
+  flex: 0 0 45%;
+  max-width: 45%;
+  max-height: 3.0in;
+}
+
+.recipe-header .cropped-image img.hero-image,
+.recipe-figure .cropped-image img.hero-image {
+  max-width: none;
+  max-height: none;
+}
+
+.recipe-figure figcaption {
+  margin-top: 0.15rem;
+}
+
+.recipe-image img {
+  max-width: 100%;
+  display: block;
+}
+
+.recipe-intro + .recipe-section-heading {
+  margin-top: 1.5rem;
+}
+
+.recipe-ingredients {
+  column-count: 2;
+  column-gap: 1.5rem;
+}
+
+.recipe-ingredients ul,
+.recipe-ingredients ol {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+/* Side-by-side ingredient pairs: the source set both lists in one
+   two-column Word section ("PARTIE 1" | "PARTIE 2"), each list with its
+   own title atop a half-width column — items stay in a single column
+   (no re-flowed bullet split) inside the half width. */
+.recipe-ingredient-pair {
+  display: flex;
+  gap: 1.5rem;
+  align-items: flex-start;
+}
+
+.recipe-ingredient-pair .recipe-ingredient-group {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.recipe-ingredient-pair .recipe-ingredients {
+  column-count: 1;
+}
+
+.recipe-steps ol,
+.recipe-steps ul {
+  padding-left: 1.5rem;
+}
+
+.recipe-notes {
+  margin-top: 1rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid #ddd;
+}
+
+/* "(suite)" continuation pages of split recipes. */
+.recipe-suite-header {
+  margin-top: 1.5rem;
+  margin-bottom: 1rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid #ddd;
+}
+
+.recipe-suite-header h2 {
+  margin: 0;
+}
+
+.recipe-suite-flow {
+  margin: 0;
+}
+
+.recipe-suite-flow ol,
+.recipe-suite-flow ul {
+  padding-left: 1.5rem;
+  margin: 0;
+}
+
+/* Two-column ingredient groups on continuation pages match page 1. */
+.recipe-suite-flow .recipe-ingredients ul,
+.recipe-suite-flow .recipe-ingredients ol {
+  margin: 0;
+  padding-left: 1.2rem;
+}
