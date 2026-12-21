@@ -185,8 +185,23 @@ body {
   cursor: pointer;
 }
 
+/* Both mode labels stack in ONE grid cell: the cell keeps the wider
+   label's width whichever is visible, so the toggle never shifts the
+   input or the switch — the inactive label is merely invisible, still
+   holding its space. */
 .site-search-mode-label {
   flex: none;
+  display: inline-grid;
+}
+
+.site-search-mode-label > span {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+  text-align: right; /* text hugs the switch, gap sits by the input */
+}
+
+.site-search-mode-label > span.off {
+  visibility: hidden;
 }
 
 .site-search-track {

@@ -156,7 +156,6 @@
   var input = document.getElementById("site-search");
   var box = document.getElementById("site-search-results");
   var toggle = document.getElementById("site-search-mode");
-  var toggleLabel = document.getElementById("site-search-mode-label");
   if (!input || !box || !Array.isArray(window.__searchIndex__)) return;
 
   var entries = window.__searchIndex__;
@@ -169,15 +168,14 @@
     e._g = (e.g || []).map(fold);
   });
 
-  /* Search modes — the search's options. A mode owns its button label,
-     how the folded query matches an entry and what a hit shows under
-     its title; a new searchable field later is one entry here plus a
-     button tweak in the top bar. "title" is the classic substring
-     match; "ing" requires every word of the query on the SAME
-     ingredient line and shows that line as context. */
+  /* Search modes — the search's options. A mode owns how the folded
+     query matches an entry and what a hit shows under its title; the
+     switch labels live in the top bar's markup (both stacked in one
+     fixed-width cell). "title" is the classic substring match; "ing"
+     requires every word of the query on the SAME ingredient line and
+     shows that line as context. */
   var MODES = {
     title: {
-      label: "Recette",
       empty: "Aucune recette trouvée",
       placeholder: "Rechercher une recette…",
       match: function (e, q) {
@@ -186,7 +184,6 @@
       context: null,
     },
     ing: {
-      label: "Ingrédient",
       empty: "Aucun ingrédient trouvé",
       placeholder: "Rechercher un ingrédient…",
       match: function (e, q) {
@@ -275,15 +272,20 @@
 
   /* The mode toggle: an iOS-style switch whose label names the current
      mode — click flips Recette ↔ Ingrédient and re-runs the query in
-     place. The stopPropagation keeps the document-level outside-click
-     closer from clearing the dropdown this re-render just refreshed. */
+     place (the labels swap visibility inside a fixed-width cell, so
+     nothing in the bar moves). The stopPropagation keeps the document-
+     level outside-click closer from clearing the dropdown this
+     re-render just refreshed. */
   if (toggle) {
+    var labels = toggle.querySelectorAll("[data-mode-label]");
     toggle.addEventListener("click", function (e) {
       mode = mode === "title" ? "ing" : "title";
       var on = mode === "ing";
       toggle.classList.toggle("on", on);
       toggle.setAttribute("aria-checked", on ? "true" : "false");
-      if (toggleLabel) toggleLabel.textContent = MODES[mode].label;
+      labels.forEach(function (x) {
+        x.classList.toggle("off", x.getAttribute("data-mode-label") !== mode);
+      });
       input.placeholder = MODES[mode].placeholder;
       e.stopPropagation();
       input.focus();
