@@ -14,8 +14,11 @@ matches "entrees".
 
 Oversized print images (the 4x super-resolution upscales the book
 needs for 300 DPI paper) are downsized to web derivatives in the site
-copy — same filenames, so the pages are untouched; the .pptx keeps the
-originals.
+copy — same filenames, so the pages are untouched. The 4x files also
+re-encode at q82 even under the size cap (they land exactly at it,
+carrying print-sized bytes for ~400px of real detail), and fully-opaque
+PNGs become JPEGs; those rename, and a src rewrite follows across the
+pages. The .pptx keeps the originals.
 
 Usage: uv run python scripts/build_site.py [--export .build/book] [--out site]
 """
@@ -28,7 +31,9 @@ import html
 import json
 import re
 import shutil
+import struct
 import subprocess
+import zlib
 from pathlib import Path
 
 # Same folding as the build (scripts stay offline; docbuilder is installed
@@ -435,6 +440,15 @@ body {
   font-size: 0.9rem;
 }
 
+/* The TOC's section names kept their group-header role when their
+   divider links went (drop_section_pages wraps them): bold and
+   breathing, not blue — nothing there is clickable. */
+.toc .toc-group {
+  display: inline-block;
+  margin: 0.3em 0 0.15em;
+  font-weight: 600;
+}
+
 @media print {
   .site-topbar,
   .site-search-results {
@@ -610,24 +624,28 @@ BOOK_JS = """\
   var sel = -1; // keyboard-selected row in the current result list
   var current = [];
 
-  /* Ingredient lines arrive raw ("g"); fold them once at load — the
-     same treatment the build gives titles up front as "f". */
+  /* Ingredient lines and section names arrive raw ("g", "s"); fold
+     them once at load — the same treatment the build gives titles up
+     front as "f". */
   entries.forEach(function (e) {
     e._g = (e.g || []).map(fold);
+    e._s = fold(e.s || "");
   });
 
   /* Search modes — the search's options. A mode owns how the folded
      query matches an entry and what a hit shows under its title; the
      switch labels live in the top bar's markup (both stacked in one
-     fixed-width cell). "title" is the classic substring match; "ing"
-     requires every word of the query on the SAME ingredient line and
-     shows that line as context. */
+     fixed-width cell). "title" is the classic substring match on the
+     recipe title OR its section name — with the divider pages gone,
+     the section names live only here; "ing" requires every word of
+     the query on the SAME ingredient line and shows that line as
+     context. */
   var MODES = {
     title: {
       empty: "Aucune recette trouvée",
       placeholder: "Rechercher une recette…",
       match: function (e, q) {
-        return e.f.indexOf(q) !== -1;
+        return e.f.indexOf(q) !== -1 || e._s.indexOf(q) !== -1;
       },
       context: null,
     },
@@ -776,6 +794,22 @@ BOOK_JS = """\
   document.addEventListener("click", function (e) {
     if (!box.contains(e.target) && e.target !== input) close();
   });
+
+  /* "/" anywhere jumps into the search box, query pre-selected so
+     typing replaces it. The burger gives way if it's open. */
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+    var t = e.target;
+    if (
+      t &&
+      (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)
+    )
+      return;
+    e.preventDefault();
+    if (wrap) wrap.classList.remove("open");
+    input.focus();
+    input.select();
+  });
 })();
 """
 
@@ -884,7 +918,8 @@ def drop_section_pages(toc_source: Path, sections: list[dict]) -> int:
     A divider page is book chrome — one title line on an otherwise empty
     page. The burger already shows the section title as the panel's own
     header, so the page and its links are dead weight. The TOC keeps the
-    section names, but as plain group headers instead of links.
+    section names as plain group headers (``span.toc-group`` — styled,
+    not clickable) instead of links.
 
     Must run after ``parse_toc`` (which needs the links to spot section
     starts) and after ``build_menu`` (which reads the pages for the
@@ -898,7 +933,14 @@ def drop_section_pages(toc_source: Path, sections: list[dict]) -> int:
         i = text.find(anchor)
         if i != -1:
             end = text.find("</a>", i)
-            text = text[:i] + text[i + len(anchor) : end] + text[end + 4 :]
+            # The label slice is already HTML-escaped — wrap it as-is.
+            text = (
+                text[:i]
+                + '<span class="toc-group">'
+                + text[i + len(anchor) : end]
+                + "</span>"
+                + text[end + 4 :]
+            )
         page = root / section["href"]
         if page.exists():
             page.unlink()
@@ -992,6 +1034,21 @@ def inject_page(page: Path, root: Path, toc_href: str, versions: dict[str, str])
         1,
     )
 
+    # Favicon links. The regular icon is hashed and cache-busted like
+    # the chrome (browsers cling to cached favicons); apple-touch-icon
+    # ships without a query string — iOS historically ignores icon
+    # urls that carry one.
+    icons = ""
+    if "favicon.png" in versions:
+        icons += (
+            '  <link rel="icon" type="image/png" '
+            f'href="{base}images/favicon.png?v={versions["favicon.png"]}">\n'
+        )
+    if "apple-touch-icon.png" in versions:
+        icons += f'  <link rel="apple-touch-icon" href="{base}images/apple-touch-icon.png">\n'
+    if icons:
+        text = text.replace("</head>", icons + "</head>", 1)
+
     # data-base: JS resolves the site-root-relative hrefs at any depth;
     # data-toc: where the full TOC page lives (JS links to it).
     text, n = re.subn(
@@ -1022,16 +1079,27 @@ def inject_page(page: Path, root: Path, toc_href: str, versions: dict[str, str])
 
 # The export ships the print deliverable: the 4x super-resolution
 # upscales the book needs for 300 DPI paper (avg 1.4MB, up to 10MB per
-# image). The web renders heroes ~4in wide, so the site copy downsizes
-# anything taller/wider than _WEB_MAX_EDGE px — same filename, so page
-# srcs stay untouched, and the print .pptx keeps the originals. sips
-# output is byte-deterministic for a given input + flags, so rebuilds
-# reproduce identical files and incremental publishes re-upload nothing.
-# PNGs stay PNG (alpha-safe, extension-true); originals already at or
-# under the cap are copied through untouched.
+# image). Three rules turn it into web weight, all in the site copy:
+# - anything taller/wider than _WEB_MAX_EDGE resamples down (the web
+#   renders heroes ~4in wide) — same filename, so page srcs stay
+#   untouched, and the print .pptx keeps the originals;
+# - ".4x." files re-encode at q82 even under the cap: they land at
+#   exactly the cap, dodging the resample, yet carry print-sized bytes
+#   for ~400px of real detail;
+# - fully-opaque PNGs >= _PNG_JPEG_MIN become JPEGs (photos exported as
+#   PNG often carry a decorative, fully-opaque alpha channel —
+#   _png_has_alpha proves it unused). A rename: <stem>.jpg plus a src
+#   rewrite across the pages, never an extension lying about its bytes.
+# sips output is byte-deterministic for a given input + flags, so
+# rebuilds reproduce identical files and incremental publishes
+# re-upload nothing. PNGs that really use their alpha stay PNG;
+# originals at or under the cap are copied through untouched.
 _WEB_MAX_EDGE = 1600
 _WEB_JPEG_QUALITY = 82
 _WEB_SUFFIXES = {".jpg", ".jpeg", ".png"}
+# A PNG under this is doing its job (line art, small photos) — not
+# worth a JPEG conversion and the src rewrite it forces.
+_PNG_JPEG_MIN = 300_000
 
 
 def _sips_dimensions(path: Path) -> tuple[int, int] | None:
@@ -1047,46 +1115,162 @@ def _sips_dimensions(path: Path) -> tuple[int, int] | None:
     return (int(w.group(1)), int(h.group(1))) if w and h else None
 
 
-def _web_images(images: Path) -> None:
-    """Downsize oversized site images to web derivatives, in place."""
+def _png_has_alpha(path: Path) -> bool:
+    """True when the PNG actually uses its alpha channel.
+
+    Photos exported as PNG often carry a fully-opaque alpha channel —
+    sips only reports that the channel EXISTS. This walks the IDAT
+    stream (zlib is stdlib) and unfilters just the alpha bytes, hunting
+    any pixel with alpha < 255 — no Pillow, no color decode. PNG filter
+    predictors only ever reference the same channel (bpp bytes back)
+    and the same position in the row above, so the alpha bytes
+    unfilter as their own one-channel image. Anything unusual —
+    interlacing, a palette with tRNS, other bit depths — returns True:
+    when unsure, keep the PNG.
+    """
+    data = path.read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return True  # not a PNG: assume the worst
+    pos, width, height, depth, ctype, interlace = 8, 0, 0, 0, 0, 0
+    idat, trns = bytearray(), False
+    while pos + 12 <= len(data):
+        ln = int.from_bytes(data[pos : pos + 4], "big")
+        typ = data[pos + 4 : pos + 8]
+        chunk = data[pos + 8 : pos + 8 + ln]
+        pos += 12 + ln
+        if typ == b"IHDR":
+            width, height, depth, ctype, _c, _f, interlace = struct.unpack(">IIBBBBB", chunk)
+        elif typ == b"IDAT":
+            idat += chunk
+        elif typ == b"tRNS":
+            trns = True
+        elif typ == b"IEND":
+            break
+    if interlace:
+        return True  # Adam7: not worth the walk
+    if ctype == 3:
+        return trns  # palette: transparency only lives in tRNS
+    if depth != 8 or ctype not in (4, 6):
+        # unusual, or no alpha plane at all (gray / truecolor)
+        return ctype not in (0, 2)
+    channels, alpha_off = (2, 1) if ctype == 4 else (4, 3)
+    raw = zlib.decompress(bytes(idat))
+    stride = width * channels
+    prev = bytearray(width)
+    for y in range(height):
+        start = y * (stride + 1)
+        f = raw[start]
+        sub = bytearray(raw[start + 1 + alpha_off : start + 1 + stride : channels])
+        if f == 1:
+            for j in range(1, width):
+                sub[j] = (sub[j] + sub[j - 1]) & 255
+        elif f == 2:
+            for j in range(width):
+                sub[j] = (sub[j] + prev[j]) & 255
+        elif f == 3:
+            for j in range(width):
+                left = sub[j - 1] if j else 0
+                sub[j] = (sub[j] + ((left + prev[j]) >> 1)) & 255
+        elif f == 4:
+            for j in range(width):
+                a = sub[j - 1] if j else 0
+                b = prev[j]
+                c = prev[j - 1] if j else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pred = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+                sub[j] = (sub[j] + pred) & 255
+        if min(sub) < 255:
+            return True
+        prev = sub
+    return False
+
+
+def _web_images(images: Path) -> dict[str, str]:
+    """Downsize and re-encode site images in place; report renames.
+
+    See the rules above the constants. Returns ``{old name: new name}``
+    for the PNG -> JPEG format conversions so the caller can rewrite
+    the pages' srcs.
+    """
+    renames: dict[str, str] = {}
     if not images.is_dir() or shutil.which("sips") is None:
         # No sips (non-mac): the print originals serve as-is.
-        return
+        return renames
     before = after = 0
-    downsized = 0
+    downsized = reencoded = converted = 0
     for img in sorted(images.iterdir()):
         if img.suffix.lower() not in _WEB_SUFFIXES:
             continue
         size = img.stat().st_size
         before += size
+        is_png = img.suffix.lower() == ".png"
         try:
             dims = _sips_dimensions(img)
         except subprocess.CalledProcessError:
             after += size
             continue
-        if dims is None or max(dims) <= _WEB_MAX_EDGE:
+        oversized = dims is not None and max(dims) > _WEB_MAX_EDGE
+        convert = False
+        out = img
+        if is_png and size >= _PNG_JPEG_MIN:
+            # A JPEG twin of the same stem would collide with the
+            # renamed file — leave the PNG alone in that case.
+            cand = img.with_suffix(".jpg")
+            if not cand.exists() and not _png_has_alpha(img):
+                out, convert = cand, True
+        reencode = ".4x." in img.name and not is_png
+        if not oversized and not convert and not reencode:
             after += size
             continue
-        fmt = "png" if img.suffix.lower() == ".png" else "jpeg"
-        tmp = img.with_name(img.stem + ".__web__" + img.suffix)
-        cmd = ["sips", "--resampleHeightWidthMax", str(_WEB_MAX_EDGE), "-s", "format", fmt]
+        fmt = "jpeg" if (convert or not is_png) else "png"
+        tmp = images / (".__web__." + out.name)
+        cmd = ["sips"]
+        if oversized:
+            cmd += ["--resampleHeightWidthMax", str(_WEB_MAX_EDGE)]
+        cmd += ["-s", "format", fmt]
         if fmt == "jpeg":
             cmd += ["-s", "formatOptions", str(_WEB_JPEG_QUALITY)]
         cmd += [str(img), "--out", str(tmp)]
         try:
             subprocess.run(cmd, check=True, capture_output=True)
             if tmp.stat().st_size < size:
-                img = tmp.replace(img)
-                downsized += 1
+                tmp.replace(out)
+                if convert:
+                    img.unlink()
+                    renames[img.name] = out.name
+                    converted += 1
+                elif oversized:
+                    downsized += 1
+                else:
+                    reencoded += 1
             else:
                 tmp.unlink()
+                out = img
         except (subprocess.CalledProcessError, FileNotFoundError):
             tmp.unlink(missing_ok=True)
-        after += img.stat().st_size
+            out = img
+        after += out.stat().st_size
     print(
         f"web images: {downsized} downsized to <= {_WEB_MAX_EDGE}px, "
+        f"{reencoded} 4x re-encoded, {converted} opaque png -> jpeg, "
         f"{before / 1048576:.0f}MB -> {after / 1048576:.0f}MB"
     )
+    return renames
+
+
+def _rewrite_srcs(out: Path, renames: dict[str, str]) -> int:
+    """Point the pages at renamed images (PNG -> JPEG conversions)."""
+    n = 0
+    for page in out.rglob("*.html"):
+        text = page.read_text(encoding="utf-8")
+        rewritten = text
+        for old, new in renames.items():
+            rewritten = rewritten.replace(f"images/{old}", f"images/{new}")
+        if rewritten != text:
+            page.write_text(rewritten, encoding="utf-8")
+            n += 1
+    return n
 
 
 # ---------------------------------------------------------------------------
@@ -1188,6 +1372,63 @@ def _social_cover(images: Path) -> bool:
         tmp.unlink(missing_ok=True)
 
 
+def _favicons(images: Path) -> list[str]:
+    """favicon.png + apple-touch-icon.png from the social cover crop.
+
+    The social cover is the trim without the bleed/cut-marks ring —
+    the right source for an icon — and sips' crop is a CENTER crop by
+    default (verified empirically), which is exactly the square we
+    want. Resample is its own single-op call, and ``-s format png`` is
+    required: sips keeps the INPUT format no matter what the output
+    name says. Returns the names actually written.
+    """
+    social = images / "cover-social.jpg"
+    if not social.exists() or shutil.which("sips") is None:
+        return []
+    try:
+        dims = _sips_dimensions(social)
+    except subprocess.CalledProcessError:
+        return []
+    if dims is None or not dims[0] or not dims[1]:
+        return []
+    made: list[str] = []
+    side = min(dims)
+    crop = images / ".__favicon_crop__.jpg"
+    try:
+        subprocess.run(
+            ["sips", "--cropToHeightWidth", str(side), str(side), str(social), "--out", str(crop)],
+            check=True,
+            capture_output=True,
+        )
+        for name, px in (("favicon.png", 64), ("apple-touch-icon.png", 180)):
+            tmp = images / (".__favicon__." + name)
+            subprocess.run(
+                [
+                    "sips",
+                    "--resampleHeightWidth",
+                    str(px),
+                    str(px),
+                    "-s",
+                    "format",
+                    "png",
+                    str(crop),
+                    "--out",
+                    str(tmp),
+                ],
+                check=True,
+                capture_output=True,
+            )
+            tmp.replace(images / name)
+            made.append(name)
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        pass
+    finally:
+        crop.unlink(missing_ok=True)
+        for name in ("favicon.png", "apple-touch-icon.png"):
+            (images / (".__favicon__." + name)).unlink(missing_ok=True)
+    return made
+
+
 def _share_head(description: str, has_cover: bool) -> str:
     """og:/twitter meta for the home page, so shared links preview properly."""
     tags = [
@@ -1221,8 +1462,17 @@ def build_site(export: Path, out: Path) -> None:
     # MB it would break GitHub's 100MB-per-file hard limit on publish.
     shutil.copytree(export, out, ignore=shutil.ignore_patterns("book.pptx"))
 
-    # The site copy swaps oversized print images for web derivatives.
-    _web_images(out / "images")
+    # Sharing metadata first: the social cover crops from the pristine
+    # cover.png, before the web-image pass may turn it into cover.jpg.
+    social = _social_cover(out / "images")
+
+    # The site copy swaps print images for web derivatives; the PNG ->
+    # JPEG conversions rename, so the pages' srcs follow.
+    renames = _web_images(out / "images")
+    src_rewrites = _rewrite_srcs(out, renames) if renames else 0
+
+    # Tab and home-screen icons, from the social cover's trim crop.
+    icons = _favicons(out / "images")
 
     # The TOC list relocates to toc.html when the cover home is configured;
     # fall back to index.html for exports built without a cover.
@@ -1263,11 +1513,16 @@ def build_site(export: Path, out: Path) -> None:
     (out / "robots.txt").write_text(ROBOTS_TXT, encoding="utf-8")
 
     # Content-hash the chrome assets: their urls carry ?v=<hash> so any
-    # chrome change ships as a fresh, never-cached url.
+    # chrome change ships as a fresh, never-cached url. The favicons
+    # live in images/ but are chrome too.
     versions = {
         name: hashlib.sha256((out / name).read_bytes()).hexdigest()[:10]
         for name in ("site.css", "book.js", "search_index.js", "menu_tree.js")
     }
+    for name in ("favicon.png", "apple-touch-icon.png"):
+        icon = out / "images" / name
+        if icon.exists():
+            versions[name] = hashlib.sha256(icon.read_bytes()).hexdigest()[:10]
 
     count = 0
     for page in sorted(out.rglob("*.html")):
@@ -1283,9 +1538,7 @@ def build_site(export: Path, out: Path) -> None:
             "en mémoire de celles et ceux qui les partageaient."
         )
         text = home.read_text(encoding="utf-8")
-        text = text.replace(
-            "</head>", _share_head(description, _social_cover(out / "images")) + "</head>", 1
-        )
+        text = text.replace("</head>", _share_head(description, social) + "</head>", 1)
         home.write_text(text, encoding="utf-8")
 
     print(
@@ -1293,6 +1546,8 @@ def build_site(export: Path, out: Path) -> None:
         f"{sum(len(r['g']) for r in recipes)} ingredient lines, "
         f"{len(menu)} major sections, {len(sections)} sections"
         + (f", {dividers} divider pages dropped" if dividers else "")
+        + (f", {src_rewrites} image src rewrites" if src_rewrites else "")
+        + (f", {len(icons)} icons" if icons else "")
     )
 
 
