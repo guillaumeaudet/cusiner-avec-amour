@@ -204,14 +204,27 @@ def _render_first_page(
         else ""
     )
 
-    intro_section = (
-        f'  <section class="recipe-intro">\n    {intro_html}\n  </section>\n' if intro_html else ""
-    )
+    # The note (anecdote) flows in the header's left column under the
+    # title/provenance — the same single header stack the slide renders
+    # beside the hero image. Per-recipe "note_full_width" keeps the
+    # full-width band below the header instead, matching the slide's
+    # note-band special case.
+    note_full_width = ctx.config.templates.note_full_width.get(recipe.recipe_id, False)
+    if intro_html and not note_full_width:
+        intro_column = f'\n      <div class="recipe-intro">\n        {intro_html}\n      </div>'
+        intro_section = ""
+    else:
+        intro_column = ""
+        intro_section = (
+            f'  <section class="recipe-intro">\n    {intro_html}\n  </section>\n'
+            if intro_html
+            else ""
+        )
     content = f"""<div class="recipe-simple">
   <header class="recipe-header">
     <div class="recipe-title-block">
       {title_html}
-      {subtitle_html}
+      {subtitle_html}{intro_column}
     </div>
     {hero_html}
   </header>

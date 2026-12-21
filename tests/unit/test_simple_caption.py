@@ -162,6 +162,7 @@ def test_wrapper_html_renders_figure_with_caption(tmp_path: Path) -> None:
     assert '<figure class="recipe-figure">' in page
     assert "<figcaption>" in page
     assert "Marguerite avec ses sœurs et belle-sœurs." in page
-    # The caption renders only under the image, not in the intro flow.
-    intro = page.split("recipe-intro")[1]
+    # The caption renders only under the image, not in the intro note flow
+    # (the intro div carries the header's note column).
+    intro = page.split('<div class="recipe-intro">')[1].split("</div>")[0]
     assert "belle-sœurs" not in intro

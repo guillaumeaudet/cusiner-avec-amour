@@ -78,8 +78,8 @@ gap_pt = 12.0
 # Full-width note special case: the recipe's free-text header note (the
 # anecdote under the provenance line) renders across the whole page width,
 # in a band directly below the title/hero-image header content, instead of
-# inside the narrow left header column (simple template, PPTX slides; the
-# HTML preview already flows it full width).
+# inside the narrow left header column (simple template, PPTX slides and
+# HTML preview alike).
 [templates.note_full_width]
 "Burger au poulet sur le BBQ" = true
 

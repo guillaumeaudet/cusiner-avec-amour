@@ -132,6 +132,12 @@ order = ["Recettes"]
     assert "margin-bottom: 0.0pt" in text
     intro = text.split('class="recipe-intro"')[1]
     assert "margin-top: 12.0pt" in intro
+    # The note flows in the header's left column (the same single stack the
+    # slide renders beside the hero image), not as a full-width section
+    # below the header.
+    title_block = text.split('<div class="recipe-title-block">')[1].split("</header>")[0]
+    assert 'class="recipe-intro"' in title_block
+    assert '<section class="recipe-intro">' not in text
 
 
 def test_note_full_width_renders_note_across_the_page(tmp_path: Path) -> None:
@@ -194,6 +200,16 @@ order = ["Recettes"]
     # well above the fixed header-zone bottom (0.75 + 3.1) it used to sit at.
     assert note_shape.width == content_w
     assert note_shape.top < Inches(0.75 + 3.1)
+
+    # The HTML preview keeps the same band: the note renders as a
+    # full-width section below the header, outside the title block.
+    page = next(
+        p for p in (tmp_path / ".build/book/pages").rglob("*.html") if p.name != "index.html"
+    )
+    html_text = page.read_text(encoding="utf-8")
+    assert '<section class="recipe-intro">' in html_text
+    title_block = html_text.split('<div class="recipe-title-block">')[1].split("</header>")[0]
+    assert 'class="recipe-intro"' not in title_block
 
 
 def test_title_styled_elided_attribution_stays_provenance(tmp_path: Path) -> None:
