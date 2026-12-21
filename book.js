@@ -15,7 +15,8 @@
      and their recipes. One layer renders at a time into
      .site-menu-body: home (major sections) → a major section (its
      subsections, or straight to its recipes when it has none) → a
-     subsection (its recipes + a link to its divider page). */
+     subsection (its recipes — the section title is the panel's own
+     header, no separate page to visit). */
   var tree = window.__menuTree__ || [];
   var wrap = document.querySelector(".site-menu-wrap");
   var menuBody = document.querySelector(".site-menu-body");
@@ -100,9 +101,6 @@
         }, "site-menu-back")
       );
       box.appendChild(el("div", "site-menu-title", section.name));
-      box.appendChild(
-        menuLink("Voir la page de la section", section.href, "site-menu-divider")
-      );
       var recipes = el("ul", "site-menu-list");
       section.recipes.forEach(function (recipe) {
         var li = el("li");

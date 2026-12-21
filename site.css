@@ -140,12 +140,6 @@ body {
   pointer-events: none;
 }
 
-.site-menu .site-menu-divider {
-  color: #444;
-  font-style: italic;
-  border-bottom: 1px solid #eee;
-}
-
 /* Live search: grouped after the burger/home, not flung to the bar's
    far right. The chips (what the query matches) sit in the same row. */
 .site-search {
