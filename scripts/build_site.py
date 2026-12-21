@@ -207,30 +207,20 @@ body {
   font-size: 0.9rem;
 }
 
-/* Mode chips: recipe titles (default) or ingredient lines. Adding a
-   searchable field later is a chip here plus a MODES entry in book.js. */
-.site-search-modes {
-  display: flex;
-  flex: none;
-  gap: 0.15rem;
-}
-
+/* The mode toggle, right of the input: its label names what the query
+   matches (Recette ↔ Ingrédient). Adding a searchable field later is a
+   MODES entry in book.js plus this button. */
 .site-search-mode {
+  flex: none;
   padding: 0.1rem 0.55rem;
-  border: 1px solid #ccc;
+  border: 1px solid #0645ad;
   border-radius: 999px;
-  background: #fff;
-  color: #666;
+  background: #0645ad;
+  color: #fff;
   font-family: inherit;
   font-size: 0.68rem;
   line-height: 1.5;
   cursor: pointer;
-}
-
-.site-search-mode.active {
-  background: #0645ad;
-  border-color: #0645ad;
-  color: #fff;
 }
 
 /* ---- Small screens: the letter paper yields to the screen -----------
@@ -268,7 +258,8 @@ body {
     font-size: 1rem;
   }
 
-  /* Chips ride along in the row; a touch more padding helps a thumb. */
+  /* The toggle rides along in the row; a touch more padding helps a
+     thumb. */
   .site-search-mode {
     font-size: 0.72rem;
     padding: 0.15rem 0.6rem;
@@ -569,7 +560,7 @@ BOOK_JS = """\
 
   var input = document.getElementById("site-search");
   var box = document.getElementById("site-search-results");
-  var chips = document.getElementById("site-search-modes");
+  var toggle = document.getElementById("site-search-mode");
   if (!input || !box || !Array.isArray(window.__searchIndex__)) return;
 
   var entries = window.__searchIndex__;
@@ -582,14 +573,15 @@ BOOK_JS = """\
     e._g = (e.g || []).map(fold);
   });
 
-  /* Search modes — the search's options. A mode owns how the folded
-     query matches an entry and what a hit shows under its title; a new
-     searchable field later is one entry here plus a chip in the top
-     bar. "title" is the classic substring match; "ing" requires every
-     word of the query on the SAME ingredient line and shows that line
-     as context. */
+  /* Search modes — the search's options. A mode owns its button label,
+     how the folded query matches an entry and what a hit shows under
+     its title; a new searchable field later is one entry here plus a
+     button tweak in the top bar. "title" is the classic substring
+     match; "ing" requires every word of the query on the SAME
+     ingredient line and shows that line as context. */
   var MODES = {
     title: {
+      label: "Recette",
       empty: "Aucune recette trouvée",
       placeholder: "Rechercher une recette…",
       match: function (e, q) {
@@ -598,6 +590,7 @@ BOOK_JS = """\
       context: null,
     },
     ing: {
+      label: "Ingrédient",
       empty: "Aucun ingrédient trouvé",
       placeholder: "Rechercher un ingrédient…",
       match: function (e, q) {
@@ -684,19 +677,14 @@ BOOK_JS = """\
 
   input.addEventListener("input", run);
 
-  /* Chips: switch what the query matches and re-run it in place. The
-     stopPropagation keeps the document-level outside-click closer from
-     clearing the dropdown this re-render just refreshed. */
-  if (chips) {
-    chips.addEventListener("click", function (e) {
-      var b = e.target.closest("button");
-      if (!b || b.classList.contains("active")) return;
-      mode = b.getAttribute("data-mode");
-      chips.querySelectorAll("button").forEach(function (x) {
-        var on = x === b;
-        x.classList.toggle("active", on);
-        x.setAttribute("aria-pressed", on ? "true" : "false");
-      });
+  /* The mode toggle: one button whose label names the current mode —
+     click flips Recette ↔ Ingrédient and re-runs the query in place.
+     The stopPropagation keeps the document-level outside-click closer
+     from clearing the dropdown this re-render just refreshed. */
+  if (toggle) {
+    toggle.addEventListener("click", function (e) {
+      mode = mode === "title" ? "ing" : "title";
+      toggle.textContent = MODES[mode].label;
       input.placeholder = MODES[mode].placeholder;
       e.stopPropagation();
       input.focus();
@@ -758,11 +746,8 @@ def topbar_html(base: str) -> str:
   </div>
   <a class="site-home" href="{base}index.html" aria-label="Accueil" title="Accueil">⌂</a>
   <div class="site-search">
-    <div class="site-search-modes" id="site-search-modes" aria-label="Type de recherche">
-      <button type="button" class="site-search-mode active" data-mode="title" aria-pressed="true">Recette</button
-      ><button type="button" class="site-search-mode" data-mode="ing" aria-pressed="false">Ingrédient</button>
-    </div>
     <input id="site-search" type="search" placeholder="Rechercher une recette…" autocomplete="off">
+    <button type="button" class="site-search-mode" id="site-search-mode" aria-label="Basculer entre la recherche par recette et par ingrédient">Recette</button>
     <div class="site-search-results" id="site-search-results"></div>
   </div>
 </header>
