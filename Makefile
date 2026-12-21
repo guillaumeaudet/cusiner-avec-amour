@@ -13,6 +13,8 @@
 #   make prepress-verify check the prepress PDF is print-safe (CMYK + fonts)
 #   make prepress-check  verify + open the prepress PDF for a visual check
 #   make cropmarks  add printer cut marks (enlarges canvas, sets TrimBox)
+#   make site       build the static site (top bar + search) from the
+#                   latest HTML export — no rebuild
 #   make clean      remove build output
 #   make dry-run    preview what the next sync would copy/delete (no changes)
 #
@@ -172,6 +174,14 @@ cropmarks:
 ## Produces BOTH files: book-gracol.pdf (no marks) and
 ## book-gracol-marks.pdf (with cut marks) — send whichever the shop wants.
 print: build export-pdf prepress cropmarks
+
+## Build the static site from the latest HTML export (no rebuild).
+site:
+	$(UV) run python scripts/build_site.py
+
+## Open the static site home page.
+site-preview:
+	@open "site/index.html"
 
 ## Remove build output (.build/book).
 clean:
