@@ -155,7 +155,7 @@
 
   var input = document.getElementById("site-search");
   var box = document.getElementById("site-search-results");
-  var chips = document.getElementById("site-search-modes");
+  var toggle = document.getElementById("site-search-mode");
   if (!input || !box || !Array.isArray(window.__searchIndex__)) return;
 
   var entries = window.__searchIndex__;
@@ -168,14 +168,15 @@
     e._g = (e.g || []).map(fold);
   });
 
-  /* Search modes — the search's options. A mode owns how the folded
-     query matches an entry and what a hit shows under its title; a new
-     searchable field later is one entry here plus a chip in the top
-     bar. "title" is the classic substring match; "ing" requires every
-     word of the query on the SAME ingredient line and shows that line
-     as context. */
+  /* Search modes — the search's options. A mode owns its button label,
+     how the folded query matches an entry and what a hit shows under
+     its title; a new searchable field later is one entry here plus a
+     button tweak in the top bar. "title" is the classic substring
+     match; "ing" requires every word of the query on the SAME
+     ingredient line and shows that line as context. */
   var MODES = {
     title: {
+      label: "Recette",
       empty: "Aucune recette trouvée",
       placeholder: "Rechercher une recette…",
       match: function (e, q) {
@@ -184,6 +185,7 @@
       context: null,
     },
     ing: {
+      label: "Ingrédient",
       empty: "Aucun ingrédient trouvé",
       placeholder: "Rechercher un ingrédient…",
       match: function (e, q) {
@@ -270,19 +272,14 @@
 
   input.addEventListener("input", run);
 
-  /* Chips: switch what the query matches and re-run it in place. The
-     stopPropagation keeps the document-level outside-click closer from
-     clearing the dropdown this re-render just refreshed. */
-  if (chips) {
-    chips.addEventListener("click", function (e) {
-      var b = e.target.closest("button");
-      if (!b || b.classList.contains("active")) return;
-      mode = b.getAttribute("data-mode");
-      chips.querySelectorAll("button").forEach(function (x) {
-        var on = x === b;
-        x.classList.toggle("active", on);
-        x.setAttribute("aria-pressed", on ? "true" : "false");
-      });
+  /* The mode toggle: one button whose label names the current mode —
+     click flips Recette ↔ Ingrédient and re-runs the query in place.
+     The stopPropagation keeps the document-level outside-click closer
+     from clearing the dropdown this re-render just refreshed. */
+  if (toggle) {
+    toggle.addEventListener("click", function (e) {
+      mode = mode === "title" ? "ing" : "title";
+      toggle.textContent = MODES[mode].label;
       input.placeholder = MODES[mode].placeholder;
       e.stopPropagation();
       input.focus();

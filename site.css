@@ -165,30 +165,20 @@ body {
   font-size: 0.9rem;
 }
 
-/* Mode chips: recipe titles (default) or ingredient lines. Adding a
-   searchable field later is a chip here plus a MODES entry in book.js. */
-.site-search-modes {
-  display: flex;
-  flex: none;
-  gap: 0.15rem;
-}
-
+/* The mode toggle, right of the input: its label names what the query
+   matches (Recette ↔ Ingrédient). Adding a searchable field later is a
+   MODES entry in book.js plus this button. */
 .site-search-mode {
+  flex: none;
   padding: 0.1rem 0.55rem;
-  border: 1px solid #ccc;
+  border: 1px solid #0645ad;
   border-radius: 999px;
-  background: #fff;
-  color: #666;
+  background: #0645ad;
+  color: #fff;
   font-family: inherit;
   font-size: 0.68rem;
   line-height: 1.5;
   cursor: pointer;
-}
-
-.site-search-mode.active {
-  background: #0645ad;
-  border-color: #0645ad;
-  color: #fff;
 }
 
 /* ---- Small screens: the letter paper yields to the screen -----------
@@ -226,7 +216,8 @@ body {
     font-size: 1rem;
   }
 
-  /* Chips ride along in the row; a touch more padding helps a thumb. */
+  /* The toggle rides along in the row; a touch more padding helps a
+     thumb. */
   .site-search-mode {
     font-size: 0.72rem;
     padding: 0.15rem 0.6rem;
