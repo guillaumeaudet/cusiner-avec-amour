@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DocBuilder — Couverture</title>
+  <link rel="stylesheet" href="book.css">
+  <style>
+    /* Cover home page: the book cover fills the letter page edge to edge.
+       The source PDF page is bleed-sized (larger than 8.5" x 11"), so the
+       image scales to fit inside the letter geometry. Screen chrome (page
+       margin, shadow) is removed; print keeps letter geometry with no page
+       margin — the printed cover comes from the PPTX anyway. */
+    body {
+      margin: 0;
+      padding: 0;
+      box-shadow: none;
+    }
+
+    .cover-home {
+      width: 8.5in;
+      height: 11in;
+      margin: 0;
+    }
+
+    .cover-home img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+
+    @media print {
+      @page {
+        size: 8.5in 11in;
+        margin: 0;
+      }
+
+      body {
+        margin: 0;
+        box-shadow: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="cover-home">
+    <img src="{{ cover_href }}" alt="Page couverture">
+  </main>
+</body>
+</html>

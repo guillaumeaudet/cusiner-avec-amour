@@ -492,3 +492,71 @@ order = ["Entrées"]
     glaze_block = text.split('class="recipe-ingredients"')[2]
     assert "farine" in cake_block and "beurre" not in cake_block
     assert "beurre" in glaze_block and "farine" not in glaze_block
+
+
+def test_build_html_cover_home_page(tmp_path: Path) -> None:
+    """With [html] cover_image set, index.html is the cover home page.
+
+    The cover is copied into staging preserving its source extension, the
+    TOC list relocates to toc.html, and the home page carries no recipe
+    links.
+    """
+    make_corpus(tmp_path)
+    cover = tmp_path / "Bookcover.png"
+    cover.write_bytes(PNG_BYTES)
+    config = make_config_file(tmp_path)
+    config.write_text(
+        config.read_text(encoding="utf-8") + f'\n[html]\ncover_image = "{cover.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    build_dir = tmp_path / ".build/book"
+    # The cover is staged next to the recipe images, extension preserved.
+    assert (build_dir / "images" / "cover.png").is_file()
+    index = (build_dir / "index.html").read_text(encoding="utf-8")
+    assert 'src="images/cover.png"' in index
+    # The home page is the cover only: no TOC list on it.
+    assert "Poulet rôti" not in index
+
+    # The TOC list moved to toc.html with its section/recipe links intact.
+    toc = (build_dir / "toc.html").read_text(encoding="utf-8")
+    assert "Poulet rôti" in toc
+    assert "pages/plats-principaux/a.html" in toc
+    assert "Mousse" in toc
+    assert "pages/desserts/c.html" in toc
+
+
+def test_build_html_cover_home_page_jpg_extension(tmp_path: Path) -> None:
+    """A .jpg cover keeps its extension (the key accepts PNG/JPG)."""
+    make_corpus(tmp_path)
+    cover = tmp_path / "Bookcover.jpg"
+    cover.write_bytes(PNG_BYTES)
+    config = make_config_file(tmp_path)
+    config.write_text(
+        config.read_text(encoding="utf-8") + f'\n[html]\ncover_image = "{cover.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    build_dir = tmp_path / ".build/book"
+    assert (build_dir / "images" / "cover.jpg").is_file()
+    index = (build_dir / "index.html").read_text(encoding="utf-8")
+    assert 'src="images/cover.jpg"' in index
+
+
+def test_build_html_without_cover_keeps_toc_index(tmp_path: Path) -> None:
+    """Unset cover_image: current behavior exactly (index = TOC list)."""
+    make_corpus(tmp_path)
+    config = make_config_file(tmp_path)
+    result = CliRunner().invoke(app, ["build", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+
+    build_dir = tmp_path / ".build/book"
+    assert (build_dir / "index.html").is_file()
+    assert not (build_dir / "toc.html").exists()
+    index = (build_dir / "index.html").read_text(encoding="utf-8")
+    assert "Poulet rôti" in index
+    assert 'src="images/cover' not in index

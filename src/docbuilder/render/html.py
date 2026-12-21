@@ -1,9 +1,11 @@
 """Render the HTML book preview."""
 
+import shutil
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from docbuilder.config import resolve_cover_image
 from docbuilder.context import BuildContext
 from docbuilder.ingest.book_tree import BookTree
 from docbuilder.ir.models import Recipe
@@ -43,6 +45,12 @@ def write_html_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
     base_css = _BASE_CSS_PATH.read_text(encoding="utf-8") if _BASE_CSS_PATH.exists() else ""
     (staging / "book.css").write_text(base_css, encoding="utf-8")
 
+    # Cover home page: the configured path is authoritative here too. The
+    # CLI guard already ran for `build`, but direct callers (integration
+    # tests) get the same hard error — never a silent fallback to the TOC
+    # home.
+    cover = resolve_cover_image(ctx.config)
+
     # Build TOC from tree and recipes.
     toc_entries = build_toc_tree(tree, recipes)
     sections = [
@@ -57,9 +65,23 @@ def write_html_book(ctx: BuildContext, tree: BookTree, recipes: list[Recipe]) ->
         for entry in toc_entries
     ]
 
-    # Render index.html.
+    # Render the TOC list. With a configured cover the list moves to
+    # toc.html (the cover home page takes index.html); without one it stays
+    # index.html — the default behavior, unchanged for backward compat.
     toc_template = env.get_template("_toc.html.j2")
-    (staging / "index.html").write_text(toc_template.render(sections=sections), encoding="utf-8")
+    (staging / ("toc.html" if cover else "index.html")).write_text(
+        toc_template.render(sections=sections), encoding="utf-8"
+    )
+
+    if cover is not None:
+        # Copy the cover into staging, preserving the source extension (the
+        # key accepts PNG/JPG; the href must match the copied file name).
+        cover_href = f"images/cover{cover.suffix}"
+        shutil.copyfile(cover, staging / cover_href)
+        home_template = env.get_template("_home.html.j2")
+        (staging / "index.html").write_text(
+            home_template.render(cover_href=cover_href), encoding="utf-8"
+        )
 
     # Render section divider + recipe pages.
     cover_template: Template = ctx.templates["cover"]
