@@ -754,6 +754,19 @@ def inject_page(page: Path, root: Path, toc_href: str, versions: dict[str, str])
     else:
         text = text.replace("</head>", f'  <link rel="stylesheet" href="{css}">\n</head>', 1)
 
+    # Keep robots and LLM crawlers out: noindex drops the page from
+    # search results, nofollow stops link-graph flow, noimageindex
+    # keeps the photos out of image search, and noarchive/nosnippet
+    # forbid cached copies and snippets. Scrapers that only read og:
+    # tags (WhatsApp, iMessage previews) ignore all of this, so link
+    # previews keep working.
+    text = text.replace(
+        "</head>",
+        '  <meta name="robots" content="noindex, nofollow, noarchive,'
+        ' noimageindex, nosnippet">\n</head>',
+        1,
+    )
+
     # data-base: JS resolves the site-root-relative hrefs at any depth;
     # data-toc: where the full TOC page lives (JS links to it).
     text, n = re.subn(
@@ -857,6 +870,18 @@ def _web_images(images: Path) -> None:
 
 SITE_TITLE = "Cuisiner avec amour"
 SITE_URL = "https://guillaumeaudet.github.io/cusiner-avec-amour/"
+
+# Robots.txt: blanket no-crawl for every standard and AI crawler
+# (GPTBot, ClaudeBot, CCBot… all fall under "*"). It ships from the
+# site root, but crawlers only read robots.txt from the DOMAIN root —
+# and on the shared github.io subpath we don't control that. So the
+# per-page noindex meta is the operative guard today; this file starts
+# working verbatim the day the site moves to its own domain (CNAME +
+# DNS, the planned upgrade path).
+ROBOTS_TXT = """\
+User-agent: *
+Disallow: /
+"""
 
 # The cover source is the full MediaBox render of the print cover, with
 # the bleed and printer cut-marks ring around the letter trim — the home
@@ -997,6 +1022,7 @@ def build_site(export: Path, out: Path) -> None:
     )
     (out / "site.css").write_text(SITE_CSS, encoding="utf-8")
     (out / "book.js").write_text(BOOK_JS, encoding="utf-8")
+    (out / "robots.txt").write_text(ROBOTS_TXT, encoding="utf-8")
 
     # Content-hash the chrome assets: their urls carry ?v=<hash> so any
     # chrome change ships as a fresh, never-cached url.
