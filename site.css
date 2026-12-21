@@ -169,8 +169,9 @@ body {
    two-column ingredients) stack into one readable column. These rules
    live in site.css because the chrome layer never edits the pipeline's
    book.css or the per-template inline styles — higher specificity and
-   the cascade order do the overriding. The cover home page keeps its
-   own edge-to-edge handling (excluded via :has(.cover-home)). */
+   the cascade order do the overriding. The cover home page gets its
+   own rule pair below (edge-to-edge below the bar, whole cover in
+   the viewport). */
 @media (max-width: 820px) {
   /* The body IS the paper: full width, no shadow, no dead 11in bottom. */
   html body:not(:has(.cover-home)) {
@@ -200,6 +201,12 @@ body {
      to hit with a thumb. */
   .site-menu {
     max-width: calc(100vw - 1.5rem);
+  }
+
+  /* Burger button: a bigger glyph and hit area for a thumb. */
+  .site-burger {
+    font-size: 1.7rem;
+    padding: 0.4rem 0.6rem;
   }
 
   .site-menu .site-menu-item {
@@ -233,17 +240,32 @@ body {
     grid-template-columns: 1fr;
   }
 
-  /* The cover home page scales with the screen: html specificity beats
-     the page's inline <style>, which would otherwise win the cascade.
-     aspect-ratio replaces the fixed 11in height — the cover image is
-     absolutely positioned with container-relative crop percentages
-     (it crops the print cut-marks ring to the letter TrimBox), so it
-     needs a real container height to resolve against. Never force
-     height: auto on that img: it would break the crop. */
-  html .cover-home {
+  /* The cover page scales with the screen: html specificity beats the
+     page's inline <style>, which would otherwise win the cascade.
+     book.css keeps the page body 8.5in wide (the cover is paper on
+     screen) — on a phone that is a ~1050px-tall page to pinch and
+     scroll, so here the cover body yields like the paper pages do,
+     edge-to-edge below the bar. aspect-ratio replaces the fixed 11in
+     height, and the width cap keeps the whole cover inside the
+     viewport when it is shorter than the cover (landscape, short
+     screens) — 100dvh tracks the mobile browser's collapsing chrome;
+     the 100vh line above is the fallback for engines without it.
+     The cover image is absolutely positioned with container-relative
+     crop percentages (it crops the print cut-marks ring to the letter
+     TrimBox), so it needs a real container height to resolve against.
+     Never force height: auto on that img: it would break the crop. */
+  html body:has(.cover-home) {
     width: 100%;
+    min-height: 0;
+    margin: 2.6rem 0 0;
+  }
+
+  html .cover-home {
+    width: min(100%, calc((100vh - 3.4rem) * 17 / 22));
+    width: min(100%, calc((100dvh - 3.4rem) * 17 / 22));
     height: auto;
     aspect-ratio: 17 / 22;
+    margin: 0 auto;
   }
 }
 
