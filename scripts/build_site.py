@@ -7,6 +7,16 @@ sections → subsections → recipes), a home link and a live recipe
 search — plus the search index, the menu tree and their client-side
 logic.
 
+The home page is one long scroll: the cover fills the viewport, the
+table of contents follows (anchors, not page links), and every recipe
+folds in below as its own letter paper. Recipes the export split
+across pages join into single pages first — a raw HTML join for now —
+so the TOC, the search and the burger all lead to whole recipes,
+standalone pages and scroll-home papers alike. The HTML ships whole
+(it is ~1MB, a few hundred KB gzipped); the images stream instead:
+loading="lazy" downloads a photo only as the reader approaches it, and
+content-visibility keeps offscreen papers free of layout and paint.
+
 Everything stays local and file://-compatible: the search index ships
 as a plain ``<script>`` (``window.__searchIndex__``), not a fetch, and
 accent folding mirrors the build's ``fold_accent`` so "Entrées"
@@ -969,6 +979,313 @@ def drop_section_pages(toc_source: Path, sections: list[dict]) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Split recipes: continuations join into their first page
+# ---------------------------------------------------------------------------
+
+
+def join_continuations(out: Path, sections: list[dict]) -> int:
+    """Merge each split recipe's continuation pages into its first page.
+
+    The export splits long recipes into ``<name>-pageN.html`` files no
+    link ever led to — a TOC or search hit landed on a recipe that
+    stopped mid-sentence. On the site each recipe reads whole instead:
+    every continuation's ``<main>`` content is appended to the first
+    page's ``<main>`` and the continuation files are deleted. The
+    continuation's "(suite)" header is stripped on the way in — the
+    page reads as one long single recipe, not a recipe plus a labeled
+    addendum. For now this is a raw join — the page simply runs longer
+    than one printed sheet. Must run before ``merge_scroll_home`` (each
+    folded paper is then a whole recipe) and after the ingredient
+    index is built (per-page extraction is exact while the pages are
+    still split). Returns the number of recipes joined.
+    """
+    joined = 0
+    for section in sections:
+        for r in section["recipes"]:
+            first = out / r["h"]
+            if not first.exists():
+                continue
+            pages = recipe_pages(first)
+            if len(pages) == 1:
+                continue
+            text = first.read_text(encoding="utf-8")
+            m = _PAGE_MAIN.search(text)
+            if m is None:
+                print(f"warning: no <main> in {first} — continuations left alone")
+                continue
+            extra = []
+            for cont in pages[1:]:
+                c = _PAGE_MAIN.search(cont.read_text(encoding="utf-8"))
+                if c is not None:
+                    # The back-nav and the "(suite)" header go; the flow
+                    # wrapper and its urls stay — the continuation sits
+                    # at the same directory depth, so its ../../ links
+                    # keep resolving on the joined page.
+                    extra.append(_SUITE_HEADER.sub("", _BOOK_NAV_BLOCK.sub("", c.group(1))).strip())
+                cont.unlink()
+            insert = m.end(1)
+            text = text[:insert] + "\n" + "\n".join(extra) + "\n" + text[insert:]
+            first.write_text(text, encoding="utf-8")
+            joined += 1
+    return joined
+
+
+# ---------------------------------------------------------------------------
+# Scroll home: cover → TOC → every recipe, one page
+# ---------------------------------------------------------------------------
+
+# The scroll home folds the whole book into the home page: the cover
+# (viewport-sized), the table of contents (anchors, not page links) and
+# every recipe paper in book order. The HTML is tiny — every recipe
+# page together is ~1MB, gzipping to a few hundred KB — so the page
+# ships whole; the weight is the images, and those stream: each <img>
+# gets loading="lazy", downloading only as the reader approaches it.
+# Offscreen papers cost nothing either: content-visibility skips their
+# layout and paint until they scroll near. Still no fetch, no JS for
+# content — file:// keeps working.
+
+_PAGE_STYLE = re.compile(r"<style>.*?</style>", re.DOTALL)
+_PAGE_BODY = re.compile(r"<body>\s*(.*?)\s*</body>", re.DOTALL)
+_PAGE_MAIN = re.compile(r"<main>(.*?)</main>", re.DOTALL)
+# The per-file back link makes no sense in the feed — the TOC is a
+# screen away, and the paper it pointed at is gone.
+_BOOK_NAV_BLOCK = re.compile(r'\s*<nav class="book-nav">.*?</nav>', re.DOTALL)
+# The "(suite)" header a continuation opens with — on the joined page
+# the recipe reads as one long page, so the repeated title and its
+# border rule go. The .recipe-suite-flow wrapper stays: book.css
+# scopes the continuation's list styling to it.
+_SUITE_HEADER = re.compile(r'\s*<header class="recipe-suite-header">.*?</header>', re.DOTALL)
+# The first top-level body rule of a page's style block: the per-template
+# margin declaration the layout injects (padding only, in practice).
+_BODY_RULE = re.compile(r"body\s*\{([^}]*)\}")
+_EAGER_IMG = re.compile(r"<img(?![^>]*\bloading\b)")
+# Pages live two levels down; the feed lives at the root.
+_ROOTED_URL = re.compile(r'(src|href)="\.\./\.\./')
+_TOC_ANCHOR = re.compile(r'(<a href=")(pages/[^"]+\.html)(")')
+
+
+def _slug(text: str) -> str:
+    """An anchor-safe id from a recipe title: folded, kebab-cased."""
+    return re.sub(r"[^a-z0-9]+", "-", fold_accent(text)).strip("-") or "recette"
+
+
+def has_cover_home(home: Path) -> bool:
+    """Whether the export's home page is a cover the scroll home folds into."""
+    return home.exists() and "cover-home" in home.read_text(encoding="utf-8")
+
+
+def recipe_pages(first: Path) -> list[Path]:
+    """A recipe's export pages: the first, then its continuations.
+
+    Long recipes split at export time into ``<name>-pageN.html`` files
+    that no TOC link ever pointed at — so anything walking a recipe
+    (the scroll home, the ingredient index) must follow the trail
+    itself instead of trusting the links.
+    """
+    pages = [first]
+    for n in range(2, 10):
+        cont = first.with_name(f"{first.stem}-page{n}.html")
+        if not cont.exists():
+            break
+        pages.append(cont)
+    return pages
+
+
+def paper_anchors(sections: list[dict]) -> dict[str, str]:
+    """One scroll-home anchor id per recipe href, collision-safe.
+
+    Every navigation into the folded home page — its own TOC, the
+    search index, the burger tree, the standalone TOC's links —
+    resolves through this one map, so they all land on the same
+    papers.
+    """
+    anchors: dict[str, str] = {}
+    used: set[str] = set()
+    for section in sections:
+        for r in section["recipes"]:
+            base = _slug(Path(r["h"]).stem)
+            slug, n = base, 2
+            while slug in used:
+                slug = f"{base}-{n}"
+                n += 1
+            used.add(slug)
+            anchors[r["h"]] = slug
+    return anchors
+
+
+def _paper(page: Path) -> tuple[str, str | None]:
+    """One exported page as feed HTML: ``(markup, style block)``.
+
+    Strips the chrome that only makes sense per-file (the book-nav back
+    link), unwraps ``<main>`` (one ``<main>`` per document — the feed
+    has hundreds), re-roots asset urls at the site root and marks every
+    image lazy so the feed streams as it scrolls. The head's
+    per-template style block comes back raw: the caller re-scopes its
+    body rule onto the paper (a ``body`` selector would fight all 174
+    pages at once).
+    """
+    text = page.read_text(encoding="utf-8")
+    style = _PAGE_STYLE.search(text)
+    body = _PAGE_BODY.search(text)
+    if body is None:
+        raise SystemExit(f"no <body> in {page}")
+    main = _PAGE_MAIN.search(body.group(1))
+    content = main.group(1) if main else body.group(1)
+    content = _BOOK_NAV_BLOCK.sub("", content)
+    content = _ROOTED_URL.sub(r'\1="', content)
+    content = _EAGER_IMG.sub('<img loading="lazy" decoding="async"', content)
+    return content, (style.group(0) if style else None)
+
+
+def merge_scroll_home(out: Path, toc_source: Path, sections: list[dict]) -> int | None:
+    """Fold the cover, the TOC and every recipe into the home page.
+
+    Runs after ``join_continuations``, so every page is already a
+    whole recipe — one paper per recipe, nothing reads truncated. The
+    TOC itself comes from ``toc_source`` (already rewritten: section
+    names are plain ``span.toc-group`` headers), with every recipe
+    link retargeted at the matching paper's anchor
+    (``paper_anchors``).
+
+    Returns the number of papers folded, or ``None`` when the export
+    has no cover home page to fold into (the plain TOC home stays as
+    it was).
+    """
+    home = out / "index.html"
+    if not has_cover_home(home):
+        return None
+    text = home.read_text(encoding="utf-8")
+
+    # One anchor per recipe href, collision-safe.
+    anchors = paper_anchors(sections)
+
+    # Papers in book order.
+    styles: dict[str, str] = {}  # template key -> re-scoped body declarations
+    key_order: list[str] = []
+    papers: list[str] = []
+    for section in sections:
+        for r in section["recipes"]:
+            first = out / r["h"]
+            if not first.exists():
+                print(f"warning: no page for TOC link {r['h']} — skipped")
+                continue
+            content, style = _paper(first)
+            key = ""
+            if style is not None:
+                key = hashlib.sha256(style.encode()).hexdigest()[:8]
+                if key not in styles:
+                    m = _BODY_RULE.search(style)
+                    styles[key] = re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
+                    key_order.append(key)
+            cls = f"paper tpl-{key}" if key else "paper"
+            papers.append(f'<section class="{cls}" id="r-{anchors[r["h"]]}">{content}</section>')
+
+    if not papers:
+        return 0
+
+    # The TOC as the feed's first paper: same markup as toc.html, links
+    # pointing at the papers below instead of the per-recipe pages.
+    toc_main = _PAGE_MAIN.search(toc_source.read_text(encoding="utf-8"))
+
+    def retarget(m: re.Match) -> str:
+        href = m.group(2)
+        return f"{m.group(1)}#r-{anchors[href]}{m.group(3)}" if href in anchors else m.group(0)
+
+    toc_html = _TOC_ANCHOR.sub(retarget, toc_main.group(1)) if toc_main else ""
+    feed = ['<section class="paper toc-paper" id="toc">', toc_html.strip(), "</section>"] + papers
+
+    # Per-template body margins, re-scoped onto their papers — one rule
+    # per distinct style block, in first-appearance order.
+    tpl_rules = "\n".join(
+        f"  html body.scroll-home .paper.tpl-{k} {{ {styles[k]} }}" for k in key_order
+    )
+    tpl_mobile = "\n".join(
+        f"    html body.scroll-home .paper.tpl-{k} {{ padding: 1rem 0.6rem; }}" for k in key_order
+    )
+    scroll_style = f"""\
+<style>
+  /* scroll home — generated: the home page folds the cover, the TOC and
+     every recipe into one scroll. Body stops being the 8.5in paper (each
+     recipe is a .paper); the cover fills the viewport below the bar; the
+     per-template body margins from the recipe pages are re-scoped onto
+     their papers; offscreen papers skip layout and paint
+     (content-visibility) and their images stream in only when the
+     reader approaches them (loading="lazy"). */
+  html body.scroll-home {{
+    width: 100%;
+    min-height: 0;
+    margin: 2.6rem 0 0;
+    padding: 0;
+    background: #f3f1ec;
+    box-shadow: none;
+  }}
+
+  /* Cover: fills the viewport instead of a letter sheet — the img keeps
+     its abs-positioned crop percentages, which resolve against this box
+     (same geometry the mobile rules already use). */
+  html body.scroll-home .cover-home {{
+    width: min(100%, calc((100vh - 3.4rem) * 17 / 22));
+    width: min(100%, calc((100dvh - 3.4rem) * 17 / 22));
+    height: auto;
+    aspect-ratio: 17 / 22;
+    margin: 0 auto 2rem;
+  }}
+
+  /* Papers: the letter geometry book.css puts on body, moved onto each
+     recipe. contain-intrinsic-size estimates one sheet (11in = 1056px)
+     so the scrollbar and anchor jumps stay honest before a paper first
+     renders; scroll-margin-top clears the fixed bar on anchor jumps. */
+  html body.scroll-home .paper {{
+    width: 8.5in;
+    max-width: 100%;
+    min-height: 11in;
+    margin: 2rem auto;
+    background: #fff;
+    box-shadow: 0 0 10px rgba(0, 0, 0, 0.15);
+    box-sizing: border-box;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 1056px;
+    scroll-margin-top: 3.2rem;
+  }}
+
+  /* The TOC rides a paper too — one look down the whole feed. */
+  html body.scroll-home .paper.toc-paper {{
+    min-height: 0;
+    padding: 0.75in;
+  }}
+
+  /* Per-template margins, re-scoped from the recipe pages' body rules. */
+{tpl_rules}
+
+  @media (max-width: 820px) {{
+    /* Phones: papers fill the screen (mirroring the per-page mobile
+       rules) and template margins give way to the compact padding. */
+    html body.scroll-home .paper {{
+      width: 100%;
+      min-height: 0;
+      margin: 1rem 0;
+      box-shadow: none;
+    }}
+
+    html body.scroll-home .paper.toc-paper {{
+      padding: 1rem 0.6rem;
+    }}
+
+{tpl_mobile}
+  }}
+</style>
+"""
+
+    # The generated block follows the cover's own <style>, so it wins the
+    # cascade at equal specificity; the papers land after the cover.
+    text = text.replace("</style>", "</style>\n" + scroll_style, 1)
+    text = text.replace("<body>", '<body class="scroll-home">', 1)
+    text = text.replace("</body>", "\n" + "\n".join(feed) + "\n</body>", 1)
+    home.write_text(text, encoding="utf-8")
+    return len(papers)
+
+
+# ---------------------------------------------------------------------------
 # Search index: ingredient lines per recipe
 # ---------------------------------------------------------------------------
 
@@ -1504,6 +1821,10 @@ def build_site(export: Path, out: Path) -> None:
     # shows the section title as its own header, so the pages and their
     # links go; the TOC's section names stay as plain group headers.
     dividers = drop_section_pages(toc_source, sections)
+    # Ingredient lines read the split pages while they still exist:
+    # per-page extraction stays exact, and a continuation can carry
+    # the tail of the list. The client folds the raw lines once at
+    # load, same treatment the titles' "f" gets here.
     recipes = []
     for section in sections:
         for r in section["recipes"]:
@@ -1513,11 +1834,19 @@ def build_site(export: Path, out: Path) -> None:
                     "s": section["name"],
                     "h": r["h"],
                     "f": r["f"],
-                    # Raw ingredient lines — the client folds them once
-                    # at load, same treatment the titles' "f" gets here.
-                    "g": recipe_ingredients(out / r["h"]),
+                    "g": [
+                        line for p in recipe_pages(out / r["h"]) for line in recipe_ingredients(p)
+                    ],
                 }
             )
+    # Split recipes join into single pages before anything else reads
+    # them: the TOC, the search and the burger lead to per-recipe
+    # pages, and each carries the whole recipe — the scroll home folds
+    # the same whole pages below its cover.
+    joined = join_continuations(out, sections)
+    # The scroll home reads the pristine page copies, so it must run
+    # before inject_page stamps the chrome on everything.
+    papers = merge_scroll_home(out, toc_source, sections)
 
     (out / "search_index.js").write_text(
         "window.__searchIndex__ = " + json.dumps(recipes, ensure_ascii=False) + ";\n",
@@ -1567,6 +1896,12 @@ def build_site(export: Path, out: Path) -> None:
         + (f", {dividers} divider pages dropped" if dividers else "")
         + (f", {src_rewrites} image src rewrites" if src_rewrites else "")
         + (f", {len(icons)} icons" if icons else "")
+        + (f", {joined} split recipes joined into single pages" if joined else "")
+        + (
+            f", {papers} recipe papers folded into the scroll home"
+            if papers
+            else " (no cover home: scroll home skipped)"
+        )
     )
 
 
