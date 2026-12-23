@@ -346,4 +346,102 @@
     input.focus();
     input.select();
   });
+
+  /* ---- Ingredient copy icons ------------------------------------------
+     Every .recipe-ingredients block's title paragraph gets a copy icon
+     right after its text — inline in the title's own line, so it is
+     always aligned. Click copies that block's own <li> lines as a bare
+     bullet list — no headers, so it drops straight into a grocery list.
+     Block-scoped on purpose: joined recipes carry 2-3 blocks (gâteau,
+     glaçage…), and each icon copies only its own list. */
+  var COPY_ICON =
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor"' +
+    ' stroke-width="1.5" aria-hidden="true">' +
+    '<rect x="5.5" y="5.5" width="9" height="9" rx="1.5"></rect>' +
+    '<path d="M10.5 3.5h-7a2 2 0 0 0-2 2v7"></path></svg>';
+  var CHECK_ICON =
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor"' +
+    ' stroke-width="2" aria-hidden="true"><path d="M3 8.5l3.2' +
+    ' 3.2L13 5"></path></svg>';
+  var live = el("div", "site-sr");
+  live.setAttribute("aria-live", "polite");
+  document.body.appendChild(live);
+
+  /* GitHub Pages is HTTPS so the clipboard API works; file:// preview
+     and old Safari may lack it — the textarea fallback still rides
+     inside the user gesture. */
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText)
+      return navigator.clipboard.writeText(text);
+    return new Promise(function (resolve, reject) {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;top:-100px";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy") ? resolve() : reject(new Error("copy"));
+      } finally {
+        ta.remove();
+      }
+    });
+  }
+
+  document.querySelectorAll(".recipe-ingredients").forEach(function (block) {
+    /* The title paragraph sits right before the block; the icon joins
+       its text inline. Without one (never happens in the export), the
+       icon falls back to the block's top and simply flows there. */
+    var title = block.previousElementSibling;
+    var host = title && title.tagName === "P" ? title : block;
+    var button = el("button", "site-copy");
+    button.type = "button";
+    button.title = "Copier la liste d’ingrédients";
+    button.setAttribute("aria-label", "Copier la liste d’ingrédients");
+    button.innerHTML = COPY_ICON;
+    var timer = null;
+    button.addEventListener("click", function () {
+      var lines = [];
+      block.querySelectorAll("li").forEach(function (li) {
+        var t = li.textContent.replace(/\s+/g, " ").trim();
+        if (t) lines.push("• " + t);
+      });
+      if (!lines.length) return;
+      copyText(lines.join("\n")).then(
+        function () {
+          clearTimeout(timer);
+          button.classList.add("copied");
+          button.innerHTML = CHECK_ICON;
+          live.textContent = "Liste copiée";
+          timer = setTimeout(function () {
+            button.classList.remove("copied");
+            button.innerHTML = COPY_ICON;
+          }, 1600);
+        },
+        function () {
+          /* Copy failed — leave the icon as it was. */
+        }
+      );
+    });
+    /* Glue the icon to the title's last word in a no-break span: when a
+       long title fills its line at phone width, the last word moves to
+       the next line WITH the icon — never an icon sitting alone on a
+       wrapped line. Short titles are unaffected. */
+    var walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+    var last = null;
+    for (var n; (n = walker.nextNode()); )
+      if (n.nodeValue.trim()) last = n;
+    var m = last && last.nodeValue.match(/\S+$/);
+    if (last && m) {
+      var word = m[0];
+      var glue = el("span");
+      glue.style.whiteSpace = "nowrap";
+      last.nodeValue = last.nodeValue.slice(0, last.nodeValue.length - word.length);
+      glue.appendChild(document.createTextNode(word));
+      glue.appendChild(button);
+      last.parentNode.insertBefore(glue, last.nextSibling);
+    } else {
+      host.appendChild(button);
+    }
+  });
 })();

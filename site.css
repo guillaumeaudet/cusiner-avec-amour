@@ -228,6 +228,50 @@ body {
   left: calc(100% - 1.2em);
 }
 
+/* Copy icon on every ingredient block's title (book.js injects it INSIDE
+   the title paragraph, right after the text — in the text flow, so it
+   rides the title's own line; no absolute positioning to drift out of
+   alignment with the varying title sizes). Icon-only, with a native
+   tooltip; recipes carry 1-3 blocks (gâteau, glaçage…) and each icon
+   copies only its own list. */
+.site-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.45rem;
+  height: 1.45rem;
+  margin-left: 0.65rem;
+  padding: 0;
+  /* vertical-align: middle centers on half the x-height, ~3.4px below
+     the 16pt Playfair title's optical center (same style on every
+     ingredient title, so one nudge fits all) — the relative shift
+     re-centers it on the title line. */
+  vertical-align: middle;
+  position: relative;
+  top: -0.21rem;
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  color: #cc0000;
+  cursor: pointer;
+}
+
+.site-copy:hover {
+  background: #f5e8e8;
+  color: #990000;
+}
+
+.site-copy svg {
+  display: block;
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+.site-copy.copied {
+  background: #eaf6ee;
+  color: #1a7a2e;
+}
+
 /* ---- Small screens: the letter paper yields to the screen -----------
    book.css makes the page body an 8.5in "paper"; on a phone that is
    pinch-zoom or sideways scrolling. Here the paper fills the viewport
@@ -421,9 +465,20 @@ body {
   font-weight: 600;
 }
 
+/* Screen-reader-only live region for the copy confirmation. */
+.site-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 @media print {
   .site-topbar,
-  .site-search-results {
+  .site-search-results,
+  .site-copy {
     display: none !important;
   }
 
