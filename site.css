@@ -238,8 +238,8 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.45rem;
-  height: 1.45rem;
+  width: 1.8rem;
+  height: 1.8rem;
   margin-left: 0.65rem;
   padding: 0;
   /* vertical-align: middle centers on half the x-height, ~3.4px below
@@ -252,19 +252,21 @@ body {
   background: none;
   border: 0;
   border-radius: 999px;
-  color: #cc0000;
+  /* The same red as the title's inline export style (#ff0000) — a
+     slightly darker red reads as "not quite the same" next to it. */
+  color: #ff0000;
   cursor: pointer;
 }
 
 .site-copy:hover {
   background: #f5e8e8;
-  color: #990000;
+  color: #cc0000;
 }
 
 .site-copy svg {
   display: block;
-  width: 0.95rem;
-  height: 0.95rem;
+  width: 1.2rem;
+  height: 1.2rem;
 }
 
 .site-copy.copied {
