@@ -230,6 +230,20 @@ order = ["Entrées"]
     assert ".recipe-header .cropped-image img.hero-image" in css
     assert ".recipe-figure .cropped-image img.hero-image" in css
 
+    # Fit, never fill: no layout rule may crop photo content. The bare
+    # hero keeps the fit-in-both caps (45% width, 3.0in height) with its
+    # own ratio, and the Word-crop wrapper — a definite-width box whose
+    # height derives from the inline aspect-ratio — never gets a
+    # max-height clamp (it would break the ratio and stretch the inner
+    # percentage-sized img).
+    assert "object-fit" not in css
+    hero_block = css.split(".recipe-header img.hero-image {", 1)[1].split("}", 1)[0]
+    assert "flex: 0 1 auto" in hero_block
+    assert "max-width: 45%" in hero_block
+    assert "max-height: 3.0in" in hero_block
+    wrapper_block = css.split(".recipe-header .cropped-image {", 1)[1].split("}", 1)[0]
+    assert "max-height" not in wrapper_block
+
 
 def test_simple_template_layout_no_subtitle(tmp_path: Path) -> None:
     recettes = tmp_path / "Recettes"
