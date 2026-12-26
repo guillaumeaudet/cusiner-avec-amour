@@ -45,8 +45,7 @@ h1, h2, h3 {
 
 img.hero {
   width: 100%;
-  aspect-ratio: 6 / 3;
-  object-fit: cover;
+  height: auto;
   display: block;
   margin: 1rem 0;
 }
@@ -97,11 +96,16 @@ img.left {
   flex: 1 1 55%;
 }
 
+/* Fit, never fill: the hero keeps its own ratio at the largest size that
+   fits both caps (45% of the header row, 3.0in tall like the slide's
+   header zone) — the whole photo is always visible; portrait heroes grow
+   narrower than the column instead of being cropped. */
 .recipe-header img.hero-image {
-  flex: 0 0 45%;
+  flex: 0 1 auto;
+  width: auto;
+  height: auto;
   max-width: 45%;
   max-height: 3.0in;
-  object-fit: cover;
   display: block;
 }
 
@@ -126,11 +130,13 @@ img.left {
    carries the sizing the bare img gets above (a wrapper with only
    absolutely-positioned content collapses to 0x0 without a flex basis,
    clipping the hero entirely); and the img's own max-* rules must not
-   clamp the crop window (its percentages resolve against the wrapper). */
+   clamp the crop window (its percentages resolve against the wrapper).
+   No max-height here: the definite flex-basis width plus the inline
+   aspect-ratio derive the height, and a max-height clamp on that box
+   would break the ratio and stretch the inner percentage-sized img. */
 .recipe-header .cropped-image {
   flex: 0 0 45%;
   max-width: 45%;
-  max-height: 3.0in;
 }
 
 .recipe-header .cropped-image img.hero-image,
